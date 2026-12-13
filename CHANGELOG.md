@@ -27,12 +27,16 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - **`run benchmark memory` e `disk` gravam com `--file`:** aceitavam a opção e não gravavam nada. Agora gravam o resultado,
   como o `ai`, e uma opção de outro benchmark (`--seconds` no `memory`, `--size-mb` ou `--folder` no `ai`) é erro com a lista
   das opções que aquele benchmark aceita, em vez de ser ignorada em silêncio.
+- **`explain backend-python` e `explain python-search` descrevem os campos:** os dois `set` devolvem a configuração
+  (`file`, `backend_python`, `python_search`), mas o `explain` deles saía sem nenhum campo.
 
 ### Testado neste hardware
 VM Linux x86-64 de nuvem: Xeon Family 6 Model 173 (4 vCPUs, AMX int8/bf16, AVX-512 com FP16, VNNI), 504 MB de L3 do
 host, 16 GB de RAM, sem swap, sem GPU nem NPU, sem `cpufreq` e sem DMI (sem módulos de RAM); Python 3.13, OpenVINO 2026.5 num
 venv separado (`set backend-python openvino`).
-- **Suíte:** 341 testes passaram, 17 pulados (os de Windows e os que pedem PyTorch).
+- **Suíte:** 375 testes passaram, 17 pulados (os de Windows e os que pedem PyTorch). A varredura de todos os comandos
+  na máquina real virou teste de integração e roda no CI (Windows e Linux); contra o código anterior a estas correções, ela
+  acusa 6 falhas.
 - **Todos os comandos:** 95 verificações, nenhuma falha. São os 13 comandos de `api-resources` mais `version`, `help`,
   `completion` e `explain` de cada recurso, em `table`, `wide` e `json`; cada JSON e cada arquivo gravado (`scan devices`,
   benchmarks) foram conferidos contra `contract.json`, e os caminhos de erro (comando, dispositivo, opção e formato

@@ -245,12 +245,15 @@ def register_usage(con):
         return [x for x in usage.read(warn=_warn) if not names or x['device'] in names]   # a source that fails warns on stderr
 
 
+CONFIG_FIELDS = {'file': 'the configuration file', 'backend_python': 'backend → the Python that has its module',
+                 'python_search': 'folders whose environments are tested for each backend module'}   # get config and both set commands
+
+
 def register_config(con):
     """the library configuration (~/.hw-ai-probe/config.json, or HW_AI_PROBE_CONFIG): the Python of each backend that lives in
     another environment (backend_python) and the folders where to look for Python environments (python_search)"""
     @con.command('get', 'config', 'the library configuration: the Python of each backend and the folders searched for Python environments',
-                 fields={'file': 'the configuration file', 'backend_python': 'backend → the Python that has its module',
-                         'python_search': 'folders whose environments are tested for each backend module'}, options=())
+                 fields=CONFIG_FIELDS, options=())
     def _config(names, options, rest):
         return common.sanitize({'file': common.config_path(), 'backend_python': {}, 'python_search': [], **common.read_config()})
 
@@ -270,7 +273,7 @@ def register_config(con):
         except OSError as e: raise Error(f'could not write the file: {e.strerror or e}', 'choose a writable path for --file') from None
         return {'file': common.sanitize(os.path.abspath(target)), **head}
 
-    @con.command('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', options=())
+    @con.command('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', fields=CONFIG_FIELDS, options=())
     def _backend_python(names, options, rest):
         from hw_ai_probe.inventory import backends
         with_module = ', '.join(n for n, m in backends.discover() if getattr(m, 'MODULE', None))
@@ -280,7 +283,7 @@ def register_config(con):
         return common.sanitize({'file': common.write_config(d), **d})
 
     @con.command('set', 'python-search', 'folders whose Python environments are tested for each backend module: set python-search <folder> [folder...] '
-                 '[--add: keep the ones already there]', options=('add',))
+                 '[--add: keep the ones already there]', fields=CONFIG_FIELDS, options=('add',))
     def _python_search(names, options, rest):
         if not names: raise Error('missing folder', f'usage: {con.name} set python-search <folder> [folder...]')
         missing = [n for n in names if not os.path.isdir(n)]

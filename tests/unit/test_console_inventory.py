@@ -126,3 +126,11 @@ def test_an_option_of_another_benchmark_is_an_error(tmp_path, capsys):
         exit_code, out, _ = run_cmd(capsys, 'run', 'benchmark', *argv, '-o', 'json')
         e = json.loads(out)
         assert exit_code == 2 and 'does not apply' in e['error'] and 'accepts' in e['hint'], argv
+
+
+def test_explain_of_the_set_commands_describes_what_they_return(capsys):
+    """set backend-python and set python-search return the configuration (file, backend_python, python_search), but their explain
+    came out with no field at all"""
+    for resource in ('backend-python', 'python-search'):
+        exit_code, out, _ = run_cmd(capsys, 'explain', resource, '-o', 'json')
+        assert exit_code == 0 and set(json.loads(out)['fields']) == {'file', 'backend_python', 'python_search'}, resource
