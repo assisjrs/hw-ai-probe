@@ -99,13 +99,13 @@ def capacidade(ctx):
 
 
 def medir_ia(ctx, alvo, segundos):
-    """mede o dispositivo do OpenVINO no Python que o tem (_medir_openvino.py); sem ele, None"""
+    """mede o dispositivo do OpenVINO no Python que o tem (_measure_openvino.py); sem ele, None"""
     import sys
     py = sys.executable if ctx.importar('openvino') is not None else ctx.python_de(NOME, 'openvino')
     if not py: return None
-    script = os.path.join(os.path.dirname(__file__), '_medir_openvino.py')
-    from hw_ai_probe import ia
-    tamanhos = ','.join(str(t) for t in ia.tamanhos_banda(getattr(ctx, 'cache_mb', lambda: None)()))   # os da banda
+    script = os.path.join(os.path.dirname(__file__), '_measure_openvino.py')
+    from hw_ai_probe import ai
+    tamanhos = ','.join(str(t) for t in ai.tamanhos_banda(getattr(ctx, 'cache_mb', lambda: None)()))   # os da banda
     saida = ctx.roda([py, '-I', script, str(alvo), str(segundos), tamanhos], TEMPO_MEDIR_S)   # -I: sem a pasta dos plugins no caminho
     try: return json.loads((saida or '').strip().splitlines()[-1])
     except (ValueError, IndexError): return {'problem': f'the OpenVINO measurement on {alvo} gave no answer (timeout or crash)',

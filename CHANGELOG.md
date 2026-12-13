@@ -7,8 +7,11 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 ## [Não lançado]
 
 ### Mudado
-- **API Python:** o pacote `hw_ai_probe.inventario` passa a se chamar `hw_ai_probe.inventory` (`from hw_ai_probe.inventory import
-  levantar`), e o parâmetro `inventario=` de `uso.ler` passa a ser `inventory=`.
+- **API Python em inglês:** o pacote `hw_ai_probe.inventario` passa a `hw_ai_probe.inventory` (`from hw_ai_probe.inventory import
+  levantar`) e os módulos passam a `commands`, `contract`, `power`, `ai`, `measurements`, `processes`, `sentinel`, `usage`,
+  `gpu_usage`, `inventory.common` e `inventory.instructions`; o parâmetro `inventario=` de `usage.ler` passa a `inventory=`. O
+  arquivo do contrato passa a `contract.json`, e as saídas `python: uso_gpu.*` do contrato, a `python: gpu_usage.*`. Os nomes das
+  funções não mudam.
 
 ### Corrigido
 - **`explain` incompleto:** `explain runs` não explicava `pid`, `pid_started_at` e `heartbeat_max_s` dos eventos; `explain health`,

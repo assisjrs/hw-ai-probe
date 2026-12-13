@@ -44,7 +44,7 @@ atenção conferisse (erro de 0,06%); somando um eixo por vez, ela passa (0,97 T
 (`power_source`): na bateria, um notebook mede 30–60% menos.
 
 ## No código
-- `hw_ai_probe/ia.py` (`declarada`, `medir`, `_medir_todos`, `score_chip`; a escolha é o `max` por `(checked, score)` em `medir`)
-- `tests/unit/test_ia.py::test_o_runtime_todo_conferido_ganha_do_parcial_de_score_maior`
-- `hw_ai_probe/inventory/backends/_medir_openvino.py`, `_medir_cuda.py` (`_execucao`, `JANELAS`, `_mediana`)
-- `tests/unit/test_ia.py`, `tests/unit/test_medir_openvino.py`
+- `hw_ai_probe/ai.py` (`declarada`, `medir`, `_medir_todos`, `score_chip`; a escolha é o `max` por `(checked, score)` em `medir`)
+- `tests/unit/test_ai.py::test_o_runtime_todo_conferido_ganha_do_parcial_de_score_maior`
+- `hw_ai_probe/inventory/backends/_measure_openvino.py`, `_measure_cuda.py` (`_execucao`, `JANELAS`, `_mediana`)
+- `tests/unit/test_ai.py`, `tests/unit/test_measure_openvino.py`

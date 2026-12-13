@@ -2,8 +2,8 @@
 Memória do Apple silicon é unificada: a GPU entra com shared_memory verdadeiro e a memória total da máquina."""
 import json, re
 
-from hw_ai_probe.inventory import instrucoes
-from hw_ai_probe.inventory.comum import cpu_basica, dispositivo
+from hw_ai_probe.inventory import instructions
+from hw_ai_probe.inventory.common import cpu_basica, dispositivo
 
 MB = 1048576
 OPCIONAIS = {'avx1_0': 'avx', 'avx2_0': 'avx2', 'sse4_2': 'sse4_2', 'neon': 'neon', 'armv8_2_dotprod': 'dotprod', 'amx_version': 'amx'}
@@ -35,7 +35,7 @@ def gpus_do_profiler(ctx):
 def coletar(ctx):
     inst = _instrucoes(ctx)
     nome, mem, nucleos = _sysctl(ctx, 'machdep.cpu.brand_string'), _sysctl(ctx, 'hw.memsize'), _sysctl(ctx, 'hw.ncpu')
-    cpu = dispositivo('cpu', name=nome, instructions=inst, precisions=instrucoes.precisoes_cpu(inst), raw={'thread_count': int(nucleos) if nucleos and nucleos.isdigit() else None}) if nome else cpu_basica(ctx)
+    cpu = dispositivo('cpu', name=nome, instructions=inst, precisions=instructions.precisoes_cpu(inst), raw={'thread_count': int(nucleos) if nucleos and nucleos.isdigit() else None}) if nome else cpu_basica(ctx)
     total = int(mem) // MB if mem and mem.isdigit() else None
     gpus = [dispositivo('gpu', name=g['name'], vendor=g['vendor'], memory_mb=total if g['shared'] and total else g['memory_mb'], shared_memory=g['shared'])
             for g in gpus_do_profiler(ctx)]

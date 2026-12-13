@@ -27,6 +27,6 @@ habilitado o estado de AVX-512 ou AMX; sem isso a instrução não roda.
 - Um antivírus mais rígido pode bloquear a página; a lib segue com o que as APIs informam.
 
 ## No código
-- `hw_ai_probe/inventory/instrucoes.py` (`_executar`, `cpuid`, `xcr0`, `habilitadas`)
-- `hw_ai_probe/ia.py` (`FATOR_NUCLEO_EFICIENTE`), `hw_ai_probe/inventory/linux.py` (`_hibrida`)
-- `tests/guards/test_sem_rede.py` (`test_a_pagina_do_cpuid_nunca_e_gravavel_e_executavel_ao_mesmo_tempo`)
+- `hw_ai_probe/inventory/instructions.py` (`_executar`, `cpuid`, `xcr0`, `habilitadas`)
+- `hw_ai_probe/ai.py` (`FATOR_NUCLEO_EFICIENTE`), `hw_ai_probe/inventory/linux.py` (`_hibrida`)
+- `tests/guards/test_no_network.py` (`test_a_pagina_do_cpuid_nunca_e_gravavel_e_executavel_ao_mesmo_tempo`)

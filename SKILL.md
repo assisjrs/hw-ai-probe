@@ -52,7 +52,7 @@ Not for: choosing where to run a task or running AI models — that is the job o
   (common in sandboxes that block WMI): the picture is incomplete — do not conclude a device is absent; follow the hint.
 - Field names mean the same thing in every command: a measure ends with its unit (`memory_mb` is always a memory size), a count
   ends with `_count`, a time ends with `_at` (ISO 8601 UTC with `Z`), `device` points to a device, `problem` + `hint` say what is
-  wrong and what to do. Every field, type and null rule is in `hw_ai_probe/contrato.json`.
+  wrong and what to do. Every field, type and null rule is in `hw_ai_probe/contract.json`.
 - Nothing is written unless you pass `--file`, `--folder` or `--log`, or use `set backend-python` / `set python-search` (they write
   the library configuration file, shown by `get config`).
 

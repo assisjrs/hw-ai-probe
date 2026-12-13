@@ -1,7 +1,7 @@
 """Linux: inventário a partir de uma árvore FALSA de /proc e /sys (pasta temporária) e de uma saída falsa do lspci."""
 import os
 
-from hw_ai_probe.inventory import comum, instrucoes, linux
+from hw_ai_probe.inventory import common, instructions, linux
 
 CPUINFO = """processor\t: 0
 model name\t: Fake CPU X1
@@ -44,7 +44,7 @@ def monta(tmp_path, lspci=LSPCI):
     escreve(r, 'proc/asound/cards', ' 0 [PCH            ]: HDA-Intel - HDA Intel PCH\n                      HDA Intel PCH at 0xb1000000 irq 148\n')
 
     def roda(cmd, timeout=60): return lspci if cmd[0] == 'lspci' else None
-    return comum.Ctx(sistema='Linux', raiz=r, roda=roda, achar=lambda n: '/usr/bin/' + n if n == 'lspci' else None)
+    return common.Ctx(sistema='Linux', raiz=r, roda=roda, achar=lambda n: '/usr/bin/' + n if n == 'lspci' else None)
 
 
 def test_cpu_instrucoes_vem_das_flags(tmp_path):
@@ -76,14 +76,14 @@ def test_sem_lspci_gpu_continua_com_ids_pci(tmp_path):
 
 
 def test_arvore_vazia_nao_quebra(tmp_path):
-    r = linux.coletar(comum.Ctx(sistema='Linux', raiz=str(tmp_path), roda=lambda c, timeout=60: None, achar=lambda n: None))
+    r = linux.coletar(common.Ctx(sistema='Linux', raiz=str(tmp_path), roda=lambda c, timeout=60: None, achar=lambda n: None))
     assert r['devices'][0]['type'] == 'cpu' and r['disks'] == [] and r['audio'] == [] and r['memory']['memory_mb'] is None
 
 
 def test_mapa_de_flags_e_precisoes():
-    assert instrucoes.de_flags('fpu pni avx2 asimd'.split()) == ['sse3', 'avx2', 'neon']
-    assert instrucoes.precisoes_cpu(['avx2']) == ['fp32', 'int8'] and instrucoes.precisoes_cpu([]) == ['fp32']
-    assert instrucoes.precisoes_cpu(['amx_bf16', 'amx_int8']) == ['fp32', 'bf16', 'int8']
+    assert instructions.de_flags('fpu pni avx2 asimd'.split()) == ['sse3', 'avx2', 'neon']
+    assert instructions.precisoes_cpu(['avx2']) == ['fp32', 'int8'] and instructions.precisoes_cpu([]) == ['fp32']
+    assert instructions.precisoes_cpu(['amx_bf16', 'amx_int8']) == ['fp32', 'bf16', 'int8']
 
 
 def test_cpu_hibrida_pelo_sysfs(tmp_path):

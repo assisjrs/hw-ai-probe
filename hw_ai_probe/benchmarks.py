@@ -5,7 +5,7 @@ Mede, não decide: nada aqui escolhe onde rodar; o disco só roda na pasta que o
 import ctypes, hashlib, mmap, os, sys, tempfile, threading, time
 
 from hw_ai_probe.console import Erro
-from hw_ai_probe.inventory import comum
+from hw_ai_probe.inventory import common
 
 MB = 1048576
 BLOCO_PADRAO_MB = 128
@@ -143,7 +143,7 @@ def disco(pasta, tamanho_mb=ARQUIVO_PADRAO_MB, leitor=_hash_do_arquivo, home=Non
     A leitura passa por cima do cache do sistema (sem_cache(caminho, bloco) -> (hash, segundos)); se não der, cai na leitura comum
     (leitor(caminho, bloco) -> hash) e avisa na nota"""
     if not pasta: raise Erro('missing --folder', 'pass an existing folder to test: hw-ai-probe run benchmark disk --folder <folder>')
-    mostra = comum.sanitizar(str(pasta), home=home)
+    mostra = common.sanitizar(str(pasta), home=home)
     if not os.path.isdir(pasta): raise Erro(f'folder not found: {mostra}', 'pass an existing folder: --folder <folder>')
     t0 = time.perf_counter(); total = _tamanho_do_arquivo(tamanho_mb); pedaco = os.urandom(min(PEDACO_DISCO, total))
     fd, caminho = tempfile.mkstemp(prefix='hw-ai-probe-bench-', suffix='.tmp', dir=pasta)

@@ -1,7 +1,7 @@
 """os testes de test_inv_backends.py que leem a máquina de verdade (o resultado varia por máquina; só o formato e a conferência)."""
 import types
 
-from hw_ai_probe.inventory import backends, comum
+from hw_ai_probe.inventory import backends, common
 from hw_ai_probe.inventory.backends import cuda, directml, metal, openvino, rocm, vulkan
 
 SMI = '0, Fake Discrete 8G, 8188, 555.10, 8.9\n'

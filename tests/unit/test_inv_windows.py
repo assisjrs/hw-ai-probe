@@ -1,7 +1,7 @@
 """Windows: inventário a partir de uma saída FALSA de PowerShell/CIM (nada do hardware desta máquina)."""
 import json, os
 
-from hw_ai_probe.inventory import comum, windows
+from hw_ai_probe.inventory import common, windows
 
 PS = {
     'gpu': [{'Name': 'Fake Graphics', 'AdapterCompatibility': 'FakeVendor', 'DriverVersion': '1.2.3', 'AdapterRAM': 4294967295,
@@ -41,7 +41,7 @@ def ctx(dado=PS):
     cmds = []
     def roda(cmd, timeout=60):
         cmds.append(cmd); return None if dado is None else json.dumps(dado)
-    c = comum.Ctx(sistema='Windows', roda=roda, instrucoes_windows=lambda: ['sse', 'sse2', 'avx', 'avx2'], registro=registro_falso,
+    c = common.Ctx(sistema='Windows', roda=roda, instrucoes_windows=lambda: ['sse', 'sse2', 'avx', 'avx2'], registro=registro_falso,
                   nucleos=lambda: 6)
     c.cmds = cmds; return c
 
@@ -115,7 +115,7 @@ def test_a_gpu_integrada_e_compartilhada_pelo_dxgi_sem_plugin_nenhum():
     g = {d['name']: d for d in windows.coletar(c)['devices'] if d['type'] == 'gpu'}
     assert g['Fake Graphics']['shared_memory'] is True and g['Fake Graphics']['raw']['dxgi_index'] == 0
     assert g['Fake Discrete 8G']['shared_memory'] is False and g['Fake Discrete 8G']['memory_mb'] == 8192 and g['Fake Discrete 8G']['raw']['dxgi_index'] == 1
-    devs = windows.coletar(c)['devices']; comum.atribuir_ids(devs)
+    devs = windows.coletar(c)['devices']; common.atribuir_ids(devs)
     assert {d['id']: d['name'] for d in devs if d['type'] == 'gpu'} == {'gpu.0': 'Fake Discrete 8G', 'gpu.1': 'Fake Graphics'}
 
 

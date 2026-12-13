@@ -25,7 +25,7 @@ travas, não conhece tarefas nem modelos de IA. Quem decide é o programa que us
   configuração (`~/.hw-ai-probe/config.json`) e os arquivos que quem chama indicar.
 
 ## No código
-- `hw_ai_probe/contrato.json` e `hw_ai_probe/comandos.py`: nenhum campo nem comando devolve um "melhor
+- `hw_ai_probe/contract.json` e `hw_ai_probe/commands.py`: nenhum campo nem comando devolve um "melhor
   dispositivo"; os comandos só leem (`get`, `describe`, `scan`) ou medem (`run benchmark`)
-- `hw_ai_probe/medidas.py` (só o que foi medido)
+- `hw_ai_probe/measurements.py` (só o que foi medido)
 - `AGENTS.md`, seção "Product: what this library is (and is not)"

@@ -1,14 +1,14 @@
 """Plugins de backend: cada um com saídas/módulos FALSOS; o que não existe some sem erro."""
 import types
 
-from hw_ai_probe.inventory import backends, comum
+from hw_ai_probe.inventory import backends, common
 from hw_ai_probe.inventory.backends import cuda, directml, metal, openvino, rocm, vulkan
 
 SMI = '0, Fake Discrete 8G, 8188, 555.10, 8.9\n'
 
 
 def ctx(sistema='Linux', roda=None, modulos=None, achar=None):
-    return comum.Ctx(sistema=sistema, roda=roda or (lambda c, timeout=60: None), importar=lambda n: (modulos or {}).get(n), achar=achar or (lambda n: None))
+    return common.Ctx(sistema=sistema, roda=roda or (lambda c, timeout=60: None), importar=lambda n: (modulos or {}).get(n), achar=achar or (lambda n: None))
 
 
 def test_cuda_le_a_ferramenta_de_consulta():
@@ -156,10 +156,10 @@ def test_python_do_backend_pela_variavel_pela_config_ou_pela_busca(tmp_path, mon
     def roda(cmd, timeout=60):
         perguntas.append(cmd[0]); return json.dumps({'openvino': cmd[0] == py_b, 'onnxruntime': False})
     monkeypatch.delenv('HW_AI_PROBE_PYTHON_OPENVINO', raising=False)
-    c = comum.Ctx(sistema='Linux', roda=roda, config={'python_search': [str(tmp_path / 'ambientes')]})
+    c = common.Ctx(sistema='Linux', roda=roda, config={'python_search': [str(tmp_path / 'ambientes')]})
     assert c.python_de('openvino', 'openvino') == py_b and c.python_de('directml', 'onnxruntime') is None
     assert len(perguntas) == 3                      # o Python atual e cada ambiente uma vez só, para todos os backends
-    c = comum.Ctx(sistema='Linux', roda=roda, config={'backend_python': {'openvino': '/conf/python'}, 'python_search': [str(tmp_path / 'ambientes')]})
+    c = common.Ctx(sistema='Linux', roda=roda, config={'backend_python': {'openvino': '/conf/python'}, 'python_search': [str(tmp_path / 'ambientes')]})
     assert c.python_de('openvino', 'openvino') == '/conf/python'
     monkeypatch.setenv('HW_AI_PROBE_PYTHON_OPENVINO', '/env/python')
     assert c.python_de('openvino', 'openvino') == '/env/python'
@@ -170,7 +170,7 @@ def test_openvino_noutro_python_pela_config_sem_variavel(monkeypatch):
     cru = [{'device': 'NPU', 'name': 'Fake NPU 3', 'capabilities': ['FP16', 'INT8'], 'device_type': None}]
     cmds = []
     def roda(cmd, timeout=60): cmds.append(cmd); return json.dumps(cru)
-    c = comum.Ctx(sistema='Linux', roda=roda, importar=lambda n: None, achar=lambda n: None, config={'backend_python': {'openvino': '/conf/py'}})
+    c = common.Ctx(sistema='Linux', roda=roda, importar=lambda n: None, achar=lambda n: None, config={'backend_python': {'openvino': '/conf/py'}})
     r = openvino.detectar(c)
     assert cmds[0][0] == '/conf/py' and r[0]['type'] == 'npu' and r[0]['backend'] == {'name': 'openvino', 'device': 'NPU'}
 
@@ -178,13 +178,13 @@ def test_openvino_noutro_python_pela_config_sem_variavel(monkeypatch):
 def test_a_config_vem_do_arquivo_da_lib(tmp_path, monkeypatch):
     arq = tmp_path / 'config.json'; arq.write_text(json.dumps({'backend_python': {'openvino': '/do/arquivo'}}), encoding='utf-8')
     monkeypatch.setenv('HW_AI_PROBE_CONFIG', str(arq)); monkeypatch.delenv('HW_AI_PROBE_PYTHON_OPENVINO', raising=False)
-    assert comum.Ctx(sistema='Linux').python_de('openvino', 'openvino') == '/do/arquivo'
+    assert common.Ctx(sistema='Linux').python_de('openvino', 'openvino') == '/do/arquivo'
     monkeypatch.setenv('HW_AI_PROBE_CONFIG', str(tmp_path / 'nao_existe.json'))
-    assert comum.Ctx(sistema='Linux', roda=lambda c, timeout=60: None).python_de('openvino', 'openvino') is None
+    assert common.Ctx(sistema='Linux', roda=lambda c, timeout=60: None).python_de('openvino', 'openvino') is None
 
 
 def test_cada_plugin_sabe_dizer_o_que_instalar():
-    from hw_ai_probe.inventory.comum import dispositivo
+    from hw_ai_probe.inventory.common import dispositivo
     npu_intel = dispositivo('npu', name='AI Boost', vendor='Intel Corporation')
     gpu_nv = dispositivo('gpu', name='GeForce', vendor='NVIDIA')
     assert 'OpenVINO' in openvino.dica(npu_intel) and openvino.dica(gpu_nv) is None
@@ -206,7 +206,7 @@ def test_directml_liga_cada_indice_a_sua_gpu():
 
 def test_directml_noutro_python(monkeypatch):
     def roda(cmd, timeout=60): return 'aviso\n' + json.dumps(['DmlExecutionProvider', 'CPUExecutionProvider'])
-    c = comum.Ctx(sistema='Windows', roda=roda, importar=lambda n: None, achar=lambda n: None, config={'backend_python': {'directml': '/conf/py'}})
+    c = common.Ctx(sistema='Windows', roda=roda, importar=lambda n: None, achar=lambda n: None, config={'backend_python': {'directml': '/conf/py'}})
     c.dxgi = lambda: ADAPTADORES[:1]
     assert directml.detectar(c) == [{'type': 'gpu', 'name': 'Fake iGPU', 'backend': {'name': 'directml', 'index': 0}}]
 
@@ -229,7 +229,7 @@ def test_a_busca_sonda_de_novo_um_modulo_que_o_cache_nao_tem(tmp_path, monkeypat
     a chave e desistia, então a CUDA não era medida quando o OpenVINO tinha sido procurado antes"""
     p = tmp_path / 'ambientes' / 'env' / 'bin' / 'python'; p.parent.mkdir(parents=True); p.write_text('')
     monkeypatch.delenv('HW_AI_PROBE_PYTHON_CUDA', raising=False); monkeypatch.delenv('HW_AI_PROBE_PYTHON_OPENVINO', raising=False)
-    c = comum.Ctx(sistema='Linux', roda=_roda_por_modulo(lambda py, m: py == str(p) and m == 'torch'),
+    c = common.Ctx(sistema='Linux', roda=_roda_por_modulo(lambda py, m: py == str(p) and m == 'torch'),
                   config={'python_search': [str(tmp_path / 'ambientes')]})
     assert c.python_de('openvino', 'openvino') is None
     assert c.python_de('cuda', 'torch') == str(p)
@@ -239,7 +239,7 @@ def test_a_busca_comeca_pelo_proprio_python(monkeypatch):
     """quem instala a lib no mesmo ambiente do PyTorch (ou do OpenVINO) não precisa configurar nada"""
     import sys
     monkeypatch.delenv('HW_AI_PROBE_PYTHON_CUDA', raising=False)
-    c = comum.Ctx(sistema='Linux', roda=_roda_por_modulo(lambda py, m: py == sys.executable and m == 'torch'), config={})
+    c = common.Ctx(sistema='Linux', roda=_roda_por_modulo(lambda py, m: py == sys.executable and m == 'torch'), config={})
     assert c.python_de('cuda', 'torch') == sys.executable
 
 
@@ -247,10 +247,10 @@ def test_toda_sonda_em_outro_python_roda_isolada():
     """'python -c' põe a pasta atual no caminho de import — um openvino.py ou torch.py ali seria
     executado no lugar do pacote. Toda chamada a outro Python vai com -I (isolado)."""
     import json
-    from hw_ai_probe.inventory import comum
+    from hw_ai_probe.inventory import common
     vistos = []
     def roda(cmd, timeout=60): vistos.append(cmd); return json.dumps({'openvino': True, 'ok': True})
-    c = comum.Ctx(sistema='Windows', roda=roda, config={'backend_python': {}, 'python_search': []})
+    c = common.Ctx(sistema='Windows', roda=roda, config={'backend_python': {}, 'python_search': []})
     c.config = {'python_search': []}
     import os
     os.environ['HW_AI_PROBE_PYTHON_TESTE'] = 'C:/py/python.exe'

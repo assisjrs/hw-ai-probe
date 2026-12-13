@@ -1,0 +1,317 @@
+{
+ "about": "The output contract of hw-ai-probe: every field of every machine-readable output (console -o json, files it writes, and the dicts of its Python API), its type and whether it may be null or absent. Naming: English snake_case; the same information has the same name in every output; a measure ends with its unit (see units), or is the pair value + unit when the unit varies (measurements); a count ends with _count; a point in time ends with _at and is ISO 8601 UTC ending in Z; a reference to a device is 'device' (its own id inside the inventory is 'id'); what is wrong is 'problem', what to do is 'hint'. Types: str, bool, count (a non-negative integer without unit: an index, a process id, a code, a level such as a PCIe generation, points such as a score, or a number of items — only the number of items is named *_count), int and num (measures), time (an _at string), raw (an object whose keys follow the naming rule, values free), [spec] (a list), {spec} (an object). '?' after the type: may be null. '*': may be absent. Changing a field changes the fingerprint pinned in the tests: bump version (and the inventory schema when the inventory changes) and migrate stored files.",
+ "version": 1,
+ "inventory_schema": "hw-ai-probe/inventory/v3",
+ "units": [
+  "_mb",
+  "_gb",
+  "_mhz",
+  "_c",
+  "_pct",
+  "_s",
+  "_gb_s",
+  "_mb_s",
+  "_tops",
+  "_ms",
+  "_tok_s"
+ ],
+ "types": {
+  "device": {
+   "id": "str",
+   "type": "str",
+   "identified": "bool",
+   "vendor": "str?",
+   "name": "str?",
+   "model": "str?",
+   "driver_version": "str?",
+   "firmware_version": "str?",
+   "memory_mb": "int?",
+   "shared_memory": "bool",
+   "max_pcie_generation": "count?",
+   "max_pcie_lane_count": "count?",
+   "instructions": [
+    "str"
+   ],
+   "precisions": [
+    "str"
+   ],
+   "backends": [
+    {
+     "name": "str",
+     "index": "count*",
+     "device": "str*"
+    }
+   ],
+   "hint": "str?",
+   "raw": "raw"
+  },
+  "warning": {
+   "source": "str",
+   "problem": "str",
+   "hint": "str"
+  },
+  "usage_row": {
+   "device": "str",
+   "name": "str?",
+   "utilization_pct": "num?",
+   "memory_used_mb": "int?",
+   "shared_memory_used_mb": "int?",
+   "memory_mb": "int?",
+   "temperature_c": "num?",
+   "clock_mhz": "int?",
+   "pcie_generation": "count?",
+   "pcie_lane_count": "count?"
+  },
+  "run": {
+   "run": "str",
+   "status": "str",
+   "task": "str?",
+   "device": "str?",
+   "started_at": "time?",
+   "expected_s": "num?",
+   "elapsed_s": "num?",
+   "error_class": "str?*",
+   "problem": "str?*"
+  },
+  "measure": {
+   "value": "num?",
+   "unit": "str?",
+   "quality": "str?",
+   "checked": "bool?",
+   "measured_at": "time?",
+   "source": "str?"
+  },
+  "capability_row": {
+   "device": "str",
+   "name": "str?",
+   "declared_int8_tops": "num?",
+   "declared_fp16_tops": "num?",
+   "declared_memory_bandwidth_gb_s": "num?",
+   "declared_source": "str?",
+   "memory_mb": "int?"
+  },
+  "ai_row": {
+   "device": "str",
+   "name": "str?",
+   "declared_int8_tops": "num?",
+   "declared_fp16_tops": "num?",
+   "declared_memory_bandwidth_gb_s": "num?",
+   "declared_source": "str?",
+   "memory_mb": "int?",
+   "backend": "str?",
+   "int8_tops": "num?",
+   "fp16_tops": "num?",
+   "memory_bandwidth_gb_s": "num?",
+   "transfer_gb_s": "num?",
+   "compile_s": "num?",
+   "startup_s": "num?",
+   "release_s": "num?",
+   "memory_released": "bool?",
+   "fp16_runs_as": "str?",
+   "int8_runs_as": "str?",
+   "score": "count?",
+   "llm_3b_int4_tok_s": "num?",
+   "llm_7b_int4_tok_s": "num?",
+   "llm_14b_int4_tok_s": "num?",
+   "llm_32b_int4_tok_s": "num?",
+   "llm_70b_int4_tok_s": "num?",
+   "checked": "bool",
+   "check": "str?",
+   "problem": "str?",
+   "hint": "str?"
+  },
+  "ai_test": {
+   "device": "str",
+   "backend": "str",
+   "test": "str",
+   "precision": "str",
+   "runs_as": "str?",
+   "throughput_tops": "num?",
+   "bandwidth_gb_s": "num?",
+   "latency_ms": "num?",
+   "error_pct": "num?",
+   "checked": "bool"
+  }
+ },
+ "outputs": {
+  "inventory": {
+   "schema": "str",
+   "os": {
+    "system": "str",
+    "release": "str",
+    "machine": "str"
+   },
+   "devices": [
+    "device"
+   ],
+   "memory": {
+    "memory_mb": "int?",
+    "modules": [
+     {
+      "memory_mb": "int?",
+      "speed_mhz": "int?",
+      "type": "str"
+     }
+    ]
+   },
+   "disks": [
+    {
+     "model": "str?",
+     "size_gb": "num?",
+     "type": "str?",
+     "bus": "str?"
+    }
+   ],
+   "audio": [
+    {
+     "name": "str?",
+     "vendor": "str?"
+    }
+   ],
+   "warnings": [
+    "warning"
+   ]
+  },
+  "get devices": [
+   "device"
+  ],
+  "scan devices --file": {
+   "file": "str",
+   "device_count": "count"
+  },
+  "get usage": [
+   "usage_row"
+  ],
+  "run benchmark memory": {
+   "benchmark": "str",
+   "device": "str",
+   "elapsed_s": "num",
+   "checked": "bool",
+   "check": "str",
+   "note": "str*",
+   "result": {
+    "copy_gb_s": "num",
+    "read_write_gb_s": "num",
+    "block_mb": "int",
+    "repetition_count": "count",
+    "thread_count": "count"
+   }
+  },
+  "run benchmark disk": {
+   "benchmark": "str",
+   "device": "str",
+   "folder": "str",
+   "elapsed_s": "num",
+   "checked": "bool",
+   "check": "str",
+   "note": "str*",
+   "result": {
+    "write_mb_s": "num",
+    "read_mb_s": "num",
+    "file_mb": "int",
+    "read_mode": "str"
+   }
+  },
+  "get config": {
+   "file": "str",
+   "backend_python": "raw",
+   "python_search": [
+    "str"
+   ]
+  },
+  "get runs": [
+   "run"
+  ],
+  "get health": {
+   "log": "str",
+   "run_count": "count",
+   "ok_count": "count",
+   "error_count": "count",
+   "running_count": "count",
+   "stalled_count": "count",
+   "lost_count": "count",
+   "healthy": "bool",
+   "problems": [
+    "run"
+   ]
+  },
+  "logs run": [
+   {
+    "event_at": "time",
+    "run": "str",
+    "event": "str",
+    "elapsed_s": "num*",
+    "message": "str*",
+    "error_class": "str*",
+    "exit_code": "count*",
+    "pid": "count*",
+    "pid_started_at": "time?*",
+    "task": "str*",
+    "device": "str*",
+    "expected_s": "num*",
+    "heartbeat_max_s": "num*",
+    "status": "str*"
+   }
+  ],
+  "measurements file": {
+   "schema": "str",
+   "updated_at": "time?",
+   "tasks": "raw"
+  },
+  "python: gpu_usage.ler_dispositivos()": [
+   {
+    "backend": "str",
+    "index": "count",
+    "name": "str?",
+    "utilization_pct": "num?",
+    "memory_used_mb": "int?",
+    "memory_mb": "int?",
+    "temperature_c": "num?",
+    "clock_mhz": "int?"
+   }
+  ],
+  "python: gpu_usage.ler_agora()": {
+   "processes": [
+    {
+     "pid": "count",
+     "memory_used_mb": "int?",
+     "name": "str"
+    }
+   ],
+   "memory_used_mb": "int",
+   "memory_mb": "int",
+   "utilization_pct": "num"
+  },
+  "get capability": [
+   "capability_row"
+  ],
+  "run benchmark ai": {
+   "benchmark": "str",
+   "reference": {
+    "compute_tops": "num",
+    "memory_bandwidth_gb_s": "num",
+    "memory_mb": "int",
+    "score": "count"
+   },
+   "devices": [
+    "ai_row"
+   ],
+   "tests": [
+    "ai_test"
+   ],
+   "machine": {
+    "best_score": "count?",
+    "best_device": "str?",
+    "total_score": "count?",
+    "total_int8_tops": "num?",
+    "total_fp16_tops": "num?",
+    "declared_total_int8_tops": "num?",
+    "declared_total_fp16_tops": "num?"
+   },
+   "elapsed_s": "num",
+   "power_source": "str?",
+   "checked": "bool"
+  }
+ },
+ "measurements_schema": "hw-ai-probe/measurements/v2"
+}

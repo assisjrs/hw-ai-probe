@@ -59,8 +59,8 @@ jobs:
           import importlib.resources as r
           raiz = r.files('hw_ai_probe')
           assert 'site-packages' in str(raiz), raiz
-          assert raiz.joinpath('contrato.json').is_file()
-          for nome in ('_medir_openvino.py', '_medir_cuda.py'):
+          assert raiz.joinpath('contract.json').is_file()
+          for nome in ('_measure_openvino.py', '_measure_cuda.py'):
               assert raiz.joinpath('inventory', 'backends', nome).is_file(), nome
           print('pacote ok:', raiz)
           "

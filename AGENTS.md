@@ -12,7 +12,7 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
   usage, watchdog, console, commands); dependencies only point down (the console knows nothing about devices; collectors know
   nothing about the console); new hardware support is added as a plugin or collector, not by editing unrelated code.
 - **DRY.** One source of truth for every rule, datum and reading: one function writes each file, one module reads each kind of
-  hardware data (e.g. GPU usage only in `uso_gpu`/plugins), one place defines each threshold (a named constant), one document
+  hardware data (e.g. GPU usage only in `gpu_usage`/plugins), one place defines each threshold (a named constant), one document
   holds each piece of documentation (README for usage, SKILL for loading, AGENTS for changing — they link, they do not copy).
 - **Where each kind of text lives.**
   - *Comments and docstrings* explain the code: what it does, its contract (inputs, outputs, units, when it returns None) and
@@ -49,14 +49,14 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
 - It **knows nothing about AI tasks or models.** AI benchmarks (models running on each chip with checked answers), the model ×
   device matrix and the calibration of chip order live in the scheduler. Do not add task names, model names or model weights here.
   What it does measure for AI is synthetic and model-free: the declared and measured TOPS (matrix multiplication in int8 and
-  fp16), the memory bandwidth (matrix × vector) and the AI score of each chip and of the machine (`hw_ai_probe/ia.py`; each
+  fp16), the memory bandwidth (matrix × vector) and the AI score of each chip and of the machine (`hw_ai_probe/ai.py`; each
   runtime's measurement lives in its plugin, `_medir_<backend>.py`, run in that runtime's Python with `-I`).
 - **Vendor-agnostic.** No brand words ("rtx", "arc", "nvidia" as a role…) in the core logic. Devices are `type.number`
   (`cpu.0`, `gpu.0`, `npu.0`); among GPUs, `gpu.0` has the most dedicated memory. A device the library does not recognise is
   never dropped: it is listed with `identified: false` and the raw system data. Identity comes from the operating system;
   backends (cuda, openvino, directml, vulkan, rocm, metal) are plugins that only add to `backends` and `hint`.
 - **Stable output for machines.** `-o json`, the files the library writes and the dicts of its Python API are a contract,
-  written in `hw_ai_probe/contrato.json` (schema ids: `hw-ai-probe/inventory/v3`, `hw-ai-probe/measurements/v2`). A breaking
+  written in `hw_ai_probe/contract.json` (schema ids: `hw-ai-probe/inventory/v3`, `hw-ai-probe/measurements/v2`). A breaking
   change gets a new version and a migration of existing files — no compatibility shims kept in the code.
 - **Users:** the scheduler (as a Python library and through the console) and other AIs (through `api-resources -o json` and
   `explain <resource>`). Error messages must tell the reader what to do next.
@@ -68,8 +68,8 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
   tool or module is missing simply does not report, without errors. A backend living in another Python environment is reached
   through the configuration (`backend_python`, `python_search`), never by importing it here.
 - **One responsibility per module** (SOLID): `inventory/` collects devices (one collector per OS, one plugin per backend),
-  `benchmarks.py` measures memory and disk, `uso.py`/`uso_gpu.py` read live usage, `sentinela.py` watches runs, `medidas.py`
-  reads and writes the measurements file, `console.py` is the generic console, `comandos.py` registers the commands. Put new
+  `benchmarks.py` measures memory and disk, `usage.py`/`gpu_usage.py` read live usage, `sentinel.py` watches runs, `measurements.py`
+  reads and writes the measurements file, `console.py` is the generic console, `commands.py` registers the commands. Put new
   code where its responsibility already lives; do not duplicate a reading that another module already does.
 - **Data in files, named rulers in code.** Thresholds and limits are named constants (e.g. `TEMPO_SONDA_S`,
   `BATIMENTO_RECENTE_S`), not magic numbers. Avoid module-level mutable globals; keep caches in an instance or a function.
@@ -86,9 +86,9 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
 ## Engineering rules
 - **Versions.** The package follows SemVer: patch for fixes and docs that do not change the output contract; minor for new
   commands, plugins, benchmark formats or compatible additions to the output; major for removing or renaming commands, or for
-  breaking the contract after 1.0.0. The output contract (`contrato.json` `version`) goes up whenever a field or type is added,
+  breaking the contract after 1.0.0. The output contract (`contract.json` `version`) goes up whenever a field or type is added,
   removed or renamed, or the score formula or reference changes. Once a version is published, its fingerprint in
-  `tests/guards/test_contrato.py` is never overwritten: a change adds a new version. `inventory_schema` and
+  `tests/guards/test_contract.py` is never overwritten: a change adds a new version. `inventory_schema` and
   `measurements_schema` go up only when that file's structure changes, together with the migration of stored files. Until the
   first public release the contract stays at version 1.
 - **TDD, always.** Write the test first, run it alone and see it fail for the right reason (it must catch the known defect),
@@ -122,7 +122,7 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
 A verb-resource command line: one predictable shape, plain English verbs, nouns for resources, the same output formats and the same
 error shape for every command, so whoever learns one command can guess the others and an AI can discover everything from
 `api-resources`. The engine is `hw_ai_probe/console.py` (generic: it knows nothing about hardware, so a program that uses the lib
-can reuse it); the commands are registered in `hw_ai_probe/comandos.py`.
+can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
 - **Shape:** `hw-ai-probe <verb> <resource> [name...] [--option value | --flag] [-o table|wide|json] [--no-headers] [-- command...]`.
   Verbs are plain English actions (`get`, `describe`, `scan`, `run`, `set`, `logs`); resources are nouns, plural for lists
   (`get devices`) and singular for one item (`describe device gpu.0`). Everything after `--` is passed through untouched.
@@ -150,8 +150,8 @@ can reuse it); the commands are registered in `hw_ai_probe/comandos.py`.
   - what went wrong is `problem`, what to do next is `hint`; a path is named by what it is (`file`, `folder`, `log`), and the
     option that takes it has the same name (`--folder` → `folder`);
   - the `raw` of a device follows the same rule (no system-specific casing such as `PNPDeviceID`).
-  hw-ai-probe keeps these rules in `hw_ai_probe/contrato.json` (every field, type and nullability), checked by
-  `tests/guards/test_contrato.py`; a change of a field bumps the contract version and migrates stored files.
+  hw-ai-probe keeps these rules in `hw_ai_probe/contract.json` (every field, type and nullability), checked by
+  `tests/guards/test_contract.py`; a change of a field bumps the contract version and migrates stored files.
 - **Paths in output** show the home folder as `~`.
 - **Options are explicit:** nothing writes a file unless told where (`--file`, `--folder`, `--log`); without it, commands only show.
 

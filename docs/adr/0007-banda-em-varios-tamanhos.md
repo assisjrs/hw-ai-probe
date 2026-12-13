@@ -25,5 +25,5 @@ cache conhecido (o L3 da CPU; numa placa, o L2 dela). Vale o melhor tamanho que 
 Numa GPU integrada, a matriz de 128 MB deu 45 GB/s e a de 512 MB deu 7 GB/s: o runtime trocou de caminho com os pesos grandes.
 
 ## No código
-- `hw_ai_probe/ia.py` (`TAMANHOS_BANDA_MB`, `tamanhos_banda`)
-- `hw_ai_probe/inventory/backends/_medir_openvino.py` e `_medir_cuda.py` (`_banda`)
+- `hw_ai_probe/ai.py` (`TAMANHOS_BANDA_MB`, `tamanhos_banda`)
+- `hw_ai_probe/inventory/backends/_measure_openvino.py` e `_measure_cuda.py` (`_banda`)

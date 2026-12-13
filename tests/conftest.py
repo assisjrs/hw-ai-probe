@@ -29,8 +29,8 @@ def sem_configuracao_de_verdade(monkeypatch, tmp_path, request):
     from hw_ai_probe.inventory import dxcore
     monkeypatch.setattr(dxcore, 'listar', lambda: [])
 
-    from hw_ai_probe.inventory import comum as _comum   # o registro de verdade também fica fora dos testes
+    from hw_ai_probe.inventory import common as _comum   # o registro de verdade também fica fora dos testes
     monkeypatch.setattr(_comum, '_registro_padrao', lambda chave, valor: None); monkeypatch.setattr(_comum, '_memoria_padrao', lambda: {})
-    from hw_ai_probe.inventory import instrucoes                 # o cpuid, o cache e as classes de núcleo de verdade também
-    monkeypatch.setattr(instrucoes, 'cpuid', lambda folha, subfolha=0: None)
+    from hw_ai_probe.inventory import instructions                 # o cpuid, o cache e as classes de núcleo de verdade também
+    monkeypatch.setattr(instructions, 'cpuid', lambda folha, subfolha=0: None)
     monkeypatch.setattr(_comum, '_cache_padrao', lambda: None); monkeypatch.setattr(_comum, '_classes_padrao', lambda: None)

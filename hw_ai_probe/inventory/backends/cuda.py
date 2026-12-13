@@ -44,7 +44,7 @@ def detectar(ctx):
     return out or None
 
 
-# o uso ao vivo; o núcleo pergunta por hw_ai_probe.uso_gpu
+# o uso ao vivo; o núcleo pergunta por hw_ai_probe.gpu_usage
 def _num(s):
     try: return int(float(s))
     except ValueError: return None           # '[N/A]' no Windows WDDM: sem memória por processo
@@ -69,7 +69,7 @@ def uso_dispositivos():
 
 
 def uso():
-    """a GPU NVIDIA agora, pelo nvidia-smi (para hw_ai_probe.uso_gpu): {'processes': [{'pid', 'memory_used_mb' (None no Windows WDDM), 'name'}], 'memory_used_mb', 'memory_mb',
+    """a GPU NVIDIA agora, pelo nvidia-smi (para hw_ai_probe.gpu_usage): {'processes': [{'pid', 'memory_used_mb' (None no Windows WDDM), 'name'}], 'memory_used_mb', 'memory_mb',
     'utilization_pct' (o % de uso do motor de cálculo)};
     sem nvidia-smi, a placa vazia. Sem cache nem arquivo: quem compartilha a leitura entre processos é o programa que usa a lib."""
     v = {'processes': [], 'memory_used_mb': 0, 'memory_mb': 0, 'utilization_pct': 0}
@@ -132,13 +132,13 @@ def capacidade(ctx, atributos=None):
 
 
 def medir_ia(ctx, alvo, segundos):
-    """mede a placa no Python que tem o PyTorch com CUDA (_medir_cuda.py); sem ele, None (outro backend tenta, ou a linha diz o que fazer)"""
+    """mede a placa no Python que tem o PyTorch com CUDA (_measure_cuda.py); sem ele, None (outro backend tenta, ou a linha diz o que fazer)"""
     py = ctx.python_de(NOME, 'torch', aceita=(SONDA_TORCH, lambda d: bool(d.get('cuda'))))
     if not py: return None
     import json
-    script = os.path.join(os.path.dirname(__file__), '_medir_cuda.py')
-    from hw_ai_probe import ia
-    tamanhos = ','.join(str(t) for t in ia.TAMANHOS_BANDA_MB)   # a lista inteira: a placa filtra pelo L2 dela, não pelo cache da CPU
+    script = os.path.join(os.path.dirname(__file__), '_measure_cuda.py')
+    from hw_ai_probe import ai
+    tamanhos = ','.join(str(t) for t in ai.TAMANHOS_BANDA_MB)   # a lista inteira: a placa filtra pelo L2 dela, não pelo cache da CPU
     saida = ctx.roda([py, '-I', script, str(alvo), str(segundos), tamanhos], TEMPO_MEDIR_S)   # -I: sem a pasta dos plugins no caminho
     try: return json.loads((saida or '').strip().splitlines()[-1])
     except (ValueError, IndexError): return {'problem': 'the CUDA measurement gave no answer (timeout or crash)', 'hint': 'run it again; '

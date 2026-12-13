@@ -10,10 +10,10 @@ descobertos na hora) acrescentam como usar cada dispositivo. Dispositivo desconh
 Sem estado e sem rede; a saída não traz usuário nem nome do computador (a pasta do usuário vira ~)."""
 import concurrent.futures
 
-from hw_ai_probe import contrato
-from hw_ai_probe.inventory import backends, comum, linux, macos, windows
+from hw_ai_probe import contract
+from hw_ai_probe.inventory import backends, common, linux, macos, windows
 
-SCHEMA = contrato.carregar()['inventory_schema']     # o contrato é a fonte do esquema (v3: o raw no padrão de nomes)
+SCHEMA = contract.carregar()['inventory_schema']     # o contrato é a fonte do esquema (v3: o raw no padrão de nomes)
 COLETORES = {'Windows': windows, 'Linux': linux, 'Darwin': macos}
 
 
@@ -26,21 +26,21 @@ def _checar(ctx, devs, memoria):
 
 
 def levantar(ctx=None):
-    ctx = ctx or comum.Ctx()
+    ctx = ctx or common.Ctx()
     coletor = COLETORES.get(ctx.sistema)
     # o coletor e os plugins esperam programas de fora (PowerShell, as ferramentas dos plugins, outro Python): rodam juntos
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
         plugins = ex.submit(backends.rodar_todos, ctx)
-        base = coletor.coletar(ctx) if coletor else {'devices': [comum.cpu_basica(ctx)], 'memory': {'memory_mb': None, 'modules': []}, 'disks': [], 'audio': []}
+        base = coletor.coletar(ctx) if coletor else {'devices': [common.cpu_basica(ctx)], 'memory': {'memory_mb': None, 'modules': []}, 'disks': [], 'audio': []}
         achados = plugins.result()
     devs = base['devices']
-    comum.integrar(devs, achados)
-    comum.dar_dicas(devs, backends.descobrir())
-    comum.atribuir_ids(devs)
+    common.integrar(devs, achados)
+    common.dar_dicas(devs, backends.descobrir())
+    common.atribuir_ids(devs)
     if not base['memory'].get('memory_mb'):                  # sem o sistema, a leitura direta (GlobalMemoryStatusEx, /proc/meminfo)
         try: base['memory']['memory_mb'] = (ctx.memoria() or {}).get('memory_mb')
         except Exception: pass                              # noqa: BLE001 — sem leitura direta, o aviso 'memory' diz
     _checar(ctx, devs, base['memory'])
     inv = {'schema': SCHEMA, 'os': {'system': ctx.sistema, 'release': ctx.release, 'machine': ctx.maquina}, 'devices': devs,
            'memory': base['memory'], 'disks': base['disks'], 'audio': base['audio'], 'warnings': sorted(ctx.avisos, key=lambda a: a['source'])}
-    return comum.sanitizar(inv, home=ctx.home, usuario=ctx.usuario, host=ctx.host)
+    return common.sanitizar(inv, home=ctx.home, usuario=ctx.usuario, host=ctx.host)

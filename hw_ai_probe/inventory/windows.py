@@ -1,12 +1,12 @@
 """Windows: uma chamada de PowerShell com Get-CimInstance, saída em JSON; cada seção tolera falha. Limites sem dependência:
 a memória da GPU vem do registro (HardwareInformation.qwMemorySize; o AdapterRAM do CIM trava em 4 GB e é ignorado quando está no teto);
-aceleradores de IA (NPU) só aparecem se o driver os registra nas classes ComputeAccelerator/NeuralProcessor; instruções, ver instrucoes.py.
+aceleradores de IA (NPU) só aparecem se o driver os registra nas classes ComputeAccelerator/NeuralProcessor; instruções, ver instructions.py.
 O que está nessas classes o sistema já diz que é acelerador (identificado, qualquer nome: uma NPU saía 'known: false');
 a versão do driver vem do registro e o modelo dos ids PCI, sem precisar de backend."""
 import ctypes, json, os, re
 
-from hw_ai_probe.inventory import instrucoes
-from hw_ai_probe.inventory.comum import cpu_basica, dispositivo, nomes_casam
+from hw_ai_probe.inventory import instructions
+from hw_ai_probe.inventory.common import cpu_basica, dispositivo, nomes_casam
 
 MB = 1048576
 TETO_ADAPTER_RAM = 4294967295                  # o campo é de 32 bits: nesse valor ou acima não diz a memória de verdade
@@ -114,13 +114,13 @@ def _hibrida(classes):
 def _cpu(ctx):
     """a CPU pelo registro (o sistema diz: identificada), os núcleos pela API e as instruções pelo cpuid — o CIM do
     processador levava 1,3 s; sem o registro (raro), o básico da biblioteca padrão, com as instruções"""
-    inst = (ctx.instrucoes_windows or instrucoes.do_windows)()
+    inst = (ctx.instrucoes_windows or instructions.do_windows)()
     nome = ctx.registro(CHAVE_CPU, 'ProcessorNameString')
     if not nome:
-        basica = cpu_basica(ctx); basica.update(instructions=list(inst), precisions=instrucoes.precisoes_cpu(inst))
+        basica = cpu_basica(ctx); basica.update(instructions=list(inst), precisions=instructions.precisoes_cpu(inst))
         return basica
     return dispositivo('cpu', name=str(nome).strip(), vendor=_texto(ctx.registro(CHAVE_CPU, 'VendorIdentifier')),
-                       model=_texto(ctx.registro(CHAVE_CPU, 'Identifier')), instructions=list(inst), precisions=instrucoes.precisoes_cpu(inst),
+                       model=_texto(ctx.registro(CHAVE_CPU, 'Identifier')), instructions=list(inst), precisions=instructions.precisoes_cpu(inst),
                        raw={'core_count': ctx.nucleos(), 'thread_count': os.cpu_count(), 'base_clock_mhz': ctx.registro(CHAVE_CPU, '~MHz'),
                             'cache_mb': ctx.cache_mb(), **_hibrida(ctx.classes_de_nucleo())})
 

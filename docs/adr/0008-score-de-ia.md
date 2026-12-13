@@ -33,5 +33,5 @@ memória. Um número que olha só um deles engana: TOPS altos com pouca memória
   entre a memória que o sistema informa para o chip e essa metade). Antes disso a fórmula não fazia essa distinção.
 
 ## No código
-- `hw_ai_probe/ia.py` (`REFERENCIA`, `eixo_memoria`, `score_chip`, `score_maquina`)
-- `tests/unit/test_ia.py`
+- `hw_ai_probe/ai.py` (`REFERENCIA`, `eixo_memoria`, `score_chip`, `score_maquina`)
+- `tests/unit/test_ai.py`

@@ -55,7 +55,7 @@ hw-ai-probe run benchmark ai                       # mede cada chip (int8, fp16,
 hw-ai-probe get health --log runs.jsonl            # execuções com erro, travadas ou perdidas (get runs, logs run <nome>)
 ```
 O mesmo pela biblioteca: `from hw_ai_probe.inventory import levantar` (o inventário em dicionário), `from hw_ai_probe import
-benchmarks` (`memoria()`, `disco(pasta)`), `uso`, `uso_gpu` (o uso ao vivo), `sentinela` (vigiar um processo), `medidas` (o arquivo
+benchmarks` (`memoria()`, `disco(pasta)`), `usage`, `gpu_usage` (o uso ao vivo), `sentinel` (vigiar um processo), `measurements` (o arquivo
 de medidas). `python -m hw_ai_probe` é o mesmo que `hw-ai-probe`.
 
 ### O score de IA
@@ -76,16 +76,16 @@ O método inteiro está na Parte 2 (O score de IA).
 | Caminho | O que é |
 |---|---|
 | `hw_ai_probe/console.py` | o console genérico (verbo, recurso, formatos, erros com dica); genérico: quem usa a lib pode aproveitá-lo |
-| `hw_ai_probe/comandos.py` | os comandos do `hw-ai-probe` (cada um devolve o dado; o console formata) |
-| `hw_ai_probe/inventory/` | o inventário: `windows.py`, `linux.py`, `macos.py` (um coletor por sistema), `dxgi.py` e `dxcore.py` (Windows), `instrucoes.py` (instruções da CPU), `comum.py` (o que é comum e a configuração) |
-| `hw_ai_probe/inventory/backends/` | um plugin por backend de IA: `cuda`, `openvino`, `directml`, `vulkan`, `rocm`, `metal`; `_medir_cuda.py` e `_medir_openvino.py` são as medições de IA que rodam no Python do runtime |
+| `hw_ai_probe/commands.py` | os comandos do `hw-ai-probe` (cada um devolve o dado; o console formata) |
+| `hw_ai_probe/inventory/` | o inventário: `windows.py`, `linux.py`, `macos.py` (um coletor por sistema), `dxgi.py` e `dxcore.py` (Windows), `instructions.py` (instruções da CPU), `common.py` (o que é comum e a configuração) |
+| `hw_ai_probe/inventory/backends/` | um plugin por backend de IA: `cuda`, `openvino`, `directml`, `vulkan`, `rocm`, `metal`; `_measure_cuda.py` e `_measure_openvino.py` são as medições de IA que rodam no Python do runtime |
 | `hw_ai_probe/benchmarks.py` | os testes rápidos de memória e disco |
-| `hw_ai_probe/ia.py` | a capacidade de IA de cada chip (declarada e medida) e o score |
-| `hw_ai_probe/contrato.json`, `contrato.py` | o contrato das saídas (cada campo, tipo e null) e o validador |
-| `hw_ai_probe/uso.py`, `uso_gpu.py` | o uso ao vivo (todos os dispositivos; e a GPU pelos plugins) |
-| `hw_ai_probe/sentinela.py` | a vigilância de execuções (log JSONL, batimento, saúde) |
-| `hw_ai_probe/medidas.py` | o arquivo de medidas (`measurements.json`) e as datas em UTC |
-| `hw_ai_probe/processos.py` | a árvore de processos (quem é filho de quem) |
+| `hw_ai_probe/ai.py` | a capacidade de IA de cada chip (declarada e medida) e o score |
+| `hw_ai_probe/contract.json`, `contract.py` | o contrato das saídas (cada campo, tipo e null) e o validador |
+| `hw_ai_probe/usage.py`, `gpu_usage.py` | o uso ao vivo (todos os dispositivos; e a GPU pelos plugins) |
+| `hw_ai_probe/sentinel.py` | a vigilância de execuções (log JSONL, batimento, saúde) |
+| `hw_ai_probe/measurements.py` | o arquivo de medidas (`measurements.json`) e as datas em UTC |
+| `hw_ai_probe/processes.py` | a árvore de processos (quem é filho de quem) |
 | `tests/` | os testes (pytest): `guards/` (rodam primeiro), `unit/`, `integration/` |
 | `SECURITY.md` | como relatar uma vulnerabilidade e o que quem avalia a segurança precisa saber da lib |
 | `CONTRIBUTING.md` | como contribuir: aponta para o `AGENTS.md`, os testes e o processo de commit, CHANGELOG e ADR |
@@ -171,7 +171,7 @@ hw-ai-probe run benchmark memory --size-mb 32 -o json
 
 ### Esquemas
 - **Contrato:** todas as saídas para máquina (o `-o json`, os arquivos que a lib grava e os dicionários da API Python) estão em
-  `hw_ai_probe/contrato.json`: cada campo, o tipo e se pode ser `null` ou faltar. **Nomes:** a mesma informação tem o mesmo nome em
+  `hw_ai_probe/contract.json`: cada campo, o tipo e se pode ser `null` ou faltar. **Nomes:** a mesma informação tem o mesmo nome em
   todo comando; inglês `snake_case`; medida termina na unidade (`_mb`, `_mhz`, `_c`, `_pct`, `_s`, `_gb_s`…; `memory_mb` é sempre um
   tamanho de memória); contagem termina em `_count`; hora termina em `_at` (ISO 8601 UTC com `Z`); `device` aponta um dispositivo;
   `problem` diz o que deu errado e `hint` o que fazer.

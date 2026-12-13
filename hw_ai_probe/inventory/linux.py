@@ -4,8 +4,8 @@ os módulos de memória (dmidecode), então 'modules' fica vazio; sem lspci, GPU
 Os caminhos são lidos a partir de ctx.raiz, para os testes usarem uma árvore falsa."""
 import os, re
 
-from hw_ai_probe.inventory import instrucoes
-from hw_ai_probe.inventory.comum import cpu_basica, dispositivo
+from hw_ai_probe.inventory import instructions
+from hw_ai_probe.inventory.common import cpu_basica, dispositivo
 
 MB = 1048576
 BYTES_POR_SETOR = 512
@@ -28,10 +28,10 @@ def _cpu(ctx):
     d = _chave_valor(blocos[0])
     threads = len(re.findall(r'^processor\s*:', txt, re.M)) or None
     flags = (d.get('flags') or d.get('Features') or '').split()
-    inst = instrucoes.de_flags(flags)
+    inst = instructions.de_flags(flags)
     modelo = f"Family {d['cpu family']} Model {d.get('model', '?')} Stepping {d.get('stepping', '?')}" if 'cpu family' in d else None
     return dispositivo('cpu', name=d.get('model name') or d.get('Hardware') or d.get('Processor'), vendor=d.get('vendor_id') or d.get('CPU implementer'),
-                       model=modelo, instructions=inst, precisions=instrucoes.precisoes_cpu(inst),
+                       model=modelo, instructions=inst, precisions=instructions.precisoes_cpu(inst),
                        raw={'core_count': int(d['cpu cores']) if d.get('cpu cores', '').isdigit() else None, 'thread_count': threads,
                             'base_clock_mhz': _clock_base(ctx), 'cache_mb': cache_maior_mb(ctx.ler, ctx.listar), **_hibrida(ctx)})
 

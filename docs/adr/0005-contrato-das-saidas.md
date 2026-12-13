@@ -10,7 +10,7 @@ As saídas em JSON são lidas por programas e por agentes de IA. Nomes diferente
 unidades implícitas e datas em fuso local levam a erro de leitura. Uma mudança de campo que passa despercebida quebra quem lê.
 
 ## Decisão
-- Um arquivo de contrato (`hw_ai_probe/contrato.json`) descreve cada saída: campos, tipos e o que pode ser `null`.
+- Um arquivo de contrato (`hw_ai_probe/contract.json`) descreve cada saída: campos, tipos e o que pode ser `null`.
 - Nomes em inglês, `snake_case`, com a unidade no fim (`_mb`, `_gb_s`, `_tops`, `_pct`, `_c`, `_ms`…); contagens terminam em
   `_count`; instantes terminam em `_at`, em ISO 8601 UTC com `Z`; `device` aponta um dispositivo; `problem` e `hint` descrevem
   uma falha.
@@ -26,5 +26,5 @@ unidades implícitas e datas em fuso local levam a erro de leitura. Uma mudança
 - Uma versão publicada não muda sem subir o número.
 
 ## No código
-- `hw_ai_probe/contrato.json`, `hw_ai_probe/contrato.py`
-- `tests/guards/test_contrato.py`, `tests/integration/test_contrato_real.py`
+- `hw_ai_probe/contract.json`, `hw_ai_probe/contract.py`
+- `tests/guards/test_contract.py`, `tests/integration/test_contract_real.py`
