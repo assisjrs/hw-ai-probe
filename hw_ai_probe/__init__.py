@@ -1,3 +1,3 @@
-"""hw-ai-probe: inventário e benchmark de hardware para IA, agnóstico de marca. Mede; quem decide é o programa que a usa."""
-VERSAO = '0.2.0'                # a única fonte da versão: o pyproject a lê daqui (dynamic)
-__version__ = VERSAO
+"""hw-ai-probe: hardware inventory and benchmark for AI, vendor-agnostic. It measures; the program that uses it decides."""
+VERSION = '0.3.0'                # the single source of the version: pyproject reads it from here (dynamic)
+__version__ = VERSION

@@ -1,0 +1,244 @@
+"""The AI capability of each chip: a score for the machine and for each chip, and the AI TOPS.
+Hardware only: synthetic operations, no model and no task.
+  declared   what the chip promises: the runtime catalogue or the driver arithmetic (the plugin says which), or the arithmetic
+             from the CPU instruction sets (cores × clock × operations per cycle); the RAM bandwidth from the modules
+  measured   int8 and fp16 matrix multiplication (compute) and matrix × vector (bandwidth: the bottleneck of an LLM generating text), in
+             the chip's own runtime (plugin with measure_ai_on), each checked against the CPU; one that does not check does not count
+  score      of the chip: geometric mean of compute, bandwidth and capacity, each divided by the REFERENCE (worth 1000) — fixed and
+             uncapped, for old machines (below 1000) and future ones (above); of the machine: the best chip and the sum of the chips
+No state: nothing is written here."""
+import math, time
+
+from hw_ai_probe.inventory import backends as _backends
+from hw_ai_probe import power
+
+# the score reference (the chip worth 1000 points); changing these numbers changes every score: it is a new contract version
+REFERENCE = {'compute_tops': 10.0, 'memory_bandwidth_gb_s': 100.0, 'memory_mb': 8192, 'score': 1000}   # ADR-0008
+
+
+def memory_axis(mb):
+    """the memory axis of the score: linear up to the reference; above it, 1 point each time
+    it doubles (8 GB = 1, 16 = 2, 32 = 3, 64 = 4, 128 = 5). More memory always adds (a bigger model fits), but does not dominate: a CPU
+    with 128 GB does not outscore a much faster card on quantity alone"""
+    r = mb / REFERENCE['memory_mb']
+    return r if r <= 1 else 1 + math.log2(r)
+AI_TYPES = ('cpu', 'gpu', 'npu')
+SECONDS_PER_MEASURE = 2.0
+BYTES_PER_CHANNEL = 8                 # each listed RAM module is one 64-bit channel
+SHARED_FRACTION = 0.5          # integrated GPU and NPU: Windows gives them up to half of the RAM
+
+# operations per cycle per CPU core, by the best instruction set it has (dense; int8 = multiply and add)
+OPS_CPU_INT8 = (('amx_int8', 2048), ('avx512_vnni', 256), ('avx_vnni', 128), ('avx2', 64), ('dotprod', 64), ('sse2', 16), ('neon', 16))
+OPS_CPU_FP32 = (('avx512f', 64), ('fma', 32), ('avx', 16), ('neon', 16), ('sse', 8))
+OPS_CPU_FP16 = (('amx_bf16', 1024), ('avx512_fp16', 128))     # without them, the CPU fp16 runs as fp32
+EFFICIENT_CORE_FACTOR = 0.5        # the efficient core has half the vector width of the performance core (ADR-0009)
+
+
+def _best(instruction_flags, table):
+    return next((ops for name, ops in table if name in instruction_flags), None)
+
+
+def declared_cpu(d):
+    """the CPU arithmetic: physical cores × base clock × operations per cycle of the best instruction set (dense estimate)"""
+    raw, instruction_set = d.get('raw') or {}, set(d.get('instructions') or [])
+    cores, mhz = raw.get('core_count'), raw.get('base_clock_mhz')
+    if raw.get('performance_core_count') and raw.get('efficient_core_count'):          # hybrid CPU: an efficient core counts as half
+        cores = raw['performance_core_count'] + raw['efficient_core_count'] * EFFICIENT_CORE_FACTOR
+    if not cores or not mhz: return {'declared_int8_tops': None, 'declared_fp16_tops': None}
+    per_cycle = cores * mhz * 1e6 / 1e12
+    i8, f32 = _best(instruction_set, OPS_CPU_INT8), _best(instruction_set, OPS_CPU_FP32)
+    f16 = max(x for x in (_best(instruction_set, OPS_CPU_FP16), f32) if x) if (f32 or _best(instruction_set, OPS_CPU_FP16)) else None
+    return {'declared_int8_tops': round(per_cycle * i8, 2) if i8 else None, 'declared_fp16_tops': round(per_cycle * f16, 2) if f16 else None}
+
+
+def ram_bandwidth(memory):
+    """the theoretical RAM bandwidth: the speed of each module (MT/s) × 8 bytes, summed (each listed module is a channel)"""
+    mods = [m for m in (memory or {}).get('modules') or [] if m.get('speed_mhz')]
+    return round(sum(m['speed_mhz'] * 1e6 * BYTES_PER_CHANNEL for m in mods) / 1e9, 1) if mods else None
+
+
+def _ai_memory(d, ram_mb):
+    """the memory the chip uses for AI: the dedicated one (discrete card), the RAM (CPU) or the share of RAM the system gives (integrated, NPU)"""
+    if d['type'] == 'cpu': return ram_mb
+    if uses_ram(d):
+        part = int(ram_mb * SHARED_FRACTION) if ram_mb else None
+        return max(x for x in (d.get('memory_mb'), part) if x) if (d.get('memory_mb') or part) else None
+    return d['memory_mb']
+
+
+BANDWIDTH_SIZES_MB = (64, 128, 256, 512)   # ADR-0007
+# the expected tokens/s of an LLM: generating each token reads all the weights once — tokens/s ≈ bandwidth ÷ weights.
+# Sizes by parameter count (billions), with no model name; int4 = half a byte per parameter, plus 10% (scales, embeddings)
+LLM_SIZES_BILLIONS = (3, 7, 14, 32, 70)   # ADR-0010
+BYTES_PER_INT4_PARAMETER = 0.5
+WEIGHTS_SLACK = 1.1
+MEMORY_HEADROOM_MB = 1024            # the context (KV), the activations and the runtime: without this headroom the model does not run (ADR-0010)
+
+
+def llm_tokens(bw_gb_s, memory_size_mb):
+    """{'llm_<N>b_int4_tok_s': tokens/s ceiling} for each size: bandwidth ÷ weight size in int4 (one user at a time, the whole
+    model in the chip memory; programs reach ~60–85% of it; the prefill is not included). Does not fit in memory (with the
+    MEMORY_HEADROOM_MB headroom) or no bandwidth: None"""
+    out = {}
+    for b in LLM_SIZES_BILLIONS:
+        gb = b * BYTES_PER_INT4_PARAMETER * WEIGHTS_SLACK
+        fits = bw_gb_s and memory_size_mb and gb * 1024 + MEMORY_HEADROOM_MB <= memory_size_mb
+        out[f'llm_{b}b_int4_tok_s'] = round(bw_gb_s / gb, 1) if fits else None
+    return out
+
+
+def bandwidth_sizes(cache_mb):
+    """the sizes (MB) of the bandwidth matrix (several sizes, the best counts): only those at least twice the largest known
+    cache (otherwise the best case would measure the cache, not the memory); if the cache exceeds all of them, a power of 2 above it"""
+    floor = 2 * cache_mb if cache_mb else 0
+    above = [t for t in BANDWIDTH_SIZES_MB if t >= floor]
+    return above or [2 ** math.ceil(math.log2(floor))]
+
+
+def _target(b): return b.get('index') if 'index' in b else b.get('device')
+
+
+def _from_plugin(d, entries):
+    """the plugin entry that describes the device (by backend and the device index or name in it)"""
+    keys = [(b['name'], _target(b)) for b in d.get('backends') or []]
+    return next((e for k in keys for e in entries if (e['backend'], e.get('index', e.get('device'))) == k), None)
+
+
+def plugin_capabilities(ctx=None):
+    out = []
+    for _, mod in _backends.discover():
+        if not hasattr(mod, 'capability'): continue
+        try: out.extend(mod.capability(ctx) or [])
+        except Exception: continue                                  # noqa: BLE001 — a plugin that breaks does not bring the reading down
+    return out
+
+
+def declared(inv, plugins=None, ctx=None):
+    """one row per CPU, GPU and NPU: the declared TOPS and bandwidth, the source and the memory for AI"""
+    entries = (plugins or (lambda: plugin_capabilities(ctx)))()
+    ram = (inv.get('memory') or {}).get('memory_mb'); ram_bw = ram_bandwidth(inv.get('memory'))
+    out = []
+    for d in inv.get('devices') or []:
+        if d['type'] not in AI_TYPES: continue
+        e = _from_plugin(d, entries) or {}
+        if d['type'] == 'cpu':
+            e = {**declared_cpu(d), 'declared_source': 'estimate: physical cores × base clock × operations per cycle of its instruction sets'}
+        bandwidth = e.get('declared_memory_bandwidth_gb_s') or (ram_bw if d['type'] == 'cpu' or d.get('shared_memory') or d['type'] == 'npu' else None)
+        out.append({'device': d['id'], 'name': d.get('name'), 'declared_int8_tops': e.get('declared_int8_tops'),
+                    'declared_fp16_tops': e.get('declared_fp16_tops'), 'declared_memory_bandwidth_gb_s': bandwidth,
+                    'declared_source': e.get('declared_source'), 'memory_mb': _ai_memory(d, ram)})
+    return out
+
+
+def chip_score(r):
+    """1000 × cube root of (compute/ref × bandwidth/ref × memory_axis); compute is the geometric mean of the int8 and fp16 that
+    checked (only one: that one). Without measured compute, bandwidth or memory: None (nothing is made up)"""
+    tops = [x for x in (r.get('int8_tops'), r.get('fp16_tops')) if x]
+    if not tops or not r.get('memory_bandwidth_gb_s') or not r.get('memory_mb'): return None
+    comp = math.prod(tops) ** (1 / len(tops))
+    axes = (comp / REFERENCE['compute_tops'], r['memory_bandwidth_gb_s'] / REFERENCE['memory_bandwidth_gb_s'],
+             memory_axis(r['memory_mb']))
+    return round(REFERENCE['score'] * math.prod(axes) ** (1 / 3))
+
+
+def uses_ram(d):
+    """the chip uses the system RAM: an integrated GPU or a chip that does not report its own memory (the same criterion as the memory axis)"""
+    return bool(d.get('shared_memory') or not d.get('memory_mb'))
+
+
+def memory_domains(inv):
+    """{device: memory domain}: CPU, integrated GPU and NPU share the RAM ('ram'); each dedicated card is its own domain"""
+    return {d['id']: ('ram' if d['type'] in ('cpu', 'npu') or uses_ram(d) else d['id'])
+            for d in inv.get('devices') or [] if d['type'] in AI_TYPES}
+
+
+def machine_score(rows, domains=None):
+    """the best chip (what a single task reaches) and the sum of what the machine sustains in parallel: per memory domain, the
+    best chip of each (CPU, integrated GPU and NPU share the RAM and the bus: adding them would count the memory several times; ADR-0008).
+    Without the domains, each chip is its own domain. The summed TOPS still add up all of them: compute runs in parallel"""
+    def total(key):
+        vals = [x[key] for x in rows if x.get(key)]
+        return round(sum(vals), 2) if vals else None
+    totals = {'total_int8_tops': total('int8_tops'), 'total_fp16_tops': total('fp16_tops'),           # the machine TOPS
+              'declared_total_int8_tops': total('declared_int8_tops'), 'declared_total_fp16_tops': total('declared_fp16_tops')}
+    scored = [x for x in rows if x.get('score') is not None]
+    if not scored: return {'best_score': None, 'best_device': None, 'total_score': None, **totals}
+    best = max(scored, key=lambda x: x['score'])
+    by_domain = {}
+    for x in scored:
+        k = (domains or {}).get(x['device'], x['device'])
+        by_domain[k] = max(by_domain.get(k, 0), x['score'])
+    return {'best_score': best['score'], 'best_device': best['device'], 'total_score': sum(by_domain.values()), **totals}
+
+
+def plugin_meters():
+    return {name: mod.measure for name, mod in _backends.discover() if hasattr(mod, 'measure')}
+
+
+MEASURES = ('int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s')
+CHECK_BY_TEST = {'int8_tops': 'int8', 'fp16_tops': 'fp16', 'memory_bandwidth_gb_s': 'bandwidth'}
+EXTRAS = ('transfer_gb_s', 'compile_s', 'startup_s', 'release_s', 'memory_released', 'fp16_runs_as', 'int8_runs_as')
+PRECISION_SPELLING = {'f16': 'fp16', 'f32': 'fp32', 'bf16': 'bf16', 'fp16': 'fp16', 'fp32': 'fp32', 'i8': 'int8', 'u8': 'int8', 'int8': 'int8'}   # the runtime spelling → the tests spelling
+EMPTY_ROW = {**{k: None for k in MEASURES + EXTRAS}, 'backend': None, **{f'llm_{b}b_int4_tok_s': None for b in LLM_SIZES_BILLIONS}}
+TEST_FIELDS = ('test', 'precision', 'runs_as', 'throughput_tops', 'bandwidth_gb_s', 'latency_ms', 'error_pct', 'checked')
+
+
+def _measure_all(d, ctx, meters, seconds):
+    """a card that runs on more than one runtime is measured by all of them: every runtime of the chip that can measure, in backend order"""
+    out = []
+    for b in d.get('backends') or []:
+        f = meters.get(b['name'])
+        if f and b['name'] not in {x[0] for x in out}:
+            m = f(ctx, _target(b), seconds)
+            if m: out.append((b['name'], m))
+    return out
+
+
+def _from_runtime(base, backend, m):
+    """the chip row with what a runtime measured (what did not check does not count)"""
+    row = {**base, 'backend': backend}
+    if m.get('problem'): return {**row, 'problem': m['problem'], 'hint': m.get('hint')}
+    ok = m.get('checked') or {}
+    row.update({k: m.get(k) for k in EXTRAS}, check=m.get('check'))
+    row['fp16_runs_as'] = PRECISION_SPELLING.get(m.get('precision'), m.get('precision'))     # the same spelling as the tests
+    row['int8_runs_as'] = PRECISION_SPELLING.get(m.get('int8_runs_as'), m.get('int8_runs_as'))
+    if row['int8_runs_as'] not in (None, 'int8'):                     # int8 emulated in fp16/fp32 does not count
+        ok = {**ok, 'int8': False}
+        row['check'] = '; '.join(x for x in (row.get('check'), f"int8: emulated in {row['int8_runs_as']} (not counted)") if x)
+    for k in MEASURES: row[k] = m.get(k) if ok.get(CHECK_BY_TEST[k]) else None
+    row['checked'] = all(ok.get(CHECK_BY_TEST[k]) for k in MEASURES)    # a test that did not run also fails
+    row['score'] = chip_score(row)
+    return row
+
+
+def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, seconds=SECONDS_PER_MEASURE, power_source_fn=None):
+    """measures each chip with every runtime of it that can measure and keeps the fully checked result (a partial one loses, even
+    with a higher score; then, the highest score); joins the declared values and the score"""
+    t0 = time.perf_counter()
+    meters = meters if meters is not None else plugin_meters()
+    decl = {x['device']: x for x in (declared_from or (lambda i: declared(i, ctx=ctx)))(inv)}
+    ram = (inv.get('memory') or {}).get('memory_mb')
+    rows, tests = [], []
+    for d in inv.get('devices') or []:
+        if d['type'] not in AI_TYPES or (devices and d['id'] not in devices): continue
+        base = decl.get(d['id']) or {'device': d['id'], 'name': d.get('name'), 'declared_int8_tops': None, 'declared_fp16_tops': None,
+                                     'declared_memory_bandwidth_gb_s': None, 'declared_source': None, 'memory_mb': _ai_memory(d, ram)}
+        empty = {**base, **EMPTY_ROW, 'score': None, 'checked': False, 'check': None, 'problem': None, 'hint': None}
+        measures = _measure_all(d, ctx, meters, seconds)
+        if not measures:
+            rows.append({**empty, 'problem': 'no AI runtime that can measure this device', 'hint': d.get('hint') or
+                           'install an AI runtime for this device and point the library to its Python (see the hint of: hw-ai-probe get devices)'})
+            continue
+        candidates = [_from_runtime(empty, b, m) for b, m in measures]
+        # the fully checked runtime beats a partial one, even with a higher score; then, the highest score
+        chosen = max(candidates, key=lambda x: (x['checked'], x['score'] is not None, x['score'] or 0))
+        others = [f"{x['backend']}: {x['problem']}" for x in candidates if x is not chosen and x.get('problem')]
+        if others: chosen['check'] = '; '.join([*([chosen['check']] if chosen.get('check') else []), *others])
+        bandwidths = [chosen.get('memory_bandwidth_gb_s')] + [t.get('bandwidth_gb_s') for b, m in measures if b == chosen['backend']
+                                                             for t in m.get('tests') or [] if t.get('checked') and t.get('bandwidth_gb_s')]
+        chosen.update(llm_tokens(max((x for x in bandwidths if x), default=None), chosen.get('memory_mb')))
+        rows.append(chosen)
+        tests += [{'device': d['id'], 'backend': b, **{k: t.get(k) for k in TEST_FIELDS}} for b, m in measures for t in m.get('tests') or []]
+    measures = [x for x in rows if x['backend']]
+    return {'benchmark': 'ai', 'reference': dict(REFERENCE), 'devices': rows, 'tests': tests, 'machine': machine_score(rows, memory_domains(inv)),
+            'elapsed_s': round(time.perf_counter() - t0, 1), 'power_source': (power_source_fn or power.source)(), 'checked': bool(measures) and all(x['checked'] for x in measures)}

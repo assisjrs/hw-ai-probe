@@ -1,0 +1,150 @@
+"""Sentinel: sensors of the time spent in a run that say whether it got stuck, the errors it had and logs an AI can audit
+(health check). An isolated module of the library: each run becomes
+events in a JSONL log in English (start, heartbeat, end, error), in the file the caller points to; health comes from reading the log."""
+import json, subprocess, sys
+
+import pytest
+
+from hw_ai_probe import sentinel as s
+
+
+class Clock:
+    def __init__(self): self.t = 1000.0
+    def __call__(self): return self.t
+
+
+@pytest.fixture
+def clock(): return Clock()
+
+
+def _events(path): return [json.loads(l) for l in open(path, encoding='utf-8')]
+
+
+def test_a_run_that_ends_well_leaves_start_heartbeat_and_end(tmp_path, clock):
+    log = tmp_path / 'runs.jsonl'
+    with s.Run(str(log), 'job-1', task='task-a', device='gpu.0', expected_s=60, clock=clock) as ex:
+        clock.t += 10; ex.heartbeat('frame 10/49')
+        clock.t += 20
+    ev = _events(log)
+    assert [e['event'] for e in ev] == ['start', 'heartbeat', 'end']
+    assert ev[0] == {'event_at': ev[0]['event_at'], 'run': 'job-1', 'event': 'start', 'task': 'task-a', 'device': 'gpu.0', 'expected_s': 60, 'pid': ev[0]['pid'],
+                     'pid_started_at': ev[0]['pid_started_at']}
+    assert ev[1]['message'] == 'frame 10/49' and ev[1]['elapsed_s'] == 10
+    assert ev[2]['status'] == 'ok' and ev[2]['elapsed_s'] == 30
+
+
+def test_classified_error_is_re_raised(tmp_path, clock):
+    log = tmp_path / 'runs.jsonl'
+    with pytest.raises(RuntimeError):
+        with s.Run(str(log), 'x', clock=clock):
+            raise RuntimeError('CUDA out of memory. Tried to allocate 2.00 GiB')
+    end = _events(log)[-1]
+    assert end['event'] == 'error' and end['error_class'] == 'out_of_memory' and 'CUDA out of memory' in end['message']
+
+
+@pytest.mark.parametrize('text, klass', [
+    ('MemoryError', 'out_of_memory'), ('RuntimeError: CUDA error: out of memory', 'out_of_memory'),
+    ('std::bad_alloc', 'out_of_memory'), ('FileNotFoundError: [Errno 2] No such file', 'missing_file'),
+    ('device lost (nvlddmkm)', 'device_lost'), ('CUDA error: an illegal memory access', 'device_error'),
+    ('TimeoutError: passed 240 s', 'timeout'), ('checks passed 10/12', 'unknown'), ('KeyboardInterrupt', 'interrupted'), ('ValueError: bad', 'unknown')])
+def test_error_classes(text, klass):
+    assert s.classify(text) == klass
+
+
+def test_health_reads_the_log_and_gives_the_state_of_each_run(tmp_path, clock):
+    log = str(tmp_path / 'runs.jsonl')
+    with s.Run(log, 'ok-1', expected_s=10, clock=clock): clock.t += 5
+    try:
+        with s.Run(log, 'error-1', clock=clock): raise MemoryError()
+    except MemoryError: pass
+    alive_run = s.Run(log, 'alive-1', expected_s=100, heartbeat_max_s=30, clock=clock); alive_run.__enter__()
+    stopped_run = s.Run(log, 'stopped-1', expected_s=1000, heartbeat_max_s=30, clock=clock); stopped_run.__enter__()
+    slow_run = s.Run(log, 'slow-1', expected_s=10, heartbeat_max_s=600, clock=clock); slow_run.__enter__()
+    clock.t += 40; alive_run.heartbeat()
+    health = {r['run']: r for r in s.health(log, now=clock())}
+    assert health['ok-1']['status'] == 'ok' and health['ok-1']['elapsed_s'] == 5
+    assert health['error-1']['status'] == 'error' and health['error-1']['error_class'] == 'out_of_memory'
+    assert health['alive-1']['status'] == 'running'
+    assert health['stopped-1']['status'] == 'stalled' and 'no heartbeat' in health['stopped-1']['problem']
+    assert health['slow-1']['status'] == 'stalled' and 'expected' in health['slow-1']['problem']   # 40 s with 10 expected
+
+
+def test_health_of_a_missing_log_is_empty(tmp_path):
+    assert s.health(str(tmp_path / 'missing.jsonl')) == []
+
+
+def test_broken_line_in_the_log_does_not_break_the_reading(tmp_path, clock):
+    log = tmp_path / 'runs.jsonl'
+    with s.Run(str(log), 'a', clock=clock): pass
+    with open(log, 'a', encoding='utf-8') as f: f.write('{broken\n')
+    assert [r['run'] for r in s.health(str(log), now=clock())] == ['a']
+
+
+def test_events_of_a_run(tmp_path, clock):
+    log = str(tmp_path / 'runs.jsonl')
+    with s.Run(log, 'a', clock=clock): pass
+    with s.Run(log, 'b', clock=clock): pass
+    assert [e['run'] for e in s.events(log, 'b')] == ['b', 'b']
+
+
+def test_watch_process_marks_the_heartbeat_by_output_and_the_exit_code(tmp_path):
+    """an outside command: each output line is a sign of life; a nonzero code becomes an error classified from the output"""
+    log = str(tmp_path / 'runs.jsonl')
+    code = s.watch_process(log, 'proc-ok', [sys.executable, '-c', 'print("one"); print("two")'], expected_s=30)
+    assert code == 0 and [e['event'] for e in s.events(log, 'proc-ok')] == ['start', 'process', 'heartbeat', 'heartbeat', 'end']   # the child's pid
+    code = s.watch_process(log, 'proc-error', [sys.executable, '-c', 'import sys; print("CUDA out of memory"); sys.exit(3)'])
+    end = s.events(log, 'proc-error')[-1]
+    assert code == 3 and end['event'] == 'error' and end['error_class'] == 'out_of_memory' and end['exit_code'] == 3
+
+
+def test_watch_process_ends_by_pid_what_exceeds_the_limit(tmp_path):
+    log = str(tmp_path / 'runs.jsonl')
+    code = s.watch_process(log, 'stuck', [sys.executable, '-c', 'import time; time.sleep(30)'], timeout_s=1)
+    end = s.events(log, 'stuck')[-1]
+    assert code == s.TIMEOUT_EXIT_CODE and end['error_class'] == 'timeout'
+
+
+def test_with_no_state_nothing_is_written_outside_the_log(tmp_path, clock):
+    with s.Run(str(tmp_path / 'runs.jsonl'), 'a', clock=clock): pass
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['runs.jsonl']
+
+
+def test_watch_process_forwards_the_output_when_asked(tmp_path):
+    """in a watched command, the program output keeps showing up for the caller"""
+    seen_list = []
+    s.watch_process(str(tmp_path / 'runs.jsonl'), 'echo', [sys.executable, '-c', 'print("hi"); print("bye")'], echo=seen_list.append)
+    assert seen_list == ['hi', 'bye']
+
+
+def test_watch_process_with_an_output_file_separates_the_result_from_the_log(tmp_path):
+    """a program that writes the RESULT to stdout (llama-bench -o json) and the log to stderr: the result goes whole
+    to the file; the log is what serves as the sign of life (and as the echo); the error is classified from the log"""
+    log, output, echo = str(tmp_path / 'runs.jsonl'), tmp_path / 'result.json', []
+    prog = 'import sys, json; print("loading", file=sys.stderr); print(json.dumps({"ok": 1})); print("ready", file=sys.stderr)'
+    code = s.watch_process(log, 'with-file', [sys.executable, '-c', prog], output_file=str(output), echo=echo.append)
+    assert code == 0 and json.loads(output.read_text(encoding='utf-8')) == {'ok': 1} and echo == ['loading', 'ready']
+    prog = 'import sys; print("{}"); print("CUDA out of memory", file=sys.stderr); sys.exit(2)'
+    assert s.watch_process(log, 'with-file-error', [sys.executable, '-c', prog], output_file=str(output)) == 2
+    assert s.events(log, 'with-file-error')[-1]['error_class'] == 'out_of_memory'
+
+
+# ---------------- a run whose process died from outside does not stay 'running' forever ----------------
+def test_start_records_the_pid_and_so_does_the_watched_process(tmp_path):
+    import os
+    log = str(tmp_path / 'runs.jsonl')
+    with s.Run(log, 'here'): pass
+    assert _events(log)[0]['pid'] == os.getpid()
+    s.watch_process(log, 'child', [sys.executable, '-c', 'print(1)'])
+    ev = [e for e in _events(log) if e['run'] == 'child']
+    assert any(e['event'] == 'process' and e['pid'] != os.getpid() for e in ev)
+
+
+def test_process_that_vanished_without_an_end_becomes_lost(tmp_path, clock):
+    log = str(tmp_path / 'runs.jsonl')
+    s._write(log, {'event_at': '2026-12-11T10:00:00+00:00', 'run': 'vanished', 'event': 'start', 'pid': 111})
+    s._write(log, {'event_at': '2026-12-11T10:00:01+00:00', 'run': 'vanished', 'event': 'process', 'pid': 222})
+    s._write(log, {'event_at': '2026-12-11T10:00:00+00:00', 'run': 'alive', 'event': 'start', 'pid': 333})
+    s._write(log, {'event_at': '2026-12-11T10:00:00+00:00', 'run': 'old', 'event': 'start'})                 # old log, without pid
+    r = {x['run']: x for x in s.health(log, now=s._t('2026-12-11T10:05:00+00:00'), alive=lambda pid, start=None: pid == 333)}
+    assert r['vanished']['status'] == 'lost' and '222' in r['vanished']['problem']
+    assert r['alive']['status'] == 'running' and r['old']['status'] == 'running'

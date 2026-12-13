@@ -8,6 +8,7 @@
 !*.json
 !*.jsonl
 !*.svg
+!*.png
 !*.md
 !*.txt
 !*.sh

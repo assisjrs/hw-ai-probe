@@ -11,7 +11,7 @@ pasta do usuário (`C:\Users\fulano\...`), o nome do usuário ou o nome do compu
 defeito, num log compartilhado ou numa conversa vazaria esses dados sem perceber.
 
 ## Decisão
-- Toda saída passa por um sanitizador (`sanitizar`) antes de sair: a pasta do usuário vira `~`, o nome do usuário vira `<user>`
+- Toda saída passa por um sanitizador (`sanitize`) antes de sair: a pasta do usuário vira `~`, o nome do usuário vira `<user>`
   e o nome do computador vira `<host>`.
 - A troca vale para todo texto, em qualquer nível de dicionários e listas, e ignora maiúsculas e minúsculas; a pasta é
   trocada com barras invertidas ou normais.
@@ -27,7 +27,7 @@ defeito, num log compartilhado ou numa conversa vazaria esses dados sem perceber
 - Os testes usam nomes fictícios e passam a pasta, o usuário e o computador por parâmetro, sem depender da máquina onde rodam.
 
 ## No código
-- `hw_ai_probe/inventario/comum.py` (`sanitizar`)
-- `testes/unidade/test_inv_comum.py::test_sanitizar_tira_pasta_do_usuario_usuario_e_computador`
-- `testes/unidade/test_inv_levantar.py::test_saida_sem_usuario_nem_computador`
-- `testes/unidade/test_regressoes_inventario_console.py::test_erro_do_console_nao_mostra_a_pasta_do_usuario`
+- `hw_ai_probe/inventory/common.py` (`sanitize`)
+- `tests/unit/test_inv_common.py::test_sanitize_removes_the_user_folder_user_and_computer`
+- `tests/unit/test_inv_collect.py::test_output_without_user_or_computer_name`
+- `tests/unit/test_regressions_inventory_console.py::test_console_error_does_not_show_the_user_folder`

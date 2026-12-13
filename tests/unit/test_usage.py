@@ -1,0 +1,193 @@
+"""The current usage of each accelerator and of the RAM (live monitoring, not only NVIDIA, with a CLI command). Windows: the
+GPU performance counters (the Task Manager ones; they cover the iGPU and the NPU), matched with DXGI by LUID;
+the NPU is the adapter with a 'neural' engine. FAKE data here."""
+import json, types
+
+from hw_ai_probe import usage
+
+SAMPLES = [
+    {'c': 'utilization percentage', 'i': 'pid_10_luid_0x00000000_0x000000a1_phys_0_eng_0_engtype_3d', 'v': 30.0},
+    {'c': 'utilization percentage', 'i': 'pid_11_luid_0x00000000_0x000000a1_phys_0_eng_0_engtype_3d', 'v': 25.0},   # same engine: sum
+    {'c': 'utilization percentage', 'i': 'pid_10_luid_0x00000000_0x000000a1_phys_0_eng_5_engtype_copy', 'v': 70.0},
+    {'c': 'utilization percentage', 'i': 'pid_12_luid_0x00000000_0x000000b2_phys_0_eng_0_engtype_3d', 'v': 2.0},
+    {'c': 'utilization percentage', 'i': 'pid_13_luid_0x00000000_0x000000c3_phys_0_eng_0_engtype_neural', 'v': 40.0},
+    {'c': 'utilization percentage', 'i': 'pid_14_luid_0x00000000_0x000000d4_phys_0_eng_0_engtype_3d', 'v': 1.0},     # the software adapter
+    {'c': 'dedicated usage', 'i': 'luid_0x00000000_0x000000a1_phys_0', 'v': 2048 * 1048576},
+    {'c': 'shared usage', 'i': 'luid_0x00000000_0x000000a1_phys_0', 'v': 100 * 1048576},
+    {'c': 'dedicated usage', 'i': 'luid_0x00000000_0x000000b2_phys_0', 'v': 0},
+    {'c': 'shared usage', 'i': 'luid_0x00000000_0x000000b2_phys_0', 'v': 1378 * 1048576},
+    {'c': 'shared usage', 'i': 'luid_0x00000000_0x000000c3_phys_0', 'v': 50 * 1048576}]
+DXGI = [{'index': 0, 'name': 'Fake iGPU', 'luid': '0x00000000_0x000000b2', 'dedicated_mb': 128, 'shared_mb': 18000, 'software': False},
+        {'index': 1, 'name': 'Fake Discrete 8G', 'luid': '0x00000000_0x000000a1', 'dedicated_mb': 7956, 'shared_mb': 18000, 'software': False},
+        {'index': 2, 'name': 'Basic Render', 'luid': '0x00000000_0x000000d4', 'dedicated_mb': 0, 'shared_mb': 18000, 'software': True}]
+
+
+def test_each_adapter_with_its_busiest_engine_and_memory_in_use():
+    a = usage.adapters(SAMPLES)
+    assert a['0x00000000_0x000000a1'] == {'utilization_pct': 70.0, 'memory_used_mb': 2048, 'shared_memory_used_mb': 100, 'neural': False}
+    assert a['0x00000000_0x000000c3']['neural'] is True and a['0x00000000_0x000000c3']['utilization_pct'] == 40.0
+
+
+def test_devices_with_the_generic_id_and_the_dxgi_name():
+    d = usage.devices(usage.adapters(SAMPLES), DXGI)
+    n = {'temperature_c': None, 'clock_mhz': None, 'pcie_generation': None, 'pcie_lane_count': None}                       # the two new fields (no reading: null)
+    assert d == [{'device': 'gpu.0', 'name': 'Fake Discrete 8G', 'utilization_pct': 70.0, 'memory_used_mb': 2048, 'shared_memory_used_mb': 100, 'memory_mb': 7956, **n},
+                 {'device': 'gpu.1', 'name': 'Fake iGPU', 'utilization_pct': 2.0, 'memory_used_mb': 0, 'shared_memory_used_mb': 1378, 'memory_mb': None, **n},
+                 {'device': 'npu.0', 'name': None, 'utilization_pct': 40.0, 'memory_used_mb': 0, 'shared_memory_used_mb': 50, 'memory_mb': None, **n}]
+
+
+def test_ram_and_the_whole_reading(monkeypatch):
+    monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 32000, 'memory_available_mb': 12000})
+    r = usage.read(counters=lambda: SAMPLES, dxgi=lambda: DXGI, system='Windows', readings=lambda: [])
+    assert r[0] == {'device': 'memory', 'name': 'system memory', 'utilization_pct': 62.5, 'memory_used_mb': 20000, 'shared_memory_used_mb': None, 'memory_mb': 32000,
+                    'temperature_c': None, 'clock_mhz': None, 'pcie_generation': None, 'pcie_lane_count': None}
+    assert [x['device'] for x in r] == ['memory', 'cpu.0', 'gpu.0', 'gpu.1', 'npu.0']
+
+
+def test_without_counters_only_ram_and_also_off_windows(monkeypatch):
+    monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 1000, 'memory_available_mb': 500})
+    r = usage.read(counters=lambda: [], dxgi=lambda: DXGI, system='Windows', readings=lambda: [])      # the GPUs show up, with unknown usage
+    assert [x['device'] for x in r] == ['memory', 'cpu.0', 'gpu.0', 'gpu.1'] and all(x['utilization_pct'] is None for x in r[1:])
+    assert [x['device'] for x in usage.read(dxgi=lambda: [], system='Linux', inventory=lambda: {'devices': []}, readings=lambda: [],
+                                         cpu=lambda: {})] == ['memory', 'cpu.0']
+
+
+def test_get_usage_in_the_console(capsys, monkeypatch):
+    from hw_ai_probe import __main__ as main
+    monkeypatch.setattr(usage, 'read', lambda **kw: [{'device': 'memory', 'name': 'system memory', 'utilization_pct': 50.0, 'memory_used_mb': 1,
+                                                    'shared_memory_used_mb': None, 'memory_mb': 2}])
+    code = main.console(collect=lambda: {}).run(['get', 'usage', '-o', 'json']); out = capsys.readouterr().out
+    assert code == 0 and json.loads(out)[0]['device'] == 'memory'
+
+
+# ---------------- off Windows, the GPU through the plugins (the goal is to answer everything in a vendor-agnostic way) ----------------
+def test_off_windows_each_gpu_and_npu_of_the_inventory_with_the_plugin_usage(monkeypatch):
+    from hw_ai_probe.inventory import common
+    inv = {'devices': [common.new_device('cpu', name='c'),
+                       dict(common.new_device('gpu', name='Fake Discrete 8G', backends=[{'name': 'cuda', 'index': 0}]), id='gpu.0'),
+                       dict(common.new_device('gpu', name='Fake Graphics'), id='gpu.1'),
+                       dict(common.new_device('npu', name='Fake NPU'), id='npu.0')]}
+    readings = [{'backend': 'cuda', 'index': 0, 'utilization_pct': 35.0, 'memory_used_mb': 2048, 'memory_mb': 8188}]
+    monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 32000, 'memory_available_mb': 16000})
+    rows = {x['device']: x for x in usage.read(system='Linux', inventory=lambda: inv, readings=lambda: readings, cpu=lambda: {})}
+    assert set(rows) == {'memory', 'cpu.0', 'gpu.0', 'gpu.1', 'npu.0'}
+    assert (rows['gpu.0']['utilization_pct'], rows['gpu.0']['memory_used_mb'], rows['gpu.0']['memory_mb']) == (35.0, 2048, 8188)
+    assert rows['gpu.0']['name'] == 'Fake Discrete 8G'
+    assert rows['gpu.1']['utilization_pct'] is None and rows['npu.0']['memory_used_mb'] is None      # it exists, but its usage is unknown
+
+
+def test_the_cuda_plugin_reads_all_cards(monkeypatch):
+    from hw_ai_probe.inventory.backends import cuda
+    import types
+    monkeypatch.setattr('subprocess.run', lambda cmd, **kw: types.SimpleNamespace(
+        stdout='0, Fake A, 35, 2048, 8188, 53, 2010\n1, Fake B, 0, 10, 24576, [N/A], [N/A]\n', returncode=0))
+    assert cuda.device_usage() == [
+        {'backend': 'cuda', 'index': 0, 'name': 'Fake A', 'utilization_pct': 35.0, 'memory_used_mb': 2048, 'memory_mb': 8188, 'temperature_c': 53, 'clock_mhz': 2010},
+        {'backend': 'cuda', 'index': 1, 'name': 'Fake B', 'utilization_pct': 0.0, 'memory_used_mb': 10, 'memory_mb': 24576, 'temperature_c': None, 'clock_mhz': None}]
+
+
+# ---------------- live temperature and clock; the CPU in get usage ----------------
+CPU_WIN = [{'c': 'processor frequency', 'i': '_total', 'v': 1154.0}, {'c': '% processor performance', 'i': '_total', 'v': 173.9},
+           {'c': '% processor utility', 'i': '_total', 'v': 6.0}, {'c': 'temperature', 'i': '\\_tz.tz00', 'v': 318.15},
+           {'c': 'temperature', 'i': '\\_tz.tz01', 'v': 330.15}]
+
+
+def test_windows_cpu_with_usage_clock_and_temperature_from_the_counters(monkeypatch):
+    monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 32000, 'memory_available_mb': 12000})
+    r = {x['device']: x for x in usage.read(counters=lambda: SAMPLES + CPU_WIN, dxgi=lambda: DXGI, system='Windows', readings=lambda: [])}
+    cpu = r['cpu.0']
+    assert (cpu['utilization_pct'], cpu['clock_mhz'], cpu['temperature_c']) == (6.0, 2007, 57.0)      # 1154 × 173.9%; the hottest zone
+    assert r['gpu.0']['clock_mhz'] is None
+
+
+def test_windows_without_a_thermal_zone_the_temperature_is_unknown(monkeypatch):
+    monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 1, 'memory_available_mb': 1})
+    r = {x['device']: x for x in usage.read(counters=lambda: CPU_WIN[:3], dxgi=lambda: [], system='Windows', readings=lambda: [])}
+    assert r['cpu.0']['temperature_c'] is None and r['cpu.0']['clock_mhz'] == 2007
+
+
+def test_the_gpu_gets_temperature_and_clock_from_the_plugin_by_name(monkeypatch):
+    monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 1, 'memory_available_mb': 1})
+    readings = [{'backend': 'cuda', 'index': 0, 'name': 'Fake Discrete 8G', 'utilization_pct': 70.0, 'memory_used_mb': 2048, 'memory_mb': 8188,
+                 'temperature_c': 53, 'clock_mhz': 2010}]
+    r = {x['device']: x for x in usage.read(counters=lambda: SAMPLES, dxgi=lambda: DXGI, system='Windows', readings=lambda: readings)}
+    assert (r['gpu.0']['temperature_c'], r['gpu.0']['clock_mhz']) == (53, 2010) and r['gpu.1']['temperature_c'] is None
+
+
+def test_linux_cpu_from_proc_cpufreq_and_hwmon(tmp_path):
+    (tmp_path / 'proc').mkdir()
+    for n, khz in ((0, 2000000), (1, 3000000)):
+        d = tmp_path / 'sys' / 'devices' / 'system' / 'cpu' / f'cpu{n}' / 'cpufreq'; d.mkdir(parents=True)
+        (d / 'scaling_cur_freq').write_text(f'{khz}\n')
+    h = tmp_path / 'sys' / 'class' / 'hwmon' / 'hwmon3'; h.mkdir(parents=True)
+    (h / 'name').write_text('coretemp\n'); (h / 'temp1_input').write_text('52000\n'); (h / 'temp2_input').write_text('61000\n')
+    o = tmp_path / 'sys' / 'class' / 'hwmon' / 'hwmon4'; o.mkdir(parents=True)
+    (o / 'name').write_text('nvme\n'); (o / 'temp1_input').write_text('70000\n')                       # not the CPU
+    stats = iter(['cpu  100 0 100 800 0 0 0 0 0 0\n', 'cpu  150 0 150 900 0 0 0 0 0 0\n'])
+    c = usage.linux_cpu(str(tmp_path), lambda: next(stats))
+    assert c == {'utilization_pct': 50.0, 'clock_mhz': 2500, 'temperature_c': 61.0}
+
+
+def test_get_usage_shows_temperature_and_clock(capsys, monkeypatch):
+    from hw_ai_probe import __main__ as main, commands  # noqa: F401
+    monkeypatch.setattr(usage, 'read', lambda **kw: [{'device': 'gpu.0', 'name': 'g', 'utilization_pct': 1.0, 'memory_used_mb': 1, 'shared_memory_used_mb': 0,
+                                                    'memory_mb': 8, 'temperature_c': 53, 'clock_mhz': 2010}])
+    main.console().run(['get', 'usage']); out = capsys.readouterr().out
+    assert 'TEMPERATURE_C' in out and 'CLOCK_MHZ' in out and '2010' in out
+    main.console().run(['explain', 'usage', '-o', 'json']); assert 'temperature_c' in capsys.readouterr().out
+
+
+# ---------------- edges of the reading ----------------
+class _FakePdh:
+    """the buffer changes between sizing and reading (the GPU Engine instances are per process): the 1st reading returns PDH_MORE_DATA"""
+    def __init__(self): self.readings = 0
+    def PdhGetFormattedCounterArrayW(self, h, fmt, size, n, buf):
+        if buf is None: size._obj.value = 64 * (self.readings + 1); return usage.PDH_MORE_DATA
+        self.readings += 1
+        if self.readings == 1: return usage.PDH_MORE_DATA
+        n._obj.value = 0; return 0
+
+
+def test_pdh_repeats_the_reading_when_the_instances_change():
+    pdh = _FakePdh()
+    assert usage._pdh_array(pdh, None) is not None and pdh.readings == 2
+
+
+def test_two_identical_cards_each_with_its_own_reading(monkeypatch):
+    monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 1, 'memory_available_mb': 1})
+    dxgi = [{'index': 0, 'name': 'Fake Twin', 'luid': '0x0_0xa1', 'dedicated_mb': 8000, 'shared_mb': 1, 'software': False},
+            {'index': 1, 'name': 'Fake Twin', 'luid': '0x0_0xa2', 'dedicated_mb': 8000, 'shared_mb': 1, 'software': False}]
+    readings = [{'backend': 'cuda', 'index': i, 'name': 'Fake Twin', 'temperature_c': t, 'clock_mhz': 1000} for i, t in ((0, 50), (1, 70))]
+    r = [x for x in usage.read(counters=lambda: [], dxgi=lambda: dxgi, system='Windows', readings=lambda: readings) if x['device'].startswith('gpu')]
+    assert sorted(x['temperature_c'] for x in r) == [50, 70]
+
+
+def test_off_windows_the_inventory_is_collected_once_per_process(monkeypatch):
+    """get usage is live: called in a loop (a monitor), it does not redo the whole inventory (plugins, nvidia-smi) on each reading"""
+    from hw_ai_probe import inventory
+    times_called = []
+    monkeypatch.setattr(inventory, 'collect', lambda: times_called.append(1) or {'devices': []})
+    usage._process_inventory.cache_clear()
+    for _ in range(3): usage.read(system='Linux', readings=lambda: [], cpu=lambda: {})
+    usage._process_inventory.cache_clear()
+    assert len(times_called) == 1
+
+
+def test_linux_virtual_machine_time_is_not_counted_twice():
+    """guest and guest_nice are already included in user and nice in /proc/stat; summing the 10 columns counted twice"""
+    stats = iter(['cpu  100 0 100 800 0 0 0 0 50 0\n', 'cpu  150 0 150 900 0 0 0 0 100 0\n'])
+    assert usage.linux_cpu('/does/not/exist', lambda: next(stats))['utilization_pct'] == 50.0
+
+
+def test_without_counters_get_usage_warns(monkeypatch, capsys):
+    """in a sandbox that blocks the counters, the GPU and CPU usage came out null without a warning; now
+    get usage warns on stderr, like get devices (the JSON does not change)"""
+    monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 1, 'memory_available_mb': 1})
+    warnings = []
+    usage.read(counters=lambda: [], dxgi=lambda: [], system='Windows', readings=lambda: [], pcie=lambda: {}, warn=warnings.append)
+    assert [a['source'] for a in warnings] == ['pdh'] and warnings[0]['hint']
+    from hw_ai_probe import __main__ as main
+    monkeypatch.setattr(usage, 'read', lambda warn=None, **kw: (warn({'source': 'pdh', 'problem': 'no data', 'hint': 'h'}) if warn else None) or [])
+    main.console().run(['get', 'usage', '-o', 'json'])
+    o = capsys.readouterr()
+    assert 'warning: pdh: no data' in o.err and o.out.strip() == '[]'

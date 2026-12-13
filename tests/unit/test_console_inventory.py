@@ -1,0 +1,110 @@
+"""Inventory and benchmark console (FAKE inventory injected)."""
+import json, os
+
+from hw_ai_probe import __main__ as main
+from hw_ai_probe.inventory.common import new_device
+
+INV = {'schema': 'hw-ai-probe/inventory/v3', 'os': {'system': 'Windows', 'release': '11', 'machine': 'AMD64'},
+       'devices': [new_device('gpu', id='gpu.0', name='Fake Discrete 8G', vendor='V', memory_mb=8192, backends=[{'name': 'cuda', 'index': 0}, {'name': 'openvino', 'device': 'GPU.1'}]),
+                   new_device('cpu', id='cpu.0', name='Fake CPU')],
+       'memory': {'memory_mb': 1, 'modules': []}, 'disks': [], 'audio': []}
+
+
+def run_cmd(capsys, *argv):
+    exit_code = main.console(collect=lambda: INV).run(list(argv)); o = capsys.readouterr(); return exit_code, o.out, o.err
+
+
+def test_get_devices_default_table_and_wide(capsys):
+    exit_code, out, _ = run_cmd(capsys, 'get', 'devices')
+    assert exit_code == 0 and out.split('\n')[0].split() == ['ID', 'TYPE', 'NAME', 'MEMORY_MB', 'BACKENDS']
+    assert 'cuda:0, openvino:GPU.1' in out
+    exit_code, out, _ = run_cmd(capsys, 'get', 'devices', '-o', 'wide')
+    assert 'DRIVER_VERSION' in out.split('\n')[0] and 'RAW' in out.split('\n')[0]
+
+
+def test_get_devices_json_and_filter_by_id(capsys):
+    exit_code, out, _ = run_cmd(capsys, 'get', 'devices', 'cpu.0', '-o', 'json')
+    assert exit_code == 0 and [d['id'] for d in json.loads(out)] == ['cpu.0']
+
+
+def test_describe_device(capsys):
+    exit_code, out, _ = run_cmd(capsys, 'describe', 'device', 'gpu.0')
+    assert exit_code == 0 and 'name: Fake Discrete 8G' in out
+    exit_code, out, _ = run_cmd(capsys, 'describe', 'device', 'gpu.0', '-o', 'json')
+    assert json.loads(out)['memory_mb'] == 8192
+    exit_code, _, err = run_cmd(capsys, 'describe', 'device', 'gpu.9')
+    assert exit_code == 2 and 'unknown device: gpu.9' in err and 'get devices' in err
+    exit_code, _, err = run_cmd(capsys, 'describe', 'device')
+    assert exit_code == 2 and 'missing device id' in err
+
+
+def test_scan_writes_only_where_told(tmp_path, capsys):
+    target = tmp_path / 'inv.json'
+    exit_code, out, _ = run_cmd(capsys, 'scan', 'devices', '--file', str(target), '-o', 'json')
+    assert exit_code == 0 and json.loads(target.read_text(encoding='utf-8')) == json.loads(json.dumps(INV)) and json.loads(out)['device_count'] == 2
+    exit_code, out, _ = run_cmd(capsys, 'scan', 'devices', '-o', 'json')                            # without --file: only shows
+    assert exit_code == 0 and json.loads(out)['schema'] == 'hw-ai-probe/inventory/v3' and list(tmp_path.iterdir()) == [target]
+
+
+def test_explain_devices_has_the_fields(capsys):
+    exit_code, out, _ = run_cmd(capsys, 'explain', 'devices', '-o', 'json')
+    fields = json.loads(out)['fields']
+    assert exit_code == 0 and {'id', 'type', 'identified', 'hint', 'vendor', 'name', 'memory_mb', 'backends', 'raw', 'precisions', 'instructions'} <= set(fields)
+
+
+def test_run_benchmark(tmp_path, capsys):
+    exit_code, out, _ = run_cmd(capsys, 'run', 'benchmark', 'memory', '--size-mb', '2', '-o', 'json')
+    assert exit_code == 0 and json.loads(out)['checked'] is True
+    exit_code, out, _ = run_cmd(capsys, 'run', 'benchmark', 'disk', '--folder', str(tmp_path), '--size-mb', '2', '-o', 'json')
+    assert exit_code == 0 and json.loads(out)['benchmark'] == 'disk'
+    exit_code, _, err = run_cmd(capsys, 'run', 'benchmark', 'disk')
+    assert exit_code == 2 and '--folder' in err
+    exit_code, _, err = run_cmd(capsys, 'run', 'benchmark', 'nothing')
+    assert exit_code == 2 and 'unknown benchmark: nothing' in err and 'disk' in err and 'memory' in err
+    exit_code, _, err = run_cmd(capsys, 'run', 'benchmark', 'memory', '--size-mb', 'abc')
+    assert exit_code == 2 and '--size-mb' in err
+
+
+def test_explain_benchmark(capsys):
+    exit_code, out, _ = run_cmd(capsys, 'explain', 'benchmark', '-o', 'json')
+    assert exit_code == 0 and {'benchmark', 'device', 'result', 'elapsed_s', 'checked', 'check'} <= set(json.loads(out)['fields'])
+
+
+# ---------------- the library configuration (the backends' Pythons), through the console ----------------
+def test_set_backend_python_and_python_search_write_the_config_and_get_config_shows_it(capsys, tmp_path, monkeypatch):
+    path = tmp_path / 'cfg' / 'config.json'; monkeypatch.setenv('HW_AI_PROBE_CONFIG', str(path))
+    py = tmp_path / 'ov' / 'python.exe'; py.parent.mkdir(); py.write_text('')
+    exit_code, out, _ = run_cmd(capsys, 'set', 'backend-python', 'openvino', str(py), '-o', 'json')
+    assert exit_code == 0 and json.loads(path.read_text(encoding='utf-8'))['backend_python'] == {'openvino': str(py)}
+    exit_code, out, _ = run_cmd(capsys, 'set', 'python-search', str(tmp_path), '-o', 'json')
+    assert exit_code == 0 and json.loads(path.read_text(encoding='utf-8'))['python_search'] == [str(tmp_path)]
+    exit_code, out, _ = run_cmd(capsys, 'get', 'config', '-o', 'json')
+    d = json.loads(out); from hw_ai_probe.inventory.common import sanitize as s      # the console shows the user folder as ~
+    assert d['file'] == s(str(path)) and d['backend_python'] == {'openvino': s(str(py))} and d['python_search'] == [s(str(tmp_path))]
+
+
+def test_set_backend_python_validates_what_it_receives(capsys, tmp_path, monkeypatch):
+    monkeypatch.setenv('HW_AI_PROBE_CONFIG', str(tmp_path / 'config.json'))
+    exit_code, _, err = run_cmd(capsys, 'set', 'backend-python', 'openvino', str(tmp_path / 'does_not_exist.exe'))
+    assert exit_code == 2 and 'python not found' in err
+    exit_code, _, err = run_cmd(capsys, 'set', 'backend-python', 'openvino')
+    assert exit_code == 2 and 'usage: hw-ai-probe set backend-python' in err.replace('test', 'hw-ai-probe') or 'backend-python <backend> <python>' in err
+    exit_code, _, err = run_cmd(capsys, 'set', 'python-search', str(tmp_path / 'does_not_exist'))
+    assert exit_code == 2 and 'folder not found' in err
+
+
+def test_the_config_shows_the_user_folder_as_a_tilde(capsys, monkeypatch):
+    home_dir = os.path.expanduser('~'); monkeypatch.setenv('HW_AI_PROBE_CONFIG', os.path.join(home_dir, '.hw-ai-probe-test-nonexistent', 'config.json'))
+    exit_code, out, _ = run_cmd(capsys, 'get', 'config', '-o', 'json')
+    assert exit_code == 0 and json.loads(out)['file'].startswith('~') and home_dir not in out
+
+
+def test_the_inventory_is_collected_once_per_command(monkeypatch):
+    """get capability and run benchmark ai <id> used to collect the inventory twice (once for the ids, once for the computation)"""
+    from hw_ai_probe import __main__ as main, ai
+    collect_calls = []
+    def collect(): collect_calls.append(1); return {'devices': [{'id': 'cpu.0', 'type': 'cpu', 'name': 'x', 'backends': []}], 'memory': {}}
+    monkeypatch.setattr(ai, 'declared', lambda inv, ctx=None: [])
+    import io
+    assert main.console(collect).run(['get', 'capability', 'cpu.0', '-o', 'json'], output=io.StringIO()) == 0
+    assert len(collect_calls) == 1

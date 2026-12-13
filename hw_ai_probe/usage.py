@@ -1,0 +1,284 @@
+"""The current usage of each accelerator and of RAM. Stateless and dependency-free.
+
+  read() -> [{'device', 'name', 'utilization_pct', 'memory_used_mb', 'shared_memory_used_mb', 'memory_mb', 'temperature_c', 'clock_mhz'}]: RAM first
+          ('memory'), the CPU ('cpu.0'), then each GPU and NPU with the generic id (gpu.0..., npu.0...); whatever the system does not say is null
+Windows: the GPU performance counters (the same ones Task Manager uses; they cover the integrated GPU and the NPU), matched to
+DXGI by LUID (the name and the dedicated memory); an adapter's usage is that of its busiest engine (the sum of the processes on each engine);
+the NPU is the adapter with a 'neural' engine. The ids follow the inventory rule (within the type, most dedicated memory first; the
+integrated one counts as zero). The counters come through the PDH API with English names (PdhAddEnglishCounter: they work in any Windows
+language; Get-Counter failed on a Portuguese Windows); the CPU (usage, clock = frequency x % performance, temperature = the hottest
+ACPI thermal zone, when there is one); the GPUs' temperature and clock come from the plugins (matched by name). Linux: the CPU from
+/proc/stat, cpufreq and hwmon; each GPU/NPU of the inventory with the usage from the plugins. Per-process usage of a CUDA GPU: gpu_usage.read_now()."""
+import ctypes, functools, os, platform, re, time
+
+from hw_ai_probe.inventory import common, dxcore as _dxcore, dxgi as _dxgi
+
+MB = 1048576
+INTEGRATED_MB = 512                     # as in the inventory: less dedicated memory than this (with shared memory) is integrated
+COUNTERS = (r'\GPU Engine(*)\Utilization Percentage', r'\GPU Adapter Memory(*)\Dedicated Usage', r'\GPU Adapter Memory(*)\Shared Usage',
+              r'\Processor Information(_Total)\Processor Frequency', r'\Processor Information(_Total)\% Processor Performance',
+              r'\Processor Information(_Total)\% Processor Utility', r'\Thermal Zone Information(*)\Temperature')
+COUNTERS_WINDOW_S = 0.5          # rate counters (usage, performance) need two samples with an interval between them
+STAT_WINDOW_S = 0.2                # Linux: two reads of /proc/stat
+KELVIN = 273.15
+CPU_SENSORS = ('coretemp', 'k10temp', 'zenpower', 'cpu_thermal', 'x86_pkg_temp', 'soc_thermal', 'cpu-thermal')
+NO_SENSORS = {'temperature_c': None, 'clock_mhz': None, 'pcie_generation': None, 'pcie_lane_count': None}   # + the current PCIe link
+PDH_MORE_DATA = 0x800007D2
+PDH_FMT_DOUBLE = 0x200
+PDH_ATTEMPTS = 3                 # the per-process instances change between sizing the buffer and reading
+
+
+def _pdh():
+    """pdh.dll with the signature of each function (32 and 64 bit: handles and DWORD_PTR have the pointer size)"""
+    from ctypes import wintypes
+    pdh = ctypes.WinDLL('pdh'); H = wintypes.HANDLE
+    for func_name, args in (('PdhOpenQueryW', [wintypes.LPCWSTR, ctypes.c_size_t, ctypes.POINTER(H)]),
+                       ('PdhAddEnglishCounterW', [H, wintypes.LPCWSTR, ctypes.c_size_t, ctypes.POINTER(H)]),
+                       ('PdhCollectQueryData', [H]), ('PdhCloseQuery', [H]),
+                       ('PdhGetFormattedCounterArrayW', [H, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p])):
+        f = getattr(pdh, func_name); f.argtypes = args; f.restype = ctypes.c_long
+    return pdh
+
+
+def _pdh_array(pdh, h):
+    """the buffer and item count of a counter with (*); if the instances changed between sizing and reading, size and read again"""
+    from ctypes import wintypes
+    for _ in range(PDH_ATTEMPTS):
+        size, n = wintypes.DWORD(0), wintypes.DWORD(0)
+        pdh.PdhGetFormattedCounterArrayW(h, PDH_FMT_DOUBLE, ctypes.byref(size), ctypes.byref(n), None)
+        if not size.value: return None
+        buf = ctypes.create_string_buffer(size.value)
+        r = pdh.PdhGetFormattedCounterArrayW(h, PDH_FMT_DOUBLE, ctypes.byref(size), ctypes.byref(n), ctypes.cast(buf, ctypes.c_void_p)) & 0xFFFFFFFF
+        if r == 0: return buf, n.value
+        if r != PDH_MORE_DATA: return None
+    return None
+
+
+def pdh_counters():
+    """the samples [{'c': the counter, 'i': the instance, 'v': the value}] from the PDH API, with English names (any language)"""
+    from ctypes import wintypes
+    class _Value(ctypes.Structure): _fields_ = [('status', wintypes.DWORD), ('value', ctypes.c_double)]
+    class _Item(ctypes.Structure): _fields_ = [('name', wintypes.LPWSTR), ('v', _Value)]
+    try: pdh = _pdh()
+    except (AttributeError, OSError): return []
+    q = ctypes.c_void_p()
+    if pdh.PdhOpenQueryW(None, 0, ctypes.byref(q)) != 0: return []
+    try:
+        hs = {}
+        for c in COUNTERS:
+            h = ctypes.c_void_p()
+            if pdh.PdhAddEnglishCounterW(q, c, 0, ctypes.byref(h)) == 0: hs[c.split('\\')[-1].lower()] = h
+        pdh.PdhCollectQueryData(q); time.sleep(COUNTERS_WINDOW_S); pdh.PdhCollectQueryData(q)
+        out = []
+        for counter, h in hs.items():
+            array = _pdh_array(pdh, h)
+            if not array: continue
+            buf, n = array
+            entries = ctypes.cast(buf, ctypes.POINTER(_Item))
+            out += [{'c': counter, 'i': (entries[k].name or '').lower(), 'v': entries[k].v.value} for k in range(n) if entries[k].v.status in (0, 1)]
+        return out
+    finally: pdh.PdhCloseQuery(q)
+
+
+def windows_cpu(samples):
+    """the CPU usage, clock (frequency x % performance) and temperature (the hottest thermal zone) from the samples"""
+    def v(c): return next((a['v'] for a in samples or [] if a.get('c') == c and a.get('i') == '_total'), None)
+    freq, perf, util = v('processor frequency'), v('% processor performance'), v('% processor utility')
+    zones = [a['v'] for a in samples or [] if a.get('c') == 'temperature' and a.get('v')]
+    return {'utilization_pct': round(min(100.0, util), 1) if util is not None else None,
+            'clock_mhz': round(freq * perf / 100) if freq and perf else None,
+            'temperature_c': round(max(zones) - KELVIN, 1) if zones else None}
+
+
+def _number(filepath, scale=1):
+    try:
+        with open(filepath, encoding='utf-8') as f: return int(f.read().split()[0]) / scale
+    except (OSError, ValueError, IndexError): return None
+
+
+def linux_cpu(root='/', read_stat=None):
+    """the usage (two reads of /proc/stat), the clock (the cpufreq average) and the temperature (the CPU sensor in hwmon)"""
+    real = read_stat is None
+    def _stat():
+        with open(os.path.join(root, 'proc', 'stat'), encoding='utf-8') as f: return f.readline()
+    read_line = read_stat or _stat
+    util = None
+    try:
+        a = [int(x) for x in read_line().split()[1:9]]                  # guest and guest_nice are already included in user and nice
+        if real: time.sleep(STAT_WINDOW_S)
+        b = [int(x) for x in read_line().split()[1:9]]
+        total, idle = sum(b) - sum(a), (b[3] + b[4]) - (a[3] + a[4])
+        util = round(100 * (1 - idle / total), 1) if total > 0 else None
+    except (OSError, ValueError, IndexError): pass
+    base = os.path.join(root, 'sys', 'devices', 'system', 'cpu')
+    try: cores = [d for d in os.listdir(base) if re.fullmatch(r'cpu\d+', d)]
+    except OSError: cores = []
+    clocks = [c for c in (_number(os.path.join(base, d, 'cpufreq', 'scaling_cur_freq'), 1000) for d in cores) if c]
+    temps = []
+    hw = os.path.join(root, 'sys', 'class', 'hwmon')
+    try: sensors = os.listdir(hw)
+    except OSError: sensors = []
+    for sensor in sensors:
+        try:
+            with open(os.path.join(hw, sensor, 'name'), encoding='utf-8') as f: sensor_name = f.read().strip()
+        except OSError: continue
+        if sensor_name not in CPU_SENSORS: continue
+        temps += [t for t in (_number(os.path.join(hw, sensor, a), 1000) for a in os.listdir(os.path.join(hw, sensor)) if re.fullmatch(r'temp\d+_input', a)) if t]
+    return {'utilization_pct': util, 'clock_mhz': round(sum(clocks) / len(clocks)) if clocks else None,
+            'temperature_c': round(max(temps), 1) if temps else None}
+
+
+def _cpu_name():
+    if os.name == 'nt': return common._default_registry(r'HARDWARE\DESCRIPTION\System\CentralProcessor\0', 'ProcessorNameString')
+    try:
+        with open('/proc/cpuinfo', encoding='utf-8') as f:
+            return next((l.split(':', 1)[1].strip() for l in f if l.lower().startswith('model name')), None)
+    except OSError: return None
+
+
+def _cpu_row(c):
+    return {'device': 'cpu.0', 'name': (_cpu_name() or '').strip() or None, 'utilization_pct': c.get('utilization_pct'), 'memory_used_mb': None,
+            'shared_memory_used_mb': None, 'memory_mb': None, 'temperature_c': c.get('temperature_c'), 'clock_mhz': c.get('clock_mhz'),
+            'pcie_generation': None, 'pcie_lane_count': None}
+_LUID = re.compile(r'luid_(0x[0-9a-f]+_0x[0-9a-f]+)', re.I)
+_ENGINE = re.compile(r'(phys_\d+_eng_\d+)_engtype_(\w*)', re.I)
+
+
+def adapters(samples):
+    """{luid: {utilization_pct, memory_used_mb, shared_memory_used_mb, neural}} from the counter samples"""
+    engines, out = {}, {}
+    for a in samples or []:
+        m = _LUID.search(a.get('i') or '')
+        if not m: continue
+        luid = m.group(1).lower(); x = out.setdefault(luid, {'utilization_pct': 0.0, 'memory_used_mb': 0, 'shared_memory_used_mb': 0, 'neural': False})
+        c, v = (a.get('c') or '').lower(), a.get('v') or 0
+        if c == 'utilization percentage':
+            e = _ENGINE.search(a['i'])
+            if e:
+                key = (luid, e.group(1)); engines[key] = engines.get(key, 0.0) + v
+                if e.group(2).lower() == 'neural': x['neural'] = True
+        elif c == 'dedicated usage': x['memory_used_mb'] = round(v / MB)
+        elif c == 'shared usage': x['shared_memory_used_mb'] = round(v / MB)
+    for (luid, _), v in engines.items(): out[luid]['utilization_pct'] = round(min(100.0, max(out[luid]['utilization_pct'], v)), 1)
+    return out
+
+
+EMPTY = {'utilization_pct': None, 'memory_used_mb': None, 'shared_memory_used_mb': None, 'neural': False}   # no counter: unknown
+
+
+def devices(adapt, dxgi_adapters, dxcore=None):
+    """the adapters with the generic id and the name: the GPUs from DXGI (all of them: the ids are the inventory's even without a
+    counter; the software adapter is left out; integrated detection through DXCore), the NPUs from the neural engine (the name from DXCore)"""
+    from hw_ai_probe.inventory.windows import integrated
+    core = {(x.get('luid') or '').lower(): x for x in dxcore or []}
+    by_luid = {(a.get('luid') or '').lower(): a for a in dxgi_adapters or [] if not a.get('software')}
+    def dedicated(a): return 0 if integrated(a, core) else (a.get('dedicated_mb') or 0)
+    gpus = sorted(by_luid.values(), key=lambda a: (-dedicated(a), a.get('index', 0)))
+    software = {(a.get('luid') or '').lower() for a in dxgi_adapters or [] if a.get('software')}
+    npus = sorted(l for l, x in adapt.items() if x['neural'] and l not in by_luid and l not in software)
+    def row(dev, name, x, total):
+        return {'device': dev, 'name': name, 'utilization_pct': x['utilization_pct'], 'memory_used_mb': x['memory_used_mb'],
+                'shared_memory_used_mb': x['shared_memory_used_mb'], 'memory_mb': total, **NO_SENSORS}
+    out = [row(f'gpu.{n}', a['name'], adapt.get(a['luid'].lower(), EMPTY), a.get('dedicated_mb') if dedicated(a) else None) for n, a in enumerate(gpus)]
+    return out + [row(f'npu.{n}', (core.get(l) or {}).get('name'), adapt[l], None) for n, l in enumerate(npus)]
+
+
+class _MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [('dwLength', ctypes.c_ulong), ('dwMemoryLoad', ctypes.c_ulong), ('ullTotalPhys', ctypes.c_ulonglong),
+                ('ullAvailPhys', ctypes.c_ulonglong), ('ullTotalPageFile', ctypes.c_ulonglong), ('ullAvailPageFile', ctypes.c_ulonglong),
+                ('ullTotalVirtual', ctypes.c_ulonglong), ('ullAvailVirtual', ctypes.c_ulonglong), ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
+
+
+def _memory():
+    """{'memory_mb', 'memory_available_mb'} of the system RAM (Windows: GlobalMemoryStatusEx; Linux: /proc/meminfo)"""
+    if os.name == 'nt':
+        m = _MEMORYSTATUSEX(); m.dwLength = ctypes.sizeof(m)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)): return {'memory_mb': round(m.ullTotalPhys / MB), 'memory_available_mb': round(m.ullAvailPhys / MB)}
+        return {'memory_mb': None, 'memory_available_mb': None}
+    try:
+        with open('/proc/meminfo', encoding='utf-8') as f: kv = {l.split(':')[0]: int(l.split()[1]) for l in f if len(l.split()) >= 2}
+    except (OSError, ValueError): return {'memory_mb': None, 'memory_available_mb': None}
+    return {'memory_mb': kv.get('MemTotal', 0) // 1024 or None, 'memory_available_mb': kv.get('MemAvailable', 0) // 1024 or None}
+
+
+def _by_plugins(inventory, readings, read_sys=None):
+    """outside Windows, each GPU and NPU of the inventory with the usage its backend plugin read (matching backend and
+    index); without a reading, the row shows unknown usage (null): the device exists, the number is what is missing"""
+    read_sys = read_sys or _read_from_system
+    by = {(l['backend'], l['index']): l for l in readings}
+    out = []
+    for d in inventory.get('devices') or []:
+        if d['type'] not in ('gpu', 'npu'): continue
+        l = next((by[(b['name'], b.get('index'))] for b in d.get('backends') or [] if (b['name'], b.get('index')) in by), {})
+        out.append({'device': d['id'], 'name': d['name'], 'utilization_pct': l.get('utilization_pct'), 'memory_used_mb': l.get('memory_used_mb'),
+                    'shared_memory_used_mb': None, 'memory_mb': l.get('memory_mb'), 'temperature_c': l.get('temperature_c'), 'clock_mhz': l.get('clock_mhz'),
+                    'pcie_generation': None, 'pcie_lane_count': None})
+        slot = (d.get('raw') or {}).get('pci_slot')
+        if slot:
+            from hw_ai_probe.inventory import linux as _linux
+            gen, lanes = _linux.pcie_link(read_sys, [f'sys/bus/pci/devices/{slot}'], 'current')
+            out[-1].update(pcie_generation=gen, pcie_lane_count=lanes)
+    return out
+
+
+def _read_from_system(rel):
+    """a system file by its path relative to the root (sys/..., proc/...); None if it does not exist"""
+    try:
+        with open(os.path.join(os.sep, *rel.split('/')), encoding='utf-8') as f: return f.read()
+    except OSError: return None
+
+
+def _with_link(rows, dxgi_adapters, links):
+    """the current PCIe link of each Windows GPU, matching the DXGI vendor and model against the PnP id; two identical cards get
+    none (there is no telling which is which: unknown rather than possibly wrong)"""
+    for x in rows:
+        a = next((a for a in dxgi_adapters if a.get('name') == x.get('name') and not a.get('software')), None)
+        if not a or not a.get('vendor_id') or not a.get('device_id'): continue
+        prefix = f"PCI\\VEN_{a['vendor_id']}&DEV_{a['device_id']}".upper()
+        matches = [l for pnp, l in links.items() if pnp.startswith(prefix)]
+        if len(matches) == 1: x.update(pcie_generation=matches[0].get('generation'), pcie_lane_count=matches[0].get('lane_count'))
+    return rows
+
+
+def _with_temperature(rows, readings):
+    """the temperature and clock of each GPU from the plugin that reads the card (matched by name; each reading serves one card
+    only: two identical cards each get their own, in order)"""
+    unused = list(readings)
+    for x in rows:
+        l = next((l for l in unused if l.get('name') and common.names_match(l['name'], x.get('name'))), None)
+        if l: unused.remove(l); x.update(temperature_c=l.get('temperature_c'), clock_mhz=l.get('clock_mhz'))
+    return rows
+
+
+@functools.lru_cache(maxsize=1)
+def _process_inventory():
+    """outside Windows, get usage needs the inventory only for the ids; once per process (a monitor in a loop
+    does not rerun the plugins on every reading; a card plugged in later shows up in the next process)"""
+    from hw_ai_probe import inventory as _inventory
+    return _inventory.collect()
+
+
+def read(dxgi=None, system=None, dxcore=None, inventory=None, readings=None, counters=None, cpu=None, pcie=None, read_sys=None, warn=None):
+    system = system or platform.system()
+    from hw_ai_probe import gpu_usage
+    m = _memory(); total, free = m.get('memory_mb'), m.get('memory_available_mb')
+    used = total - free if total is not None and free is not None else None
+    out = [{'device': 'memory', 'name': 'system memory', 'utilization_pct': round(used / total * 100, 1) if used is not None and total else None,
+            'memory_used_mb': used, 'shared_memory_used_mb': None, 'memory_mb': total, **NO_SENSORS}]
+    device_readings = (readings or gpu_usage.read_devices)()
+    if system != 'Windows':
+        c = (cpu or (linux_cpu if system == 'Linux' else (lambda: {})))()
+        return out + [_cpu_row(c)] + _by_plugins((inventory or _process_inventory)(), device_readings, read_sys)
+    samples = (counters or pdh_counters)() or []
+    if not samples and warn:                                     # without counters (sandbox, service turned off), usage comes out null
+        warn({'source': 'pdh', 'problem': 'the performance counters gave no data: utilization of CPU, GPU and NPU is unknown (null)',
+                'hint': 'run outside a sandbox, or check that the Performance Counters service is enabled (lodctr /r as administrator)'})
+    try: dxgi_adapters = (dxgi or _dxgi.list_all)()
+    except Exception: dxgi_adapters = []                     # noqa: BLE001
+    try: core = (dxcore or _dxcore.list_all)()
+    except Exception: core = []                                 # noqa: BLE001
+    from hw_ai_probe.inventory import windows as _win
+    try: links = (pcie or _win.pcie_links)() or {}
+    except Exception: links = {}                                # noqa: BLE001 — without the link, the other numbers still hold
+    rows = _with_link(devices(adapters(samples), dxgi_adapters, core), dxgi_adapters, links)
+    return out + [_cpu_row(windows_cpu(samples))] + _with_temperature(rows, device_readings)

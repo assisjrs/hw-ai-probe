@@ -1,0 +1,218 @@
+"""The command-line console, all in English: commands, help, errors and JSON (what other people and machines deal with):
+<verb> <resource> [name...] [--option value] [-o json] [-- command...]. The console knows nothing about hardware (another
+program can reuse it); the JSON output is stable for an AI to read,
+and every error says what to do."""
+import json
+
+import pytest
+
+from hw_ai_probe.console import Console, Error
+
+
+@pytest.fixture
+def con():
+    c = Console('test', '1.2.3', 'test console')
+
+    @c.command('get', 'chips', 'list the chips', aliases=('chip',))
+    def _chips(names, options, rest):
+        rows = [{'id': 'gpu0', 'type': 'gpu', 'memory_gb': 8}, {'id': 'cpu', 'type': 'cpu', 'memory_gb': None}]
+        return [l for l in rows if not names or l['id'] in names]
+
+    @c.command('describe', 'chip', 'one chip in detail', options=('detail',))
+    def _describe_devices(names, options, rest):
+        if not names: raise Error('missing chip name', 'list the names with: test get chips')
+        return {'id': names[0], 'backends': ['cuda', 'vulkan'], 'detail': options.get('detail', False)}
+
+    @c.command('exec', 'chip', 'runs a command on the chip', options=('timeout',))
+    def _exec(names, options, rest):
+        return {'chip': names[0], 'timeout': options.get('timeout'), 'command': rest}
+
+    return c
+
+
+def _run_cmd(con, capsys, *argv):
+    exit_code = con.run(list(argv)); out = capsys.readouterr(); return exit_code, out.out, out.err
+
+
+def test_get_lists_as_a_table_with_a_header(con, capsys):
+    exit_code, out, _ = _run_cmd(con, capsys, 'get', 'chips')
+    rows = out.strip().split('\n')
+    assert exit_code == 0 and rows[0].split() == ['ID', 'TYPE', 'MEMORY_GB'] and rows[1].split() == ['gpu0', 'gpu', '8']
+    assert rows[2].split() == ['cpu', 'cpu', '-']                                # empty becomes '-'
+
+
+def test_json_is_the_data_as_is(con, capsys):
+    exit_code, out, _ = _run_cmd(con, capsys, 'get', 'chips', 'gpu0', '-o', 'json')
+    assert exit_code == 0 and json.loads(out) == [{'id': 'gpu0', 'type': 'gpu', 'memory_gb': 8}]
+
+
+def test_resource_alias(con, capsys):
+    assert _run_cmd(con, capsys, 'get', 'chip')[0] == 0
+
+
+def test_describe_shows_key_and_value_and_the_options_arrive(con, capsys):
+    exit_code, out, _ = _run_cmd(con, capsys, 'describe', 'chip', 'gpu0', '--detail')
+    assert exit_code == 0 and 'backends:' in out and 'cuda, vulkan' in out and 'detail:' in out and 'True' in out
+
+
+def test_everything_after_the_double_dash_goes_through_whole(con, capsys):
+    exit_code, out, _ = _run_cmd(con, capsys, 'exec', 'chip', 'gpu0', '--timeout', '30', '-o', 'json', '--', 'python', 'x.py', '-o', 'y')
+    assert exit_code == 0 and json.loads(out) == {'chip': 'gpu0', 'timeout': '30', 'command': ['python', 'x.py', '-o', 'y']}
+
+
+def test_error_says_what_to_do_and_exits_with_2(con, capsys):
+    exit_code, out, err = _run_cmd(con, capsys, 'describe', 'chip')
+    assert exit_code == 2 and 'error: missing chip name' in err and 'hint: list the names with: test get chips' in err
+
+
+def test_error_in_json_goes_to_the_output(con, capsys):
+    exit_code, out, _ = _run_cmd(con, capsys, 'describe', 'chip', '-o', 'json')
+    assert exit_code == 2 and json.loads(out) == {'error': 'missing chip name', 'hint': 'list the names with: test get chips'}
+
+
+def test_unknown_command_suggests_api_resources(con, capsys):
+    exit_code, _, err = _run_cmd(con, capsys, 'get', 'nothing')
+    assert exit_code == 2 and 'unknown command: get nothing' in err and 'test api-resources' in err
+
+
+def test_api_resources_lists_verbs_and_resources(con, capsys):
+    exit_code, out, _ = _run_cmd(con, capsys, 'api-resources', '-o', 'json')
+    assert exit_code == 0 and {'verb': 'get', 'resource': 'chips', 'aliases': ['chip'], 'help': 'list the chips'} in json.loads(out)
+
+
+def test_version_and_help(con, capsys):
+    assert json.loads(_run_cmd(con, capsys, 'version', '-o', 'json')[1]) == {'name': 'test', 'version': '1.2.3'}
+    exit_code, out, _ = _run_cmd(con, capsys, 'help')
+    assert exit_code == 0 and 'test console' in out and 'get chips' in out and 'Usage:' in out
+    assert _run_cmd(con, capsys)[0] == 0                                              # with nothing: the help
+
+
+def test_unknown_output_format_is_an_error(con, capsys):
+    exit_code, _, err = _run_cmd(con, capsys, 'get', 'chips', '-o', 'xml')
+    assert exit_code == 2 and 'unknown output format: xml' in err and 'json' in err and 'table' in err
+
+
+def test_unexpected_failure_becomes_an_error_with_the_type(con, capsys):
+    @con.command('get', 'broken', 'always fails')
+    def _q(names, options, rest): raise ValueError('bad')
+    exit_code, out, _ = _run_cmd(con, capsys, 'get', 'broken', '-o', 'json')
+    assert exit_code == 1 and json.loads(out)['error'] == 'ValueError: bad'
+
+
+@pytest.fixture
+def con2():
+    c = Console('prog', '1.0', 'test console')
+
+    @c.command('get', 'chips', 'list the chips', aliases=('chip',), columns=('id', 'type'),
+               fields={'id': 'generic device id', 'type': 'cpu, gpu or npu', 'memory_gb': 'dedicated memory'})
+    def _chips(names, options, rest):
+        return [{'id': 'gpu0', 'type': 'gpu', 'memory_gb': 8}]
+
+    @c.command('describe', 'chip', 'one chip', fields={'id': 'generic device id', 'backends': 'cuda, openvino…'})
+    def _d(names, options, rest): return {'id': names[0]}
+    return c
+
+
+def test_table_shows_the_default_columns_and_wide_shows_all(con2, capsys):
+    exit_code, out, _ = _run_cmd(con2, capsys, 'get', 'chips')
+    assert out.split('\n')[0].split() == ['ID', 'TYPE']
+    exit_code, out, _ = _run_cmd(con2, capsys, 'get', 'chips', '-o', 'wide')
+    assert out.split('\n')[0].split() == ['ID', 'TYPE', 'MEMORY_GB']
+    exit_code, out, _ = _run_cmd(con2, capsys, 'get', 'chips', '-o', 'json')
+    assert json.loads(out) == [{'id': 'gpu0', 'type': 'gpu', 'memory_gb': 8}]        # json always brings everything
+
+
+def test_no_headers(con2, capsys):
+    exit_code, out, _ = _run_cmd(con2, capsys, 'get', 'chips', '--no-headers')
+    assert out.strip().split() == ['gpu0', 'gpu']
+
+
+def test_explain_lists_the_fields_of_the_resource(con2, capsys):
+    exit_code, out, _ = _run_cmd(con2, capsys, 'explain', 'chips', '-o', 'json')
+    assert exit_code == 0 and json.loads(out) == {'resource': 'chips', 'commands': ['get chips', 'describe chip'],
+                                            'fields': {'id': 'generic device id', 'type': 'cpu, gpu or npu', 'memory_gb': 'dedicated memory',
+                                                       'backends': 'cuda, openvino…'}}
+    exit_code, out, _ = _run_cmd(con2, capsys, 'explain', 'chip', '-o', 'json')                # the alias and the singular too
+    assert json.loads(out)['resource'] == 'chips'
+    exit_code, _, err = _run_cmd(con2, capsys, 'explain', 'nothing')
+    assert exit_code == 2 and 'prog api-resources' in err
+
+
+def test_completion_powershell_and_bash(con2, capsys):
+    exit_code, out, _ = _run_cmd(con2, capsys, 'completion', 'powershell')
+    assert exit_code == 0 and 'Register-ArgumentCompleter' in out and "'get'" in out and "'chips'" in out and 'prog' in out
+    assert 'Tab completion' in out and 'completar' not in out          # the output is English, comment included
+    exit_code, out, _ = _run_cmd(con2, capsys, 'completion', 'bash')
+    assert 'Tab completion' in out and 'completar' not in out
+    assert exit_code == 0 and 'complete -F' in out and 'chips' in out
+    exit_code, _, err = _run_cmd(con2, capsys, 'completion', 'fish')
+    assert exit_code == 2 and 'powershell' in err
+
+
+def test_output_is_always_the_format(con, capsys):
+    """--output is only the format (the file to write to is --file); a path after --output is a format error"""
+    assert _run_cmd(con, capsys, 'get', 'chips', '--output', 'json')[1].lstrip().startswith('[')
+    exit_code, _, err = _run_cmd(con, capsys, 'get', 'chips', '--output', 'x/y.json')
+    assert exit_code == 2 and 'unknown output format' in err
+
+
+def test_list_of_dicts_in_the_table_becomes_name_and_value(con, capsys):
+    @con.command('get', 'items', 'list')
+    def _i(names, options, rest): return [{'id': 'a', 'backends': [{'name': 'cuda', 'index': 0}, {'name': 'ov', 'device': 'GPU.1'}]}]
+    assert 'cuda:0, ov:GPU.1' in _run_cmd(con, capsys, 'get', 'items')[1]
+
+
+def test_version_also_as_an_option(con, capsys):
+    exit_code, out, _ = _run_cmd(con, capsys, '--version', '-o', 'json')
+    assert exit_code == 0 and json.loads(out) == {'name': 'test', 'version': '1.2.3'}
+
+
+def test_help_after_the_command_shows_its_help_without_running(con, capsys):
+    exit_code, out, _ = _run_cmd(con, capsys, 'get', 'chips', '--help')
+    assert exit_code == 0 and 'list the chips' in out and 'gpu0' not in out
+
+
+def test_option_with_equals(con, capsys):
+    exit_code, out, _ = _run_cmd(con, capsys, 'exec', 'chip', 'gpu0', '--timeout=30', '-o', 'json', '--', 'x')
+    assert exit_code == 0 and json.loads(out)['timeout'] == '30'
+
+
+def test_unknown_option_is_an_error_when_the_command_declares_its_own(con, capsys):
+    """a typo in an option (--timout) used to pass silently and the command ran without it"""
+    exit_code, _, err = _run_cmd(con, capsys, 'exec', 'chip', 'gpu0', '--timout', '30')
+    assert exit_code == 2 and '--timout' in err and '--timeout' in err
+    exit_code, _, _ = _run_cmd(con, capsys, 'get', 'chips', '--anything')      # no declared options: accepts, as before
+    assert exit_code == 0
+
+
+def test_completion_covers_the_name_and_the_aliases(capsys):
+    """the short command (hw) completes the same as the full name; if the short one collides on the machine, the full one still works"""
+    c = Console('test-full', '1.0', 'x', aliases=('tc',))
+    c.command('get', 'chips', 'list')(lambda n, o, r: [])
+    ps, sh = c.completion('powershell'), c.completion('bash')
+    assert "-CommandName 'test-full', 'tc'" in ps
+    assert sh.rstrip().endswith('complete -F _test_full test-full tc')
+
+
+def test_a_text_field_is_printed_raw_in_table_mode_and_kept_in_json(capsys):
+    """a command whose answer is a document (the skill) declares which field is the text: the table prints it as is, JSON keeps
+    the object"""
+    import io
+    c = Console('doc', '1.0', 'x')
+    c.command('get', 'doc', 'the document', text='content')(lambda n, o, r: {'name': 'd', 'content': '# Title\nline'})
+    out = io.StringIO(); assert c.run(['get', 'doc'], output=out) == 0 and out.getvalue() == '# Title\nline\n'
+    out = io.StringIO(); assert c.run(['get', 'doc', '-o', 'json'], output=out) == 0 and json.loads(out.getvalue())['name'] == 'd'
+
+
+def test_redirected_output_in_a_legacy_code_page_stays_readable():
+    """on Windows a redirected stdout uses the ANSI code page (cp1252): JSON came out with bytes that are not UTF-8 and text with
+    '→' crashed with UnicodeEncodeError. JSON is ASCII (escapes) and text is written as UTF-8"""
+    import io
+    c = Console('enc', '1.0', 'x')
+    c.command('get', 'thing', 'a thing', fields={'name': 'cpu → gpu'})(lambda n, o, r: {'name': 'Júnior × 2 — ok →'})
+    for argv in (['get', 'thing', '-o', 'json'], ['get', 'thing'], ['explain', 'thing']):
+        raw = io.BytesIO(); out = io.TextIOWrapper(raw, encoding='cp1252', errors='strict')
+        assert c.run(argv, output=out, errors=out) == 0, argv
+        out.flush(); text = raw.getvalue().decode('utf-8')                 # always valid UTF-8 (JSON: plain ASCII)
+        if '-o' in argv: assert text.isascii() and json.loads(text)['name'] == 'Júnior × 2 — ok →'
+        else: assert '→' in text

@@ -26,5 +26,5 @@ porque a lib não o reconhece.
 - Duas placas iguais mantêm os mesmos ids entre execuções.
 
 ## No código
-- `hw_ai_probe/inventario/comum.py` (`atribuir_ids`)
-- `testes/guardas/test_nucleo_sem_marca.py`, `testes/unidade/test_inv_comum.py`
+- `hw_ai_probe/inventory/common.py` (`assign_ids`)
+- `tests/guards/test_core_without_brand.py`, `tests/unit/test_inv_common.py`

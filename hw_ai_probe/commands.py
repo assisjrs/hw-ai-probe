@@ -1,0 +1,309 @@
+"""Console commands of the hardware library: get/describe/scan devices and run benchmark. The inventory comes from a function
+(injectable in tests); nothing is written except where the caller says so (--file)."""
+import json, os, re, sys
+
+from hw_ai_probe import benchmarks
+from hw_ai_probe.console import Error
+from hw_ai_probe.inventory import common
+
+COLUMNS = ('id', 'type', 'name', 'memory_mb', 'backends')
+DEVICE_FIELDS = {
+    'id': 'type.number; within a type, more dedicated memory first (gpu.0 is the dedicated one)',
+    'type': 'cpu, gpu, npu or unknown', 'identified': 'true when the operating system said what the device is (false: raw has what it said)',
+    'vendor': 'manufacturer as reported', 'name': 'commercial name', 'model': 'model or hardware id (pci:<vendor>:<device> for PCI)',
+    'driver_version': 'driver version', 'firmware_version': 'firmware version, when known', 'memory_mb': 'dedicated memory in MB (null if unknown)',
+    'shared_memory': 'true when it uses system memory',
+    'max_pcie_generation': 'the highest PCIe generation of its link (4 = PCIe 4.0); null for chips inside the processor (no PCIe link)',
+    'max_pcie_lane_count': 'the most PCIe lanes of its link (16 = x16); it decides how fast a model loads and how offload suffers', 'instructions': 'instruction sets (cpu) or architecture tags',
+    'precisions': 'numeric precisions it computes in (fp32, fp16, bf16, int8…)',
+    'backends': 'ways to run AI on it: [{name, index | device}] (cuda, openvino, directml, vulkan, rocm, metal…); empty: none installed',
+    'hint': 'what to install when an accelerator has no backend', 'raw': 'what the system reported, untouched',
+    'index': 'inside backends: the number of the device in that runtime (cuda:0 → 0)',
+    'device': 'inside backends: the name of the device in that runtime (openvino:GPU.0 → GPU.0)',
+    'warnings': 'scan devices: the system sources that failed or came back empty ({source, problem, hint}); get devices prints them to stderr'}
+MEASURE_FIELDS = {'benchmark': 'memory, disk or ai', 'device': 'what was measured (memory, disk, or a chip id in the ai rows)', 'result': 'the measures (each name ends with its unit)',
+                 'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed',
+                 'power_source': 'ai only: ac (plugged in), battery (the measurements can be 30-60% lower) or null (unknown)',
+                 'check': 'what was checked (or why it failed)', 'folder': 'disk only: the folder used (the user folder shown as ~)',
+                 'note': 'caveats about the measure',
+                 # inside result: memory
+                 'copy_gb_s': 'memory: copy speed (read + write of a block)', 'read_write_gb_s': 'memory: read and write speed',
+                 'block_mb': 'memory: size of the block copied', 'repetition_count': 'memory: how many times the block was copied',
+                 'thread_count': 'memory: threads used',
+                 # inside result: disk
+                 'write_mb_s': 'disk: write speed', 'read_mb_s': 'disk: read speed', 'file_mb': 'disk: size of the test file',
+                 'read_mode': 'disk: unbuffered (bypassed the system cache: the disk itself) or buffered (the system refused it; see note)',
+                 # ai: the reference and the machine
+                 'devices': 'ai: one row per chip (the columns above)', 'compute_tops': 'ai, reference: the TOPS of the reference '
+                 'machine that scores 1000', 'best_score': 'ai, machine: the best chip score', 'best_device': 'ai, machine: the chip with '
+                 'the best score', 'total_score': 'ai, machine: the sum of the best score of each memory domain (independent jobs in '
+                 'parallel, not one model split across chips)', 'total_int8_tops': 'ai, machine: measured int8 TOPS summed over the chips',
+                 'total_fp16_tops': 'ai, machine: measured fp16 TOPS summed over the chips', 'declared_total_int8_tops': 'ai, machine: '
+                 'declared int8 TOPS summed over the chips', 'declared_total_fp16_tops': 'ai, machine: declared fp16 TOPS summed over the chips'}
+BENCHMARKS = ('ai', 'disk', 'memory')
+CAPABILITY_FIELDS = {
+    'device': 'the generic id (cpu.0, gpu.0, npu.0)', 'name': 'commercial name',
+    'declared_int8_tops': 'int8 tera-operations per second the chip promises (dense, no sparsity): the runtime catalogue, the driver '
+                          'count (compute units × clock × rate per unit) or the CPU estimate (cores × base clock × '
+                          'operations per cycle of its instruction sets)',
+    'declared_fp16_tops': 'fp16 tera-operations per second the chip promises (a CPU without native fp16 counts its fp32 rate)',
+    'declared_memory_bandwidth_gb_s': 'memory bandwidth it promises (a discrete GPU: its memory clock × bus; CPU, integrated GPU and '
+                                      'NPU: the system RAM, speed × 8 bytes per listed module)',
+    'declared_source': 'where the declared numbers come from', 'memory_mb': 'memory the chip can use for AI (a discrete GPU: its '
+                       'own; the CPU: the system RAM; an integrated GPU or NPU: the larger of what it reports and half the system RAM)'}
+AI_FIELDS = {**CAPABILITY_FIELDS,
+    'backend': 'the AI runtime that measured the chip', 'int8_tops': 'measured int8 tera-operations per second: the best checked test (matrix '
+    'multiplication or convolution, each checked against a CPU reference: NumPy or PyTorch on the CPU; null when none checked)',
+    'fp16_tops': 'measured fp16 tera-operations per second, the same way (see fp16_runs_as)', 'memory_bandwidth_gb_s': 'measured memory read speed (matrix × vector: what bounds an LLM generating '
+    'text)', 'transfer_gb_s': 'measured copy speed from system RAM to the chip (null where the runtime does not expose it)',
+    'compile_s': 'seconds to prepare (compile) the first computation on the chip', 'startup_s': 'seconds from the start of the '
+    'measuring process to the first checked result (runtime load + device + compile)', 'release_s': 'seconds to release what was '
+    'allocated', 'memory_released': 'true when the chip memory went back to its level before the test (null where unknown)',
+    'fp16_runs_as': 'the precision the runtime really used for the fp16 tests (fp16, or fp32 on a CPU without native fp16)',
+    'int8_runs_as': 'the precision the runtime really used for the best int8 test, read from the compiled model (int8; fp16/fp32 = emulated, '
+                    'not counted; null = the runtime does not report it, e.g. an NPU)',
+    'runs_as': 'one test: the precision it really ran in, read from the compiled model (null when the runtime does not report it)',
+    'precision': 'one test: fp16 or int8',
+    'score': 'the chip score: 1000 × cube root of (compute/10 TOPS × bandwidth/100 GB/s × memory axis); the memory axis is memory/8 GB '
+             'up to 8 GB and then 1 point each time it doubles (16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5); compute is the geometric '
+             'mean of the checked int8 and fp16; no ceiling (older chips below 1000, newer above); null without measures',
+    'checked': 'true when every measured number passed its check', 'check': 'what was checked and the errors found',
+    'problem': 'why the chip was not measured', 'hint': 'what to do about it',
+    'reference': 'the fixed chip worth 1000 points (changing it is a new contract version)',
+    'tests': 'every test of every runtime of every chip: device, backend, test (the shape: square matmul, LLM-prefill matmul, 3×3 '
+             'convolution), precision, throughput_tops, error_pct (relative error against the CPU, in %) and checked; a chip keeps its '
+             'best checked test per precision, and the fully checked runtime with the best score',
+    'throughput_tops': 'tera-operations per second of one test (throughput: many requests at once)',
+    'bandwidth_gb_s': 'one bandwidth test (matrix × vector of one size): GB/s read; the chip keeps the best size above twice its cache',
+    'latency_ms': 'one request alone, waiting for its result (median), in milliseconds: what real-time voice and the first token of an '
+                  'LLM feel; null when the test did not check', 'error_pct': 'relative error of one test against the CPU reference, in % (null when the result was not finite)',
+    'test': 'the shape of one test',
+    **{f'llm_{b}b_int4_tok_s': f'the ceiling of tokens per second for a {b}-billion-parameter LLM in int4 on this chip: the best checked '
+                                f'bandwidth ÷ the weights ({b} × 0.5 byte × 1.1 = {b * 0.55:g} GB); one user at a time, the whole model in '
+                                'this chip memory; real programs reach about 60–85% of it; the prompt reading (prefill) is not included; '
+                                'null when the model does not fit in the chip memory' for b in (3, 7, 14, 32, 70)}, 'machine': 'best_score and best_device (what one job alone reaches), total_score (the sum of the chips: how much runs in '
+               'parallel; integrated GPU, NPU and CPU share the system RAM), total_int8_tops and total_fp16_tops (the measured TOPS of '
+               'the chips added up) and declared_total_int8_tops / declared_total_fp16_tops (the same for the declared)'}
+AI_COLUMNS = {'devices': ('device', 'name', 'backend', 'int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s', 'memory_mb', 'llm_7b_int4_tok_s',
+                          'score', 'checked'),
+              'tests': ('device', 'backend', 'test', 'precision', 'runs_as', 'throughput_tops', 'bandwidth_gb_s', 'latency_ms', 'error_pct',
+                        'checked')}
+
+
+def _size(options):
+    v = options.get('size_mb')
+    if v is None: return None
+    if v is True or not str(v).isdigit() or int(v) < 1:
+        raise Error(f'invalid --size-mb: {v}', 'use a whole number of megabytes, e.g. --size-mb 128')
+    return int(v)
+
+
+def register(con, collect):
+    def find(names, inv=None):
+        inv = inv or collect(); devs = inv['devices']
+        for w in inv.get('warnings') or []: _warn(w)    # an incomplete snapshot warns on stderr (the JSON does not change)
+        if not names: return devs
+        missing_ids = [n for n in names if n not in {d['id'] for d in devs}]
+        if missing_ids: raise Error(f'unknown device: {missing_ids[0]}', f'list the ids with: {con.name} get devices')
+        return [d for d in devs if d['id'] in names]
+
+    @con.command('get', 'devices', 'list the devices (cpu, gpu, npu…) with their backends', aliases=('device',), columns=COLUMNS, fields=DEVICE_FIELDS, options=())
+    def _get(names, options, rest): return find(names)
+
+    @con.command('describe', 'device', 'everything about one device', fields=DEVICE_FIELDS, options=())
+    def _describe(names, options, rest):
+        if not names: raise Error('missing device id', f'list the ids with: {con.name} get devices')
+        return find(names[:1])[0]
+
+    @con.command('scan', 'devices', 'take the inventory now; --file <file.json> writes it there (without it, only shows)', fields=DEVICE_FIELDS, options=('file',))
+    def _scan(names, options, rest):
+        target = _file(options); inv = collect()
+        if target is None: return inv
+        _write_json(target, inv)
+        return {'file': common.sanitize(os.path.abspath(target)), 'device_count': len(inv['devices'])}
+
+    def _ai(names, options):
+        from hw_ai_probe import ai
+        seconds = _seconds(options, ai.SECONDS_PER_MEASURE); target = _file(options)     # option errors before measuring
+        inv = collect(); ids = [d['id'] for d in find(names, inv)] if names else None
+        r = ai.measure(inv, common.Ctx(), ids, seconds=seconds)
+        if r.get('power_source') == 'battery':
+            _warn({'source': 'power', 'problem': 'the machine is on battery: the measurements can be 30-60% lower',
+                     'hint': 'plug it in to compare with other runs'})
+        if target: _write_json(target, r)
+        return r
+
+    @con.command('get', 'capability', 'the declared AI capability of each chip: int8 and fp16 TOPS, memory bandwidth, memory for AI '
+                 '(fast: nothing runs on the chips)', aliases=('capabilities',),
+                 columns=('device', 'name', 'declared_int8_tops', 'declared_fp16_tops', 'declared_memory_bandwidth_gb_s', 'memory_mb'),
+                 fields=CAPABILITY_FIELDS, options=())
+    def _capability(names, options, rest):
+        from hw_ai_probe import ai
+        inv = collect(); ids = {d['id'] for d in find(names, inv)}
+        return [x for x in ai.declared(inv, ctx=common.Ctx()) if x['device'] in ids]
+
+    @con.command('run', 'benchmark', 'quick benchmark: memory | disk --folder <folder> (optional --size-mb N) | ai [device...] '
+                 '(--seconds N per test, --file <f.json>; TOPS, bandwidth and the AI score of each chip and the machine; heavy: '
+                 'it warms every chip, so run it when the GPU is idle); always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **AI_FIELDS}, options=('file', 'seconds', 'folder', 'size_mb'))
+    def _run(names, options, rest):
+        if not names or names[0] not in BENCHMARKS:
+            raise Error(f'unknown benchmark: {names[0]}' if names else 'missing benchmark name', f'available: {", ".join(BENCHMARKS)}')
+        if names[0] == 'ai': return _ai(names[1:], options)
+        size_mb = _size(options)
+        if names[0] == 'memory': return benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
+        folder = options.get('folder'); folder = None if folder is True else folder
+        return benchmarks.disk(folder, **({'size_mb': size_mb} if size_mb else {}))
+
+
+def _warn(w):
+    """a system-source warning on stderr: 'warning: source: problem (hint: what to do)'; the JSON of the output does not change"""
+    print(f"warning: {w['source']}: {w['problem']} (hint: {w['hint']})", file=sys.stderr)
+
+
+def read_skill():
+    """the agent skill shipped in the package (hw_ai_probe/agent_skill.md; skills/hw-ai-probe/SKILL.md in the repository is the same file)"""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'agent_skill.md'), encoding='utf-8') as f: return f.read()
+
+
+def _file(options):
+    """the --file path (None without the option); --file without a path is an error (it is not silently ignored)"""
+    target = options.get('file')
+    if target is True: raise Error('missing file after --file', 'use --file <file.json>')
+    return target
+
+
+def _write_json(target, data):
+    """writes the JSON where asked, creating any missing folder (the same for every command with --file)"""
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
+        with open(target, 'w', encoding='utf-8') as f: json.dump(data, f, ensure_ascii=False, indent=1, default=str)
+    except OSError as e: raise Error(f'could not write the file: {e.strerror or e}', 'choose a writable path for --file') from None
+
+
+def _seconds(options, default):
+    v = options.get('seconds')
+    if v is None: return default
+    try: s = float(v)
+    except (TypeError, ValueError): s = 0
+    if v is True or s <= 0: raise Error(f'invalid --seconds: {v}', 'use a positive number of seconds per test, e.g. --seconds 2')
+    return s
+
+
+# ---------------- sentinel: runs, health and the auditable log ----------------
+RUN_FIELDS = {'run': 'the run name or id', 'status': 'ok, error, running, stalled or lost', 'task': 'what kind of job', 'device': 'where it ran',
+                   'started_at': 'start time (ISO 8601 UTC)', 'elapsed_s': 'seconds so far (or in total)', 'expected_s': 'seconds it was expected to take',
+                   'error_class': 'out_of_memory, timeout, device_lost, device_error, missing_file, interrupted, nonzero_exit or unknown',
+                   'problem': 'why it is stalled or lost, or the end of the error message'}
+HEALTH_FIELDS = {'log': 'the log read', 'run_count': 'runs in the log', 'ok_count': 'finished well', 'error_count': 'finished with an error',
+                'running_count': 'running and alive', 'stalled_count': 'no heartbeat for too long, or far beyond the expected time', 'lost_count': 'its process is gone without an end event',
+                'healthy': 'true when nothing is stalled or failed', 'problems': 'the stalled and failed runs, each with the fields below',
+                **RUN_FIELDS}
+EVENT_FIELDS = {'event_at': 'time of the event (ISO 8601 UTC)', 'run': 'the run', 'event': 'start, heartbeat, end or error', 'elapsed_s': 'seconds since start',
+                 'message': 'heartbeat text or error message', 'error_class': 'see explain runs', 'exit_code': 'exit code of a command',
+                 'status': 'end event only: ok (the run finished without error)',
+                 'pid': 'start and process events: the process id being watched',
+                 'pid_started_at': 'start and process events: when that process started (ISO 8601 UTC), so a reused pid is not mistaken for it',
+                 'heartbeat_max_s': 'start event: seconds without a heartbeat before the run counts as stalled'}
+
+
+def _log(options):
+    v = options.get('log')
+    if not v or v is True: raise Error('missing --log', 'point to the JSONL log of the runs: --log <file.jsonl> (the program that uses the library knows where its own is)')
+    return str(v)
+
+
+def register_usage(con):
+    """the usage now (RAM, each GPU and NPU) — hw_ai_probe.usage"""
+    @con.command('get', 'usage', 'what is in use now: system memory, the CPU, and each GPU and NPU (busiest engine %, memory in use, '
+                 'temperature, clock)',
+                 columns=('device', 'name', 'utilization_pct', 'memory_used_mb', 'shared_memory_used_mb', 'memory_mb', 'temperature_c', 'clock_mhz'),
+                 fields={'device': 'memory, cpu.0, or the generic id (gpu.0, npu.0…)', 'name': 'commercial name (system memory for the memory row)',
+                         'utilization_pct': 'memory: % in use; cpu: % utility on Windows, busy share of /proc/stat on Linux; gpu/npu: the busiest engine',
+                         'memory_used_mb': 'memory in use (dedicated, for a GPU)', 'shared_memory_used_mb': 'system memory the GPU/NPU is using',
+                         'memory_mb': 'memory size (dedicated, for a discrete GPU; the same field as in get devices)',
+                         'temperature_c': 'degrees Celsius now (cpu: the hottest ACPI thermal zone on Windows, which may be near the CPU rather '
+                                          'than in it; the CPU sensor on Linux; gpu: its plugin); null when the system does not report it',
+                         'pcie_generation': 'PCIe generation of the link now (drops when idle to save power; if it stays low '
+                                            'under load, the card sits in a slower slot or riser)',
+                         'pcie_lane_count': 'PCIe lanes of the link now',
+                         'clock_mhz': 'clock now in MHz (cpu: frequency × % performance on Windows, cpufreq average on Linux; gpu: its plugin); '
+                                      'null when unknown'}, options=())
+    def _usage(names, options, rest):
+        from hw_ai_probe import usage
+        return [x for x in usage.read(warn=_warn) if not names or x['device'] in names]   # a source that fails warns on stderr
+
+
+def register_config(con):
+    """the library configuration (~/.hw-ai-probe/config.json, or HW_AI_PROBE_CONFIG): the Python of each backend that lives in
+    another environment (backend_python) and the folders where to look for Python environments (python_search)"""
+    @con.command('get', 'config', 'the library configuration: the Python of each backend and the folders searched for Python environments',
+                 fields={'file': 'the configuration file', 'backend_python': 'backend → the Python that has its module',
+                         'python_search': 'folders whose environments are tested for each backend module'}, options=())
+    def _config(names, options, rest):
+        return common.sanitize({'file': common.config_path(), 'backend_python': {}, 'python_search': [], **common.read_config()})
+
+    @con.command('get', 'skill', 'the agent skill (SKILL.md) that ships with the library: it prints it; --file <path> writes it there '
+                 '(e.g. into the skills folder of your agent tool)', text='content', options=('file',),
+                 fields={'name': 'the skill name (front matter)', 'description': 'when an agent should use it (front matter)',
+                         'content': 'the whole SKILL.md (without --file; printed as is in table mode)',
+                         'file': 'with --file: where it was written (the user folder shown as ~)'})
+    def _skill(names, options, rest):
+        target = _file(options); content = read_skill()
+        front = dict(re.findall(r'^(name|description):\s*(.+)$', content.split('---')[1], re.M)) if content.startswith('---') else {}
+        head = {'name': front.get('name'), 'description': front.get('description')}
+        if target is None: return {**head, 'content': content}
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
+            with open(target, 'w', encoding='utf-8', newline='\n') as f: f.write(content)
+        except OSError as e: raise Error(f'could not write the file: {e.strerror or e}', 'choose a writable path for --file') from None
+        return {'file': common.sanitize(os.path.abspath(target)), **head}
+
+    @con.command('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', options=())
+    def _backend_python(names, options, rest):
+        from hw_ai_probe.inventory import backends
+        with_module = ', '.join(n for n, m in backends.discover() if getattr(m, 'MODULE', None))
+        if len(names) != 2: raise Error('missing backend or python', f'usage: {con.name} set backend-python <backend> <python>  (backends: {with_module})')
+        if not os.path.isfile(names[1]): raise Error(f'python not found: {names[1]}', 'give the full path of python(.exe) inside the environment')
+        d = common.read_config(); d.setdefault('backend_python', {})[names[0]] = names[1]
+        return common.sanitize({'file': common.write_config(d), **d})
+
+    @con.command('set', 'python-search', 'folders whose Python environments are tested for each backend module: set python-search <folder> [folder...] '
+                 '[--add: keep the ones already there]', options=('add',))
+    def _python_search(names, options, rest):
+        if not names: raise Error('missing folder', f'usage: {con.name} set python-search <folder> [folder...]')
+        missing = [n for n in names if not os.path.isdir(n)]
+        if missing: raise Error(f'folder not found: {missing[0]}', 'give folders that hold Python environments (each with Scripts/python.exe or bin/python)')
+        d = common.read_config()                              # --add: adds to the ones already there, without repeating
+        d['python_search'] = list(dict.fromkeys([*(d.get('python_search') or []), *names])) if options.get('add') else list(names)
+        return common.sanitize({'file': common.write_config(d), **d})
+
+
+def register_sentinel(con):
+    from hw_ai_probe import sentinel
+
+    @con.command('get', 'runs', 'the runs in a log and the state of each one: --log <file.jsonl>', aliases=('run',),
+                 columns=('run', 'status', 'task', 'device', 'elapsed_s', 'problem'), fields=RUN_FIELDS, options=('log',))
+    def _runs(names, options, rest):
+        return common.sanitize([r for r in sentinel.health(_log(options)) if not names or r['run'] in names])
+
+    @con.command('get', 'health', 'health check of the runs in a log (stalled and failed ones): --log <file.jsonl>', fields=HEALTH_FIELDS, options=('log',))
+    def _health(names, options, rest):
+        path = _log(options); rs = sentinel.health(path); count = {k: sum(r['status'] == k for r in rs) for k in ('ok', 'error', 'running', 'stalled', 'lost')}
+        issues = [r for r in rs if r['status'] in ('error', 'stalled', 'lost')]
+        return common.sanitize({'log': path, 'run_count': len(rs), **{f'{k}_count': n for k, n in count.items()}, 'healthy': not issues, 'problems': issues})   # without the user folder
+
+    @con.command('logs', 'run', 'the events of one run (auditable JSONL): logs run <run> --log <file.jsonl> [--follow]', fields=EVENT_FIELDS, options=('log', 'follow'))
+    def _logs(names, options, rest):
+        import time
+        path = _log(options)
+        if not names: raise Error('missing run', 'list the runs with: get runs --log <file.jsonl>')
+        evs = sentinel.events(path, names[0])
+        if not evs and not options.get('follow'): raise Error(f'unknown run: {names[0]}', 'list the runs with: get runs --log <file.jsonl>')
+        if options.get('follow'):
+            seen = 0
+            while True:
+                for e in evs[seen:]: print(json.dumps(common.sanitize(e), ensure_ascii=False), flush=True)   # without the user folder here too
+                seen = len(evs)
+                if evs and evs[-1].get('event') in ('end', 'error'): return None
+                time.sleep(1); evs = sentinel.events(path, names[0])
+        return common.sanitize(evs)

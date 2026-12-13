@@ -1,0 +1,145 @@
+"""CUDA: asks nvidia-smi (without it, the plugin vanishes). Gives name, memory, driver and compute capability; the precisions come from it."""
+import ntpath, os, subprocess
+
+NAME = 'cuda'
+FIELDS = 'index,name,memory.total,driver_version,compute_cap'
+MIN_PRECISION = {'fp16': (5, 3), 'int8': (6, 1), 'bf16': (8, 0), 'fp8': (8, 9)}
+PRECISION_ORDER = ('fp32', 'fp16', 'bf16', 'int8', 'fp8')
+
+
+def _capability(text):
+    try: a, b = text.strip().split('.'); return int(a), int(b)
+    except (ValueError, AttributeError): return None
+
+
+def _precisions(cap):
+    ok = {'fp32'} | ({p for p, minimum in MIN_PRECISION.items() if cap >= minimum} if cap else set())
+    return [p for p in PRECISION_ORDER if p in ok]
+
+
+def _query(ctx, exe, fields):
+    return ctx.run_cmd([exe, f'--query-gpu={fields}', '--format=csv,noheader,nounits'], 30)
+
+
+def hint(d):
+    """an NVIDIA GPU without a backend: the driver is missing (it is what brings nvidia-smi)"""
+    return 'install the NVIDIA driver (it brings nvidia-smi)' if d['type'] == 'gpu' and 'nvidia' in (d.get('vendor') or '').lower() else None
+
+
+def detect(ctx):
+    exe = ctx.find('nvidia-smi')
+    if not exe: return None
+    output, with_cap = _query(ctx, exe, FIELDS), True
+    if not output: output, with_cap = _query(ctx, exe, FIELDS.rsplit(',', 1)[0]), False         # old drivers have no compute_cap
+    out = []
+    for row in (output or '').splitlines():
+        p = [x.strip() for x in row.split(',')]
+        try: index, memory = int(p[0]), int(float(p[2]))
+        except (ValueError, IndexError): continue
+        if len(p) < 4: continue
+        cap = _capability(p[4]) if with_cap and len(p) > 4 else None
+        out.append({'type': 'gpu', 'name': p[1], 'vendor': 'NVIDIA', 'memory_mb': memory, 'driver_version': p[3],
+                    'instructions': [f'sm_{cap[0]}{cap[1]}'] if cap else [], 'precisions': _precisions(cap),
+                    'backend': {'name': 'cuda', 'index': index}})
+    return out or None
+
+
+# live usage; the core asks through hw_ai_probe.gpu_usage
+def _num(s):
+    try: return int(float(s))
+    except ValueError: return None           # '[N/A]' on Windows WDDM: no per-process memory
+
+def _smi(query):
+    """the nvidia-smi rows for a live query (--query-gpu=… or --query-compute-apps=…), already split; without it, []"""
+    try: output = subprocess.run(['nvidia-smi', query, '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError): return []
+    return [[x.strip() for x in l.split(',')] for l in (output or '').strip().splitlines()]
+
+
+def device_usage():
+    """the usage now of each NVIDIA card, by CUDA index (for get usage outside Windows):
+    [{'backend': 'cuda', 'index', 'name', 'utilization_pct', 'memory_used_mb', 'memory_mb', 'temperature_c', 'clock_mhz'}]; without nvidia-smi, []"""
+    out = []
+    for c in _smi('--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,clocks.gr'):
+        if len(c) >= 7 and c[0].isdigit():
+            pct = _num(c[2])
+            out.append({'backend': 'cuda', 'index': int(c[0]), 'name': c[1], 'utilization_pct': float(pct) if pct is not None else None,
+                        'memory_used_mb': _num(c[3]), 'memory_mb': _num(c[4]), 'temperature_c': _num(c[5]), 'clock_mhz': _num(c[6])})
+    return out
+
+
+def usage_data():
+    """the NVIDIA GPU now, through nvidia-smi (for hw_ai_probe.gpu_usage): {'processes': [{'pid', 'memory_used_mb' (None on Windows WDDM), 'name'}], 'memory_used_mb', 'memory_mb',
+    'utilization_pct' (the usage % of the compute engine)};
+    without nvidia-smi, an empty card. No cache and no file: sharing the reading between processes is up to the program that uses the library."""
+    v = {'processes': [], 'memory_used_mb': 0, 'memory_mb': 0, 'utilization_pct': 0}
+    for c in _smi('--query-compute-apps=pid,used_memory,process_name'):
+        if len(c) >= 2 and c[0].isdigit(): v['processes'].append({'pid': int(c[0]), 'memory_used_mb': _num(c[1]), 'name': ntpath.basename(c[2]) if len(c) > 2 else '?'})   # ntpath splits on backslash and slash, on any OS
+    g = _smi('--query-gpu=memory.used,memory.total,utilization.gpu')
+    if g: v['memory_used_mb'], v['memory_mb'], v['utilization_pct'] = ([_num(x) or 0 for x in g[0]] + [0, 0, 0])[:3]
+    return v
+
+
+# ---------------- the AI capability (declared by the driver, no dependency; measured by PyTorch, if present) ----------------
+# dense operations per cycle per SM, by architecture (compute capability): (int8, fp16 on the tensor cores; without them, the core rate)
+# 6.1 (consumer Pascal) does native fp16 at 1/64 of fp32 (4 per cycle per SM; PyTorch in half uses this rate);
+# 10.0 (datacenter Blackwell, B200: ~2.25 PFLOPS dense fp16 on 148 SMs) is also in the table
+RATE_PER_SM = {(6, 0): (None, 256), (6, 1): (1024, 4), (7, 0): (512, 1024), (7, 2): (512, 1024), (7, 5): (2048, 1024),
+               (8, 0): (4096, 2048), (8, 6): (2048, 1024), (8, 7): (2048, 1024), (8, 9): (2048, 1024), (9, 0): (8192, 4096),
+               (10, 0): (16384, 8192), (12, 0): (2048, 1024)}
+ATTRIBUTES = {'sm': 16, 'clock_khz': 13, 'memory_khz': 36, 'bus_bits': 37, 'cc_major': 75, 'cc_minor': 76,
+              'pci_domain': 50, 'pci_bus': 33, 'pci_device': 34}
+MEASURE_TIME_S = 600
+TORCH_PROBE = 'import json, torch; print(json.dumps({"cuda": torch.cuda.is_available()}))'
+
+
+def _driver_attributes():
+    """{index: {attribute: value}} through the driver API (nvcuda.dll / libcuda.so.1, which come with the driver); without a driver, {}"""
+    import ctypes
+    try: lib = ctypes.WinDLL('nvcuda.dll') if os.name == 'nt' else ctypes.CDLL('libcuda.so.1')
+    except OSError: return {}
+    I, PI = ctypes.c_int, ctypes.POINTER(ctypes.c_int)                             # the driver API signatures
+    for name, args in (('cuInit', [ctypes.c_uint]), ('cuDeviceGetCount', [PI]), ('cuDeviceGet', [PI, I]), ('cuDeviceGetAttribute', [PI, I, I])):
+        f = getattr(lib, name); f.argtypes = args; f.restype = I
+    if lib.cuInit(0) != 0: return {}
+    n = ctypes.c_int(); lib.cuDeviceGetCount(ctypes.byref(n)); out = {}
+    for i in range(n.value):
+        dev = ctypes.c_int()
+        if lib.cuDeviceGet(ctypes.byref(dev), i) != 0: continue
+        out[i] = {}
+        for k in ATTRIBUTES.values():
+            v = ctypes.c_int()
+            if lib.cuDeviceGetAttribute(ctypes.byref(v), k, dev) == 0: out[i][k] = v.value
+    return out
+
+
+def capability(ctx, attributes=None):
+    """the declared dense TOPS (SMs × clock × the per-SM rate of the architecture) and the bandwidth (2 × memory clock × bus)"""
+    out = []
+    read_values = (attributes or _driver_attributes)() or {}
+    # the driver numbers the fastest card first; nvidia-smi (the inventory index) numbers by PCI order
+    pci = lambda pair: tuple(pair[1].get(ATTRIBUTES[k], -1) for k in ('pci_domain', 'pci_bus', 'pci_device')) + (pair[0],)
+    for i, (_, a) in enumerate(sorted(read_values.items(), key=pci)):
+        cc = (a.get(ATTRIBUTES['cc_major']), a.get(ATTRIBUTES['cc_minor'])); rate = RATE_PER_SM.get(cc)
+        cycles = (a.get(ATTRIBUTES['sm']) or 0) * (a.get(ATTRIBUTES['clock_khz']) or 0) * 1e3 / 1e12
+        mem, bus = a.get(ATTRIBUTES['memory_khz']), a.get(ATTRIBUTES['bus_bits'])
+        out.append({'backend': NAME, 'index': i,
+                    'declared_int8_tops': round(cycles * rate[0], 1) if rate and rate[0] and cycles else None,
+                    'declared_fp16_tops': round(cycles * rate[1], 1) if rate and cycles else None,
+                    'declared_memory_bandwidth_gb_s': round(2 * mem * 1e3 * bus / 8 / 1e9, 1) if mem and bus else None,
+                    'declared_source': f'driver: SM count × clock × the per-SM dense rate of compute capability {cc[0]}.{cc[1]}'})
+    return out
+
+
+def measure(ctx, target, seconds):
+    """measures the card in the Python that has PyTorch with CUDA (_measure_cuda.py); without it, None (another backend tries, or the row says what to do)"""
+    py = ctx.python_for(NAME, 'torch', accepts=(TORCH_PROBE, lambda d: bool(d.get('cuda'))))
+    if not py: return None
+    import json
+    script = os.path.join(os.path.dirname(__file__), '_measure_cuda.py')
+    from hw_ai_probe import ai
+    sizes = ','.join(str(t) for t in ai.BANDWIDTH_SIZES_MB)   # the whole list: the card filters by its own L2, not by the CPU cache
+    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), sizes], MEASURE_TIME_S)   # -I: without the plugins folder on the path
+    try: return json.loads((output or '').strip().splitlines()[-1])
+    except (ValueError, IndexError): return {'problem': 'the CUDA measurement gave no answer (timeout or crash)', 'hint': 'run it again; '
+                                             'if it repeats, check the driver and the PyTorch build (torch.cuda.is_available())'}

@@ -1,0 +1,590 @@
+"""The AI capability of each chip, declared (the runtime catalog
+or the hardware computation) and measured (matrix multiplication in int8 and fp16 and matrix x vector for bandwidth, checked
+against the CPU), and the score against a fixed reference. FAKE data here; the real measurement runs outside the suite (it heats the chips)."""
+import json
+import types
+
+import pytest
+
+from hw_ai_probe import contract, ai
+from hw_ai_probe.inventory import common
+
+
+def _inventory():
+    cpu = common.new_device('cpu', id='cpu.0', name='Fake CPU', instructions=['sse', 'avx2', 'fma', 'avx_vnni'],
+                            raw={'core_count': 16, 'thread_count': 22, 'base_clock_mhz': 3000})
+    cpu['backends'] = [{'name': 'openvino', 'device': 'CPU'}]
+    rtx = common.new_device('gpu', id='gpu.0', name='Fake Discrete 8G', memory_mb=8188)
+    rtx['backends'] = [{'name': 'cuda', 'index': 0}, {'name': 'openvino', 'device': 'GPU.1'}]
+    igpu = common.new_device('gpu', id='gpu.1', name='Fake iGPU', memory_mb=128, shared_memory=True)
+    igpu['backends'] = [{'name': 'openvino', 'device': 'GPU.0'}]
+    npu = common.new_device('npu', id='npu.0', name='Fake NPU')
+    npu['backends'] = [{'name': 'openvino', 'device': 'NPU'}]
+    return {'devices': [cpu, rtx, igpu, npu], 'memory': {'memory_mb': 32000, 'modules': [
+        {'memory_mb': 16000, 'speed_mhz': 7467, 'type': 'LPDDR5'}, {'memory_mb': 16000, 'speed_mhz': 7467, 'type': 'LPDDR5'}]}}
+
+
+# ---------------- declared ----------------
+def test_the_cpu_from_the_instructions_cores_and_clock_computation():
+    c = ai.declared_cpu(_inventory()['devices'][0])
+    assert c['declared_int8_tops'] == pytest.approx(16 * 3e9 * 128 / 1e12, abs=0.01)        # 256-bit VNNI: 128 ops/cycle/core
+    assert c['declared_fp16_tops'] == pytest.approx(16 * 3e9 * 32 / 1e12, abs=0.01)         # AVX2 + FMA: 32 ops/cycle (fp16 becomes fp32)
+    without = common.new_device('cpu', id='cpu.0', instructions=['sse'], raw={'thread_count': 4})
+    assert ai.declared_cpu(without) == {'declared_int8_tops': None, 'declared_fp16_tops': None}   # without cores and clock: unknown
+
+
+def test_the_declared_ram_bandwidth_from_the_modules():
+    assert ai.ram_bandwidth(_inventory()['memory']) == pytest.approx(2 * 7467e6 * 8 / 1e9, rel=1e-3)   # each module, one 64-bit channel
+    assert ai.ram_bandwidth({'memory_mb': 1, 'modules': []}) is None
+
+
+def test_the_nvidia_card_from_the_driver_computation():
+    from hw_ai_probe.inventory.backends import cuda
+    attrs = {0: {16: 24, 13: 2010000, 36: 8001000, 37: 128, 75: 8, 76: 9}}
+    r = cuda.capability(None, attributes=lambda: attrs)
+    assert r == [{'backend': 'cuda', 'index': 0, 'declared_int8_tops': pytest.approx(98.8, abs=0.1),
+                  'declared_fp16_tops': pytest.approx(49.4, abs=0.1), 'declared_memory_bandwidth_gb_s': pytest.approx(256.0, abs=0.1),
+                  'declared_source': 'driver: SM count × clock × the per-SM dense rate of compute capability 8.9'}]
+
+
+def test_an_nvidia_card_of_unknown_architecture_has_no_tops_but_has_bandwidth():
+    from hw_ai_probe.inventory.backends import cuda
+    r = cuda.capability(None, attributes=lambda: {0: {16: 100, 13: 2000000, 36: 10000000, 37: 256, 75: 15, 76: 0}})[0]
+    assert r['declared_int8_tops'] is None and r['declared_memory_bandwidth_gb_s'] == pytest.approx(640.0)
+
+
+def test_openvino_from_its_catalog_without_the_zeros():
+    from hw_ai_probe.inventory.backends import openvino
+    raw_data = [{'device': 'GPU.0', 'gops': {'f16': 9216.0, 'f32': 4608.0, 'i8': 18432.0, 'u8': 18432.0}},
+           {'device': 'GPU.1', 'gops': {'f16': 0.0, 'i8': 0.0}}, {'device': 'CPU', 'gops': None}]
+    r = openvino.capability_of(raw_data)
+    assert r == [{'backend': 'openvino', 'device': 'GPU.0', 'declared_int8_tops': 18.4, 'declared_fp16_tops': 9.2,
+                  'declared_memory_bandwidth_gb_s': None, 'declared_source': 'OpenVINO DEVICE_GOPS'}]
+
+
+def test_declared_merges_the_sources_per_device():
+    def plugins():
+        return [{'backend': 'cuda', 'index': 0, 'declared_int8_tops': 98.8, 'declared_fp16_tops': 49.4, 'declared_memory_bandwidth_gb_s': 256.0,
+                 'declared_source': 'driver'},
+                {'backend': 'openvino', 'device': 'GPU.0', 'declared_int8_tops': 18.4, 'declared_fp16_tops': 9.2,
+                 'declared_memory_bandwidth_gb_s': None, 'declared_source': 'OpenVINO DEVICE_GOPS'}]
+    r = {x['device']: x for x in ai.declared(_inventory(), plugins=plugins)}
+    assert r['gpu.0']['declared_int8_tops'] == 98.8 and r['gpu.0']['memory_mb'] == 8188
+    assert r['gpu.1']['declared_memory_bandwidth_gb_s'] == pytest.approx(119.5, abs=0.1)        # integrated: the RAM bandwidth
+    assert r['gpu.1']['memory_mb'] == 16000                                                      # integrated: half of the RAM
+    assert r['npu.0']['declared_int8_tops'] is None and r['npu.0']['memory_mb'] == 16000
+    assert r['cpu.0']['memory_mb'] == 32000 and r['cpu.0']['declared_int8_tops'] == pytest.approx(6.14, abs=0.01)
+    assert all(contract.validate(x, 'capability_row') == [] for x in r.values())
+
+
+# ---------------- score ----------------
+def test_the_reference_is_worth_1000_and_the_score_grows_without_a_cap():
+    ref = ai.REFERENCE
+    base = {'int8_tops': ref['compute_tops'], 'fp16_tops': ref['compute_tops'], 'memory_bandwidth_gb_s': ref['memory_bandwidth_gb_s'],
+            'memory_mb': ref['memory_mb']}
+    assert ai.chip_score(base) == 1000
+    double = {k: v * 2 for k, v in base.items()}
+    assert ai.chip_score(double) == 2000                                                         # future machine: goes past 1000
+    half = {k: v / 8 for k, v in base.items()}
+    assert ai.chip_score(half) == 125                                                         # old machine: below 1000
+
+
+def test_the_score_uses_the_precision_that_was_checked_and_vanishes_without_a_measurement():
+    ref = ai.REFERENCE
+    fp16_only = {'int8_tops': None, 'fp16_tops': ref['compute_tops'], 'memory_bandwidth_gb_s': ref['memory_bandwidth_gb_s'], 'memory_mb': ref['memory_mb']}
+    assert ai.chip_score(fp16_only) == 1000
+    assert ai.chip_score({**fp16_only, 'fp16_tops': None}) is None
+    assert ai.chip_score({**fp16_only, 'memory_bandwidth_gb_s': None}) is None
+
+
+def test_the_machine_score_is_the_best_chip_and_the_sum():
+    m = ai.machine_score([{'device': 'cpu.0', 'score': 300}, {'device': 'gpu.0', 'score': 2500}, {'device': 'npu.0', 'score': None}])
+    assert {k: m[k] for k in ('best_score', 'best_device', 'total_score')} == {'best_score': 2500, 'best_device': 'gpu.0', 'total_score': 2800}
+
+
+# ---------------- measured (fake plugins) ----------------
+def _meter(values):
+    return lambda ctx, target, seconds: values.get(('openvino', target))
+
+
+def test_a_measurement_that_failed_the_check_does_not_count():
+    inv = _inventory()
+    measures = {('openvino', 'GPU.0'): {'int8_tops': 1.8, 'fp16_tops': 3.2, 'memory_bandwidth_gb_s': 88.0, 'transfer_gb_s': None,
+                                       'compile_s': 3.0, 'startup_s': 4.0, 'release_s': 0.2, 'memory_released': None, 'precision': 'f16', 'checked': {'int8': False, 'fp16': True, 'bandwidth': True},
+                                       'check': 'int8: result off by 100% (inf)'}}
+    r = ai.measure(inv, None, ['gpu.1'], meters={'openvino': _meter(measures)}, declared_from=lambda inv: [])
+    g = r['devices'][0]
+    assert g['int8_tops'] is None and g['fp16_tops'] == 3.2 and g['checked'] is False and 'int8' in g['check']
+    assert g['score'] == ai.chip_score(g) and g['score'] is not None
+
+
+def test_without_a_measuring_runtime_the_row_says_what_to_do():
+    inv = _inventory(); inv['devices'][3]['backends'] = []
+    r = ai.measure(inv, None, ['npu.0'], meters={}, declared_from=lambda inv: [])
+    n = r['devices'][0]
+    assert n['score'] is None and n['checked'] is False and n['problem'] and n['hint']
+
+
+def test_a_card_with_two_runtimes_is_measured_by_both_and_keeps_the_one_that_measures():
+    inv = _inventory()
+    calls = []
+    def cuda(ctx, target, s): calls.append(('cuda', target)); return {'int8_tops': 21.0, 'fp16_tops': 24.0, 'memory_bandwidth_gb_s': 247.0,
+                                                                  'transfer_gb_s': 12.0, 'compile_s': 0.5, 'startup_s': 3.0,
+                                                                  'release_s': 0.1, 'memory_released': True, 'precision': 'f16',
+                                                                  'checked': {'int8': True, 'fp16': True, 'bandwidth': True}, 'check': 'ok'}
+    def ov(ctx, target, s): calls.append(('openvino', target)); return None
+    r = ai.measure(inv, None, ['gpu.0'], meters={'cuda': cuda, 'openvino': ov}, declared_from=lambda inv: [])
+    assert calls == [('cuda', 0), ('openvino', 'GPU.1')] and r['devices'][0]['backend'] == 'cuda' and r['devices'][0]['checked'] is True
+
+
+def test_the_ai_benchmark_output_follows_the_contract():
+    inv = _inventory()
+    ok = {'int8_tops': 2.0, 'fp16_tops': 1.0, 'memory_bandwidth_gb_s': 60.0, 'transfer_gb_s': None, 'compile_s': 0.2, 'startup_s': 1.0,
+          'release_s': 0.1, 'memory_released': None, 'precision': 'f32',
+          'checked': {'int8': True, 'fp16': True, 'bandwidth': True}, 'check': 'ok'}
+    r = ai.measure(inv, None, None, meters={'openvino': lambda c, a, s: ok if a == 'CPU' else None}, declared_from=lambda inv: [])
+    assert contract.validate(r, 'run benchmark ai') == []
+    assert r['reference'] == ai.REFERENCE and {'best_score', 'best_device', 'total_score', 'total_int8_tops'} <= set(r['machine'])
+    json.dumps(r)
+
+
+# ---------------- the commands ----------------
+def test_get_capability_and_run_benchmark_ai_in_the_console(monkeypatch, capsys, tmp_path):
+    from hw_ai_probe import __main__ as main
+    inv = _inventory()
+    monkeypatch.setattr(ai, 'plugin_capabilities', lambda ctx=None: [])
+    ok = {'int8_tops': 2.0, 'fp16_tops': 1.0, 'memory_bandwidth_gb_s': 60.0, 'transfer_gb_s': None, 'compile_s': 0.2, 'startup_s': 1.0,
+          'release_s': 0.1, 'memory_released': None, 'precision': 'f32', 'checked': {'int8': True, 'fp16': True, 'bandwidth': True}, 'check': 'ok'}
+    monkeypatch.setattr(ai, 'plugin_meters', lambda: {'openvino': lambda c, a, s: ok if a == 'CPU' else None})
+    con = main.console(collect=lambda: inv)
+    assert con.run(['get', 'capability', '-o', 'json']) == 0
+    rows = json.loads(capsys.readouterr().out); assert contract.validate(rows, 'get capability') == []
+    target = tmp_path / 'ai.json'
+    assert con.run(['run', 'benchmark', 'ai', 'cpu.0', '--seconds', '1', '--file', str(target)]) == 0
+    screen = capsys.readouterr().out
+    assert 'SCORE' in screen and 'best_score' in screen and 'cpu.0' in screen                          # the chip table inside the summary
+    written_file = json.loads(target.read_text(encoding='utf-8'))
+    assert contract.validate(written_file, 'run benchmark ai') == [] and [d['device'] for d in written_file['devices']] == ['cpu.0']
+    assert con.run(['run', 'benchmark', 'ai', 'gpu.9']) == 2                                     # a device that does not exist
+    assert con.run(['run', 'benchmark', 'ai', '--seconds', 'x']) == 2
+    capsys.readouterr()
+    assert con.run(['explain', 'capability', '-o', 'json']) == 0 and 'declared_int8_tops' in capsys.readouterr().out
+
+
+def test_the_measurement_scripts_run_isolated_from_the_plugins_folder():
+    """the script lives next to the openvino.py plugin: without -I, 'import openvino' picked up the plugin, and the real measurement failed silently"""
+    from hw_ai_probe.inventory.backends import cuda, openvino
+    calls = []
+    ctx = type('C', (), {'python_for': lambda self, *a, **k: 'py', 'import_module': lambda self, n: None,
+                         'run_cmd': lambda self, cmd, t: calls.append(cmd) or '{"problem": "x"}'})()
+    openvino.measure(ctx, 'CPU', 1); cuda.measure(ctx, 0, 1)
+    assert all(c[1] == '-I' for c in calls) and len(calls) == 2
+
+
+def test_the_readme_states_the_same_reference_as_the_code():
+    """the reference lives in the code (REFERENCE); the README describes it: a number changed on one side only breaks here"""
+    import os
+    text = open(os.path.join(os.path.dirname(__file__), '..', '..', 'README.md'), encoding='utf-8').read()
+    r = ai.REFERENCE
+    assert f"{r['compute_tops']:g} TOPS, {r['memory_bandwidth_gb_s']:g} GB/s, {r['memory_mb'] // 1024} GB" in text
+    assert f"{r['score']} × ∛(computação/{r['compute_tops']:g} TOPS × banda/{r['memory_bandwidth_gb_s']:g} GB/s × memória/{r['memory_mb'] // 1024} GB)" in text
+
+
+# ---------------- score and output format validations ----------------
+def test_a_test_that_did_not_run_does_not_leave_the_row_checked():
+    """int8 did not compile: the script records checked['int8']=False and no number; the row cannot come out checked=True"""
+    fp16_only = {'fp16_tops': 1.0, 'memory_bandwidth_gb_s': 60.0, 'checked': {'int8': False, 'fp16': True, 'bandwidth': True}, 'check': 'int8: x'}
+    r = ai.measure(_inventory(), None, ['cpu.0'], meters={'openvino': lambda c, a, s: fp16_only}, declared_from=lambda inv: [])
+    assert r['devices'][0]['checked'] is False and r['checked'] is False
+    empty_checks = {'checked': {}, 'check': ''}
+    r = ai.measure(_inventory(), None, ['cpu.0'], meters={'openvino': lambda c, a, s: empty_checks}, declared_from=lambda inv: [])
+    assert r['devices'][0]['checked'] is False and r['checked'] is False
+
+
+def test_nvidia_numbers_the_cards_by_pci_order_like_nvidia_smi():
+    """the driver numbers the fastest first; the inventory (nvidia-smi) numbers by PCI order: without matching them, the measurement went to the other card"""
+    from hw_ai_probe.inventory.backends import cuda
+    slow = {16: 10, 13: 1000000, 36: 1000000, 37: 64, 75: 8, 76: 6, 50: 0, 33: 1, 34: 0}       # bus 1
+    fast = {16: 100, 13: 2000000, 36: 10000000, 37: 256, 75: 8, 76: 9, 50: 0, 33: 2, 34: 0}   # bus 2, but ordinal 0 in the driver
+    r = {x['index']: x for x in cuda.capability(None, attributes=lambda: {0: fast, 1: slow})}
+    assert r[0]['declared_fp16_tops'] < r[1]['declared_fp16_tops']
+
+
+def test_on_linux_the_cpu_has_the_base_clock_for_the_computation(tmp_path):
+    from test_inv_linux import build_fake_linux, writes
+    ctx = build_fake_linux(tmp_path); writes(str(tmp_path), 'sys/devices/system/cpu/cpu0/cpufreq/base_frequency', '2400000\n')
+    from hw_ai_probe.inventory import linux
+    cpu = linux.collect(ctx)['devices'][0]
+    assert cpu['raw']['base_clock_mhz'] == 2400
+    ctx2 = build_fake_linux(tmp_path / 'b'); writes(str(tmp_path / 'b'), 'sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq', '3000000\n')
+    assert linux.collect(ctx2)['devices'][0]['raw']['base_clock_mhz'] is None        # the maximum (turbo) is not the base: left out
+
+
+# ---------------- the TOPS of each test and all the chip's runtimes ----------------
+def _m(int8, fp16, bw, tests):
+    return {'int8_tops': int8, 'fp16_tops': fp16, 'memory_bandwidth_gb_s': bw, 'transfer_gb_s': None, 'compile_s': 0.1, 'startup_s': 1.0,
+            'release_s': 0.1, 'memory_released': None, 'precision': 'f16', 'checked': {'int8': True, 'fp16': True, 'bandwidth': True},
+            'check': 'ok', 'tests': tests}
+
+
+def test_every_test_appears_and_the_chip_keeps_the_best_runtime():
+    """the chip is measured by every runtime that can measure; it keeps the one with the highest score, and every test of every
+    runtime appears"""
+    t_cuda = [{'test': 'matmul 4096', 'precision': 'fp16', 'throughput_tops': 24.0, 'error_pct': 0.04, 'checked': True}]
+    t_ov = [{'test': 'matmul 4096', 'precision': 'fp16', 'throughput_tops': 9.0, 'error_pct': 0.2, 'checked': True},
+            {'test': 'conv3x3 512ch 28x28', 'precision': 'int8', 'throughput_tops': None, 'error_pct': None, 'checked': False}]
+    meters = {'cuda': lambda c, a, s: _m(21.0, 24.0, 246.0, t_cuda), 'openvino': lambda c, a, s: _m(8.0, 9.0, 200.0, t_ov) if a == 'GPU.1' else None}
+    r = ai.measure(_inventory(), None, ['gpu.0'], meters=meters, declared_from=lambda inv: [])
+    g = r['devices'][0]
+    assert g['backend'] == 'cuda' and g['fp16_tops'] == 24.0
+    assert [(t['device'], t['backend'], t['test'], t['precision']) for t in r['tests']] == [
+        ('gpu.0', 'cuda', 'matmul 4096', 'fp16'), ('gpu.0', 'openvino', 'matmul 4096', 'fp16'), ('gpu.0', 'openvino', 'conv3x3 512ch 28x28', 'int8')]
+    assert contract.validate(r, 'run benchmark ai') == []
+
+
+def test_the_test_table_appears_in_the_report(monkeypatch, capsys):
+    from hw_ai_probe import __main__ as main
+    monkeypatch.setattr(ai, 'plugin_capabilities', lambda ctx=None: [])
+    t = [{'test': 'matmul 4096', 'precision': 'int8', 'throughput_tops': 2.1, 'error_pct': 1.8, 'checked': True}]
+    monkeypatch.setattr(ai, 'plugin_meters', lambda: {'openvino': lambda c, a, s: _m(2.1, 0.6, 65.0, t) if a == 'CPU' else None})
+    assert main.console(collect=_inventory).run(['run', 'benchmark', 'ai', 'cpu.0']) == 0
+    screen = capsys.readouterr().out
+    assert 'THROUGHPUT_TOPS' in screen and 'matmul 4096' in screen and 'SCORE' in screen
+
+
+# ---------------- edge failures of the measurements ----------------
+def test_the_fully_checked_runtime_beats_a_partial_one_with_a_higher_score():
+    partial = {**_m(None, 30.0, 300.0, []), 'checked': {'int8': False, 'fp16': True, 'bandwidth': True}}
+    whole = _m(20.0, 20.0, 240.0, [])
+    r = ai.measure(_inventory(), None, ['gpu.0'], meters={'cuda': lambda c, a, s: partial,
+                                                       'openvino': lambda c, a, s: whole if a == 'GPU.1' else None},
+                 declared_from=lambda inv: [])
+    g = r['devices'][0]
+    assert g['backend'] == 'openvino' and g['checked'] is True
+
+
+def test_the_other_runtimes_problem_stays_in_the_report():
+    r = ai.measure(_inventory(), None, ['gpu.0'], meters={'cuda': lambda c, a, s: {'problem': 'the CUDA measurement failed: out of memory'},
+                                                       'openvino': lambda c, a, s: _m(1.0, 1.0, 50.0, []) if a == 'GPU.1' else None},
+                 declared_from=lambda inv: [])
+    assert r['devices'][0]['backend'] == 'openvino' and 'out of memory' in r['devices'][0]['check']
+
+
+def test_the_precision_used_is_spelled_like_the_tests():
+    r = ai.measure(_inventory(), None, ['cpu.0'], meters={'openvino': lambda c, a, s: {**_m(2.0, 0.6, 60.0, []), 'precision': 'f32'}},
+                 declared_from=lambda inv: [])
+    assert r['devices'][0]['fp16_runs_as'] == 'fp32' and 'precision' not in r['devices'][0]
+
+
+def test_the_cuda_test_gives_no_zero_error_on_failure_and_releases_without_crashing():
+    """a failed int8 used to come out with error_pct 0.0; a non-finite error would break the contract; running out of memory brought the
+    script down. Runs without a card: _test only uses the functions it receives"""
+    torch = pytest.importorskip('torch')
+    import importlib.util, os
+    filepath = os.path.join(os.path.dirname(ai.__file__), 'inventory', 'backends', '_measure_cuda.py')
+    spec = importlib.util.spec_from_file_location('_measure_cuda_test', filepath); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    out, best, notes = {'tests': []}, {'fp16': None, 'int8': None}, []
+    mod._test('a', 'int8', out, best, notes, lambda: (1, 2), lambda a, b: 0, 1, lambda c, a, b: (False, None, 'different'), 0.01)
+    mod._test('b', 'fp16', out, best, notes, lambda: (1, 2), lambda a, b: 0, 1, lambda c, a, b: (False, float('nan'), 'nan'), 0.01)
+    def out_of_memory(): raise RuntimeError('CUDA out of memory')
+    mod._test('c', 'fp16', out, best, notes, out_of_memory, lambda a, b: 0, 1, lambda c, a, b: (True, 0.0, 'ok'), 0.01)
+    assert [(t['test'], t['error_pct'], t['checked']) for t in out['tests']] == [('a', None, False), ('b', None, False), ('c', None, False)]
+    assert any('out of memory' in n for n in notes) and best == {'fp16': None, 'int8': None}
+
+
+# ---------------- the latency of each test ----------------
+def test_the_latency_of_each_test_reaches_the_report():
+    """TOPS are throughput (many requests together); latency_ms is a single request, which is what matters for real-time voice
+    and the first token of an LLM"""
+    t = [{'test': 'matmul 4096', 'precision': 'fp16', 'throughput_tops': 3.1, 'latency_ms': 44.5, 'error_pct': 0.2, 'checked': True}]
+    r = ai.measure(_inventory(), None, ['gpu.1'], meters={'openvino': lambda c, a, s: _m(6.0, 3.1, 44.0, t) if a == 'GPU.0' else None},
+                 declared_from=lambda inv: [])
+    assert r['tests'][0]['latency_ms'] == 44.5 and contract.validate(r, 'run benchmark ai') == []
+
+
+def test_the_cuda_test_measures_latency_only_for_what_passed_the_check():
+    pytest.importorskip('torch')
+    import importlib.util, os
+    filepath = os.path.join(os.path.dirname(ai.__file__), 'inventory', 'backends', '_measure_cuda.py')
+    spec = importlib.util.spec_from_file_location('_measure_cuda_lat', filepath); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    mod.torch.cuda.synchronize = lambda: None                                   # without a card: the fake computation is instantaneous
+    out, best, notes = {'tests': []}, {'fp16': None, 'int8': None}, []
+    mod._test('ok', 'fp16', out, best, notes, lambda: (1, 2), lambda a, b: 0, 10 ** 9, lambda c, a, b: (True, 0.001, 'ok'), 0.01)
+    mod._test('bad', 'fp16', out, best, notes, lambda: (1, 2), lambda a, b: 0, 10 ** 9, lambda c, a, b: (False, 0.5, 'x'), 0.01)
+    ok, bad = out['tests']
+    assert ok['latency_ms'] is not None and ok['latency_ms'] >= 0 and bad['latency_ms'] is None
+
+
+# ---------------- the real execution precision ----------------
+def test_emulated_int8_does_not_count_and_the_unreported_one_counts_with_a_note():
+    """a runtime that ignores quantization and runs 'int8' in fp16 would pass the check; the script reads the real execution precision
+    of the compiled model (int8_runs_as): emulated does not count; not reported (the NPU does not open the model) counts"""
+    emulated = {**_m(9.0, 3.0, 50.0, []), 'int8_runs_as': 'fp16'}
+    r = ai.measure(_inventory(), None, ['gpu.1'], meters={'openvino': lambda c, a, s: emulated if a == 'GPU.0' else None}, declared_from=lambda inv: [])
+    g = r['devices'][0]
+    assert g['int8_tops'] is None and g['checked'] is False and 'emulated' in g['check'] and g['int8_runs_as'] == 'fp16'
+    silent = {**_m(4.7, 2.8, 47.0, []), 'int8_runs_as': None}
+    n = ai.measure(_inventory(), None, ['npu.0'], meters={'openvino': lambda c, a, s: silent if a == 'NPU' else None}, declared_from=lambda inv: [])['devices'][0]
+    assert n['int8_tops'] == 4.7 and n['checked'] is True and n['int8_runs_as'] is None
+    assert contract.validate(r, 'run benchmark ai') == []
+
+
+def test_cuda_checks_rows_from_start_to_end():
+    """checking only the first rows let an error at the end of the result through"""
+    pytest.importorskip('torch')
+    import importlib.util, os
+    filepath = os.path.join(os.path.dirname(ai.__file__), 'inventory', 'backends', '_measure_cuda.py')
+    spec = importlib.util.spec_from_file_location('_measure_cuda_sample', filepath); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    i = mod._rows(8192)
+    assert i[0] == 0 and i[-1] == 8191 and any(3000 < x < 5000 for x in i) and len(i) == mod.SAMPLES
+    A = mod.torch.ones(64, 8); B = mod.torch.ones(8, 8); C = A @ B; C[63, 0] = 99                  # an error in the last row
+    assert mod._check_mm_fp16(C, A, B)[0] is False
+
+
+# ---------------- the NVIDIA table and the memory weight ----------------
+def test_the_nvidia_table_pascal_and_datacenter_blackwell():
+    from hw_ai_probe.inventory.backends import cuda
+    pascal = cuda.capability(None, attributes=lambda: {0: {16: 20, 13: 1700000, 36: 5000000, 37: 256, 75: 6, 76: 1}})[0]
+    assert pascal['declared_fp16_tops'] == pytest.approx(20 * 1.7e9 * 4 / 1e12, abs=0.05)       # native fp16 of 6.1: 1/64 of fp32
+    b200 = cuda.capability(None, attributes=lambda: {0: {16: 148, 13: 1965000, 36: 4000000, 37: 8192, 75: 10, 76: 0}})[0]
+    assert b200['declared_fp16_tops'] and b200['declared_int8_tops'] == pytest.approx(2 * b200['declared_fp16_tops'], rel=0.01)
+
+
+def test_memory_adds_one_point_each_time_it_doubles():
+    """the 32 GB limit made 128 GB worth the same as 32. Now
+    memory grows slowly: linear up to the reference; above it, 1 point each time it doubles (8 GB = 1, 16 = 2, 32 = 3, 64 = 4, 128 = 5)"""
+    assert [ai.memory_axis(gb * 1024) for gb in (4, 8, 16, 32, 64, 128)] == [0.5, 1, 2, 3, 4, 5]
+    base = {'int8_tops': 10.0, 'fp16_tops': 10.0, 'memory_bandwidth_gb_s': 100.0}
+    points = [ai.chip_score({**base, 'memory_mb': gb * 1024}) for gb in (32, 64, 128)]
+    assert points == sorted(points) and len(set(points)) == 3                           # more memory always adds
+    assert ai.chip_score({**base, 'memory_mb': 128 * 1024}) < 2 * ai.chip_score({**base, 'memory_mb': 8192})   # but it does not dominate
+
+
+def test_run_benchmark_ai_file_without_a_path_errors_and_creates_the_folder(monkeypatch, capsys, tmp_path):
+    """'--file' without a path used to be silently ignored; a missing folder was not created (scan devices creates it)"""
+    from hw_ai_probe import __main__ as main
+    monkeypatch.setattr(ai, 'plugin_capabilities', lambda ctx=None: [])
+    monkeypatch.setattr(ai, 'plugin_meters', lambda: {})
+    con = main.console(collect=_inventory)
+    assert con.run(['run', 'benchmark', 'ai', 'cpu.0', '--file']) == 2
+    target = tmp_path / 'new' / 'folder' / 'ai.json'
+    assert con.run(['run', 'benchmark', 'ai', 'cpu.0', '--file', str(target)]) == 0 and target.exists()
+
+
+def test_the_readme_states_the_memory_scale_of_the_code():
+    import os
+    text = open(os.path.join(os.path.dirname(__file__), '..', '..', 'README.md'), encoding='utf-8').read()
+    assert '8 GB = 1, 16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5' in text
+
+
+def test_the_machine_has_the_measured_and_declared_tops_summed():
+    """the output states the total (the sum of the chips, what runs in parallel)"""
+    rows = [{'device': 'cpu.0', 'score': 600, 'int8_tops': 2.0, 'fp16_tops': 0.5, 'declared_int8_tops': 3.0, 'declared_fp16_tops': 1.5},
+              {'device': 'gpu.0', 'score': 1800, 'int8_tops': 24.0, 'fp16_tops': 24.5, 'declared_int8_tops': 98.8, 'declared_fp16_tops': 49.4},
+              {'device': 'npu.0', 'score': None, 'int8_tops': None, 'fp16_tops': None, 'declared_int8_tops': 11.5, 'declared_fp16_tops': None}]
+    m = ai.machine_score(rows)
+    assert (m['total_int8_tops'], m['total_fp16_tops']) == (26.0, 25.0)
+    assert (m['declared_total_int8_tops'], m['declared_total_fp16_tops']) == (113.3, 50.9)
+
+
+# ---------------- bandwidth at several sizes, above the cache ----------------
+def test_the_bandwidth_sizes_stay_above_the_cache():
+    """depending on the card, 512 MB can be too much or too little, or there may be some cache: several sizes, all of them at least
+    twice the largest cache, and the best case counts"""
+    assert ai.bandwidth_sizes(24) == [64, 128, 256, 512]                     # a laptop: 24 MB of L3
+    assert ai.bandwidth_sizes(96) == [256, 512]                              # a large cache: the small sizes drop out
+    assert ai.bandwidth_sizes(768) == [2048]                                 # a server with a huge cache: one size that goes past it
+    assert ai.bandwidth_sizes(None) == [64, 128, 256, 512]                   # cache unknown: all of them
+
+
+def test_the_plugin_passes_the_sizes_to_the_script():
+    from hw_ai_probe.inventory.backends import openvino
+    calls = []
+    ctx = type('C', (), {'python_for': lambda self, *a, **k: 'py', 'import_module': lambda self, n: None, 'cache_mb': lambda self: 24,
+                         'run_cmd': lambda self, cmd, t: calls.append(cmd) or '{"problem": "x"}'})()
+    openvino.measure(ctx, 'GPU.0', 1)
+    assert calls[0][-1] == '64,128,256,512'
+
+
+def test_each_bandwidth_size_appears_in_the_tests():
+    t = [{'test': 'matrix x vector 64 MB', 'precision': 'fp16', 'runs_as': 'fp16', 'throughput_tops': None, 'bandwidth_gb_s': 44.0,
+          'latency_ms': None, 'error_pct': 0.3, 'checked': True}]
+    r = ai.measure(_inventory(), None, ['gpu.1'], meters={'openvino': lambda c, a, s: _m(6.0, 3.0, 44.0, t) if a == 'GPU.0' else None},
+                 declared_from=lambda inv: [])
+    assert r['tests'][0]['bandwidth_gb_s'] == 44.0 and contract.validate(r, 'run benchmark ai') == []
+
+
+def test_the_cuda_throughput_is_the_median_of_three_windows(monkeypatch):
+    """three windows in the same time, the median counts: a passing spike or dip does not decide the number"""
+    pytest.importorskip('torch')
+    import importlib.util, os
+    filepath = os.path.join(os.path.dirname(ai.__file__), 'inventory', 'backends', '_measure_cuda.py')
+    spec = importlib.util.spec_from_file_location('_measure_cuda_win', filepath); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    mod.torch.cuda.synchronize = lambda: None
+    clock = iter([0, 0, 1, 1, 2, 2, 3, 3] + list(range(4, 100)))                   # each window lasts 1 'second'
+    monkeypatch.setattr(mod.time, 'perf_counter', lambda: next(clock))
+    time_windows = []
+    rate = mod._throughput(lambda: time_windows.append(1), 3.0, windows=3)
+    assert mod.TIME_WINDOWS == 3 and rate > 0
+    assert mod._median([9.0, 1.0, 5.0]) == 5.0 and mod._median([2.0]) == 2.0
+
+
+def test_the_hybrid_cpu_counts_the_efficient_core_as_half():
+    """the declared figure used to multiply all 16 cores by the performance core rate; the efficient core has half the vector width"""
+    d = common.new_device('cpu', id='cpu.0', instructions=['avx2', 'fma', 'avx_vnni'],
+                          raw={'core_count': 16, 'performance_core_count': 6, 'efficient_core_count': 10, 'base_clock_mhz': 3000})
+    c = ai.declared_cpu(d)
+    assert c['declared_int8_tops'] == pytest.approx((6 + 10 * ai.EFFICIENT_CORE_FACTOR) * 3e9 * 128 / 1e12, abs=0.01)
+
+
+def test_the_attention_check_catches_the_wrong_result():
+    """the new format (attention) on CUDA is checked against the CPU like the others: the correct one passes, the corrupted one fails"""
+    torch = pytest.importorskip('torch')
+    import importlib.util, os
+    filepath = os.path.join(os.path.dirname(ai.__file__), 'inventory', 'backends', '_measure_cuda.py')
+    spec = importlib.util.spec_from_file_location('_measure_cuda_att', filepath); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    g = torch.Generator().manual_seed(0)
+    q, k, v = (torch.randn(2, 4, 16, 8, generator=g) for _ in range(3))
+    y = torch.nn.functional.scaled_dot_product_attention(q, k, v)
+    assert mod._check_attention(y, q, k, v)[0] is True
+    y[-1, 0, 0, 0] += 10                                                              # an error in the last sequence
+    assert mod._check_attention(y, q, k, v)[0] is False
+
+
+# ---------------- the expected tokens/s of an LLM ----------------
+def test_the_expected_tokens_per_second_from_bandwidth():
+    """generating each token reads all the weights once:
+    tokens/s ~ bandwidth / weight size in int4 (half a byte per parameter + 10%); whatever does not fit in the chip memory is null"""
+    e = ai.llm_tokens(247.0, 8188)
+    assert e['llm_7b_int4_tok_s'] == pytest.approx(247.0 / (7 * 0.5 * 1.1), abs=0.1)
+    assert e['llm_14b_int4_tok_s'] is None and e['llm_32b_int4_tok_s'] is None   # 8 GB: 14B (7.7 GB) without the 1 GB headroom does not fit
+    assert ai.llm_tokens(73.0, 32213)['llm_70b_int4_tok_s'] is None                     # 38.5 GB does not fit in 32 GB
+    assert ai.llm_tokens(73.0, 65536)['llm_70b_int4_tok_s'] == pytest.approx(73.0 / 38.5, abs=0.05)
+    assert set(ai.llm_tokens(None, 8188).values()) == {None}
+
+
+def test_the_chip_uses_the_best_checked_bandwidth_for_the_expectation():
+    """the matrix x vector bandwidth or that of the int4 weights, the highest that passed the check (the best case, as elsewhere)"""
+    t = [{'test': 'int4 LLM decode 16384x8192 (64 MB of weights)', 'precision': 'int4', 'runs_as': 'int4', 'throughput_tops': 0.26,
+          'bandwidth_gb_s': 66.0, 'latency_ms': None, 'error_pct': 0.1, 'checked': True}]
+    r = ai.measure(_inventory(), None, ['gpu.1'], meters={'openvino': lambda c, a, s: _m(6.0, 3.0, 47.0, t) if a == 'GPU.0' else None},
+                 declared_from=lambda inv: [])
+    g = r['devices'][0]
+    assert g['llm_7b_int4_tok_s'] == pytest.approx(66.0 / 3.85, abs=0.1) and contract.validate(r, 'run benchmark ai') == []
+
+
+def test_the_card_bandwidth_does_not_come_from_the_cpu_cache():
+    """the CUDA plugin used to choose the sizes from the CPU cache (a CPU with a huge L3 would force huge matrices on the
+    card); the card filters by its own L2, so it receives the whole list"""
+    from hw_ai_probe.inventory.backends import cuda
+    calls = []
+    ctx = types.SimpleNamespace(python_for=lambda *a, **k: 'py', cache_mb=lambda: 600.0,
+                                run_cmd=lambda args, t: calls.append(args) or '{"tests": []}')
+    cuda.measure(ctx, 0, 1)
+    assert calls[0][-1] == ','.join(str(t) for t in ai.BANDWIDTH_SIZES_MB)
+
+
+def _cuda_module(name):
+    import importlib.util, os
+    filepath = os.path.join(os.path.dirname(ai.__file__), 'inventory', 'backends', '_measure_cuda.py')
+    spec = importlib.util.spec_from_file_location(name, filepath); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    return mod
+
+
+def test_cuda_int8_uses_matrix_b_in_column_order():
+    """with B in row order, the card's int8 measured a slow path of the matrix library: on a laptop RTX, 21-24 TOPS
+    against 79-82 with B in column order, the layout that Tensor Core int8 expects (the result is the same, exact)"""
+    torch = pytest.importorskip('torch')
+    mod = _cuda_module('_measure_cuda_layout')
+    A, B = mod._mm_int8(torch.Generator().manual_seed(0), 'cpu', 8, 16, 4)
+    assert A.is_contiguous() and B.stride() == (1, 16)                     # B (k x n) stored by columns
+
+
+def test_cuda_fp16_also_measures_fp16_accumulation():
+    """accumulating in fp16 is the mode the declared figure of consumer cards assumes; with fp32 accumulation throughput halves. The
+    measurement tries both modes (each one checked) and the chip keeps the best; the mode goes back to the default afterwards"""
+    torch = pytest.importorskip('torch')
+    mod = _cuda_module('_measure_cuda_accumulate')
+    if not hasattr(torch.backends.cuda.matmul, 'allow_fp16_accumulation'): pytest.skip('PyTorch without the fp16 accumulation mode')
+    names = [n for n, _, _ in mod.FP16_MODES]
+    assert len(names) == 2 and any('fp16 accumulate' in n for n in names)
+    with mod._fp16_mode(True): assert torch.backends.cuda.matmul.allow_fp16_accumulation is True
+    assert torch.backends.cuda.matmul.allow_fp16_accumulation is False
+
+
+def test_the_model_only_fits_with_headroom_for_context_and_runtime():
+    """a 14B model in int4 (7.7 GB) 'fit' on an 8 GB card with ~70 MB to spare, which in practice runs out of memory:
+    the computation keeps 1 GB for the context, the activations and the runtime"""
+    assert ai.MEMORY_HEADROOM_MB == 1024
+    assert ai.llm_tokens(247.0, 8188)['llm_14b_int4_tok_s'] is None
+    assert ai.llm_tokens(247.0, 8188)['llm_7b_int4_tok_s'] is not None
+    assert ai.llm_tokens(100.0, 7885 + 1024)['llm_14b_int4_tok_s'] is not None            # 7.7 GB = 7,884.8 MB
+
+
+def test_the_machine_sum_counts_each_memory_domain_once():
+    """CPU, integrated GPU and NPU share the same RAM and the same bus: adding all three counts the memory three times. The sum goes by
+    memory domain: each dedicated card separately, and from the RAM domain only the best chip"""
+    rows = [{'device': 'cpu.0', 'score': 650}, {'device': 'gpu.1', 'score': 790}, {'device': 'npu.0', 'score': 710},
+              {'device': 'gpu.0', 'score': 2400}]
+    domains = {'cpu.0': 'ram', 'gpu.1': 'ram', 'npu.0': 'ram', 'gpu.0': 'gpu.0'}
+    assert ai.machine_score(rows, domains)['total_score'] == 2400 + 790
+    inv = {'devices': [{'id': 'cpu.0', 'type': 'cpu'}, {'id': 'gpu.0', 'type': 'gpu', 'shared_memory': False, 'memory_mb': 8188},
+                       {'id': 'gpu.1', 'type': 'gpu', 'shared_memory': True}, {'id': 'npu.0', 'type': 'npu'}]}
+    assert ai.memory_domains(inv) == domains
+
+
+def test_the_memory_domain_uses_the_same_criterion_as_the_chip_memory():
+    """an integrated GPU that does not report its own memory uses the RAM on the memory axis; it must fall in the RAM domain too, or the
+    RAM enters the machine sum twice"""
+    inv = {'devices': [{'id': 'cpu.0', 'type': 'cpu'}, {'id': 'gpu.0', 'type': 'gpu', 'shared_memory': None, 'memory_mb': None},
+                       {'id': 'gpu.1', 'type': 'gpu', 'shared_memory': None, 'memory_mb': 8192}]}
+    assert ai.memory_domains(inv) == {'cpu.0': 'ram', 'gpu.0': 'ram', 'gpu.1': 'gpu.1'}
+
+
+def test_the_chip_fp16_is_the_fp32_accumulation_one():
+    """frameworks accumulate in fp32 by default: the chip's fp16 (and the score) is that mode, comparable across cards and tools; the
+    mode that accumulates in fp16 (faster on consumer cards) appears in the tests, outside the chip's number"""
+    torch = pytest.importorskip('torch')
+    mod = _cuda_module('_measure_cuda_policy')
+    assert [count for _, _, count in mod.FP16_MODES] == [True, False]
+    out, best, notes = {'tests': []}, {'fp16': None, 'int8': None}, []
+    mod._test('m (fp16 accumulate)', 'fp16', out, best, notes, lambda: (1, 2), lambda a, b: 0, 1, lambda c, a, b: (True, 0.0, 'ok'),
+               0.01, counts_for_chip=False)
+    assert best['fp16'] is None and out['tests'][0]['checked'] is True
+
+
+# ---------------- the device index reaches every step intact ----------------
+def _measure_script(monkeypatch, name, fakes):
+    """load a measurement script with fake runtimes (no card and no runtime installed)"""
+    import importlib.util, os, sys, types
+    for mod_name, attrs in fakes.items():
+        monkeypatch.setitem(sys.modules, mod_name, types.SimpleNamespace(**attrs) if isinstance(attrs, dict) else attrs)
+    filepath = os.path.join(os.path.dirname(ai.__file__), 'inventory', 'backends', name)
+    spec = importlib.util.spec_from_file_location(name[:-3] + '_index', filepath); mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_measurement_scripts_pass_the_same_device_to_every_step(monkeypatch):
+    """a reassignment in main once swapped the card index for a list, and the whole CUDA measurement was lost at the end: each step
+    receives the device that came in"""
+    import types
+    ns = types.SimpleNamespace
+    torch = {'device': lambda s: s, 'Generator': lambda: ns(manual_seed=lambda s: None), 'uint8': None,
+             'empty': lambda *a, **k: ns(pin_memory=lambda: 'h'), 'empty_like': lambda *a, **k: 'x',
+             'cuda': ns(init=lambda: None, synchronize=lambda: None, empty_cache=lambda: None), 'nn': ns(functional=ns())}
+    cuda = _measure_script(monkeypatch, '_measure_cuda.py', {'torch': torch, 'torch.nn': torch['nn'], 'torch.nn.functional': ns()})
+    calls = []
+    monkeypatch.setattr(cuda, '_used_mb', lambda i: calls.append(('used', i)) or 0)
+    monkeypatch.setattr(cuda, '_compute', lambda d, g, s, out: calls.append(('computation', d)))
+    monkeypatch.setattr(cuda, '_bandwidth', lambda d, g, s, t, out, i: calls.append(('bandwidth', d, i)))
+    monkeypatch.setattr(cuda, '_throughput', lambda f, s: 1.0)
+    cuda.main(1, 0.01)
+    assert calls == [('used', 1), ('computation', 'cuda:1'), ('bandwidth', 'cuda:1', 1), ('used', 1)]
+    ov = _measure_script(monkeypatch, '_measure_openvino.py', {'numpy': {'random': ns(default_rng=lambda seed: 'rng')},
+                                                              'openvino': {'Core': lambda: 'core', 'opset13': ns()}, 'openvino.opset13': {}})
+    calls.clear()
+    for step in ('_compute', '_int4', '_bandwidth'):
+        monkeypatch.setattr(ov, step, lambda core, dev, *a, _e=step: calls.append((_e, dev)))
+    ov.main('GPU.1', 0.01)
+    assert calls == [('_compute', 'GPU.1'), ('_int4', 'GPU.1'), ('_bandwidth', 'GPU.1')]

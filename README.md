@@ -1,139 +1,296 @@
-# hw-ai-probe
+# Hardware AI Probe
 
-*Regras para quem muda o código (pessoas e IAs): [AGENTS.md](https://github.com/assisjrs/hw-ai-probe/blob/main/AGENTS.md). Licença: MIT ([LICENSE](https://github.com/assisjrs/hw-ai-probe/blob/main/LICENSE)); terceiros:
-[THIRD_PARTY_NOTICES.md](https://github.com/assisjrs/hw-ai-probe/blob/main/THIRD_PARTY_NOTICES.md).*
+**Descubra em segundos o que sua máquina realmente entrega para IA — para você e para o seu agente de IA.**
 
-## Parte 1 — para pessoas
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green.svg)](https://github.com/assisjrs/hw-ai-probe/blob/main/LICENSE)
+[![Dependências: nenhuma](https://img.shields.io/badge/depend%C3%AAncias-nenhuma%20no%20n%C3%BAcleo-brightgreen.svg)](https://github.com/assisjrs/hw-ai-probe/blob/main/pyproject.toml)
+[![Suporte: Windows & Linux](https://img.shields.io/badge/suporte-Windows%20%7C%20Linux%20x64-informational.svg)](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0011-suporte-oficial.md)
 
-### O que é
-Uma biblioteca e um console que dizem **o que a máquina tem para rodar IA e quanto ela rende**: CPU, GPUs, NPUs, memória, discos e
-áudio, com fabricante, nome comercial, modelo, versões, instruções aceitas e as formas de rodar IA em cada dispositivo (CUDA,
-OpenVINO, DirectML, Vulkan, ROCm, Metal); o uso ao vivo de cada dispositivo; testes rápidos de memória e disco que se conferem
-sozinhos; a **capacidade de IA de cada chip** (os TOPS declarados e os medidos, a banda de memória) com um **score** do chip e da
-máquina; e a vigilância de execuções longas (travadas, perdidas, com erro). Tudo sai em JSON.
+Inventário unificado de **CPU, GPUs, NPUs, memória e discos**, uso ao vivo, expectativa real de **tokens/s para LLMs (3B a 70B)**, benchmarks sintéticos **auto-conferidos** e vigilância de execuções longas — em tabela limpa no terminal, API Python ou JSON contratual.
 
-Ela **mede e não decide**: escolher onde e quando rodar cada tarefa é trabalho de quem a usa
-(um agendador, por exemplo). Ela também **não conhece tarefas nem modelos de IA**: só o hardware.
+- **Pronto para trabalhar com agentes de IA:** CLI autodescritiva (`api-resources -o json`, `explain`), saída sanitizada (sem nome de usuário, máquina ou pasta pessoal) e sem precisar subir servidor MCP nem daemon.
+- **Economize Tokens:** Com essa ferramenta seu agente tem todas as informações necessárias e não precisa gastar tokens cruzando os dados e/ou buscando as informações via chamadas externas.
+- **Zero dependências no núcleo e 100% offline:** só biblioteca padrão Python (≥ 3.10); sonda CUDA e OpenVINO nos ambientes Python que você já tem, sem instalar nem baixar nada.
+- **Números que se provam:** toda medida passa por conferência automática (`sha256` ou referência na CPU); avisa se o notebook está na bateria, se a GPU caiu em PCIe lento ou se o sandbox bloqueou leituras do sistema.
 
-### Para quem
-- **Agendadores e ferramentas** que precisam saber em que chip rodar IA (como biblioteca Python ou pelo console).
-- **Agentes de IA** que vão operar a máquina: o console diz tudo o que existe (`api-resources -o json`) e o que cada campo significa
-  (`explain`). A Parte 2 é para eles.
-- **Pessoas** que querem um retrato rápido e honesto do hardware de uma máquina, sem marca no meio (dispositivos por tipo:
-  `cpu.0`, `gpu.0`, `npu.0`).
+![Inventário e uso ao vivo com hw-ai-probe](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/docs/img/overview.png)
 
-### Instalar
-Python 3.10 ou mais novo. O núcleo não tem dependências.
-```
-pip install hw-ai-probe                    # do PyPI (depois da primeira publicação)
-pip install -e <pasta do hw-ai-probe>      # ou, de uma cópia do repositório, em modo editável
+**Navegação rápida:** [O que resolve na prática](#o-que-resolve-na-prática) · [Comece em 60 segundos](#comece-em-60-segundos) · [Usando com seu agente de IA](#usando-com-seu-agente-de-ia) · [Score de IA e tokens/s](#score-de-ia-teto-de-tokenss-e-calibração) · [Sentinela e API Python](#sentinela-de-execuções-e-biblioteca-python) · [Segurança e suporte](#segurança-privacidade-e-suporte-oficial) · [Desenvolvimento](#desenvolvimento-e-licença) · [Referência técnica (Parte 2)](#parte-2--para-agentes-de-ia)
+
+---
+
+## O que resolve na prática
+
+| Sua dúvida no dia a dia | Comando | O que você descobre |
+|---|---|---|
+| O que esta máquina tem e qual runtime está pronto? | `hw get devices` | Lista CPU, GPUs e NPU (`cpu.0`, `gpu.0`, `npu.0`), drivers, VRAM e backends ativos (`cuda`, `openvino`, `vulkan`…) — ou `hint` do que instalar |
+| Qual LLM cabe aqui e a quantos tokens/s roda? | `hw run benchmark ai` | Calcula `llm_3b_int4_tok_s` até `llm_70b_int4_tok_s` pela banda real medida, com 1 GB de folga para contexto/runtime (`null` se não couber) |
+| Meu notebook entrega o que promete no papel? | `hw get capability` vs `hw run benchmark ai` | Compara TOPS declarados e banda teórica contra o que realmente rodou e conferiu em cada chip e em cada runtime |
+| O hardware está livre, aquecendo ou gargalado no PCIe? | `hw get usage` | Uso atual de RAM, CPU, GPU e NPU, VRAM dedicada/compartilhada, temperatura, clock e geração/linhas PCIe agora |
+| O SSD e a RAM entregam velocidade real sem cache mentiroso? | `hw run benchmark disk --folder <pasta>` / `memory` | Leitura direta sem cache do SO (`unbuffered`), escrita com `fsync` e cópia em memória, sempre validados por `sha256` |
+| Um treino ou lote longo travou, caiu por VRAM ou morreu? | `hw get health --log runs.jsonl` | Distingue `running`, `stalled` (sem batimento), `lost` (processo sumiu) e erros classificados (`out_of_memory`, `device_lost`, `timeout`) |
+
+**Por que usar em vez de checar ferramentas soltas?**
+- **`nvidia-smi`** enxerga só NVIDIA; o `hw-ai-probe` coloca na mesma régua **GPU dedicada, GPU integrada, NPU, CPU, RAM e discos** (inclusive em Windows em português, onde `Get-Counter` costuma falhar).
+- **Comandos do sistema** (`lscpu`, `Get-CimInstance`, `dxdiag`) mudam por SO e não dizem quais runtimes de IA funcionam nem medem TOPS/tokens por segundo.
+- **Benchmarks visuais** são ótimos para comparar placas na mão, mas não entregam um contrato JSON estável para scripts e agentes automatizarem decisões.
+
+---
+
+## Comece em 60 segundos
+
+### 1. Instalar
+
+Requer **Python 3.10 ou mais novo**. O jeito recomendado é o [uv](https://docs.astral.sh/uv/getting-started/installation/) (ou o [pipx](https://pipx.pypa.io/)): ele instala a ferramenta num ambiente só dela e põe os dois comandos no `PATH` — `hw-ai-probe` (o nome completo, para scripts e agentes) e `hw` (o atalho do dia a dia). Se `hw` já for outro programa na sua máquina, use `hw-ai-probe`.
+
+**Windows (PowerShell):**
+```powershell
+uv tool install hw-ai-probe
+uv tool update-shell          # só na primeira vez: põe a pasta das ferramentas no PATH (abra um terminal novo depois)
 hw-ai-probe version
-hw version                                 # o mesmo comando, pelo apelido curto
 ```
-Os dois comandos, `hw-ai-probe` e `hw`, fazem exatamente a mesma coisa.
-Os backends de IA (OpenVINO, ONNX Runtime…) são opcionais e descobertos na hora. Se um deles mora noutro ambiente Python:
-```
-hw-ai-probe set python-search <pasta dos ambientes>      # testa cada ambiente da pasta (ou: set backend-python openvino <python>)
-hw-ai-probe get config
-```
-**Suporte oficial:** o **Windows** (x86-64) é o sistema principal e o **Linux** (x86-64) o segundo; os testes e as correções seguem
-essa ordem. Linux: CPU, GPU e NPU pelo `/proc` e `/sys`; uso ao vivo da CPU, da memória e das placas que um plugin lê. O macOS, o
-ARM, os 32 bits e outros **não têm suporte oficial por enquanto**: o que já funciona fica (o macOS dá um inventário básico, sem
-discos, áudio e Neural Engine), mas não é testado nem garantido.
 
-### Usar
+**Linux:**
+```bash
+uv tool install hw-ai-probe
+uv tool update-shell          # só na primeira vez: põe ~/.local/bin no PATH (abra um terminal novo depois)
+hw-ai-probe version
 ```
-hw-ai-probe help                                   # os comandos
-hw-ai-probe get devices                            # os dispositivos (-o wide: todas as colunas; -o json: o dado)
-hw-ai-probe describe device gpu.0                  # tudo sobre um dispositivo
-hw-ai-probe scan devices --file inventario.json    # o inventário completo, gravado onde você mandar (sem --file, só mostra)
-hw-ai-probe get usage                              # o uso agora: memória, CPU e cada GPU/NPU, com temperatura e clock
-hw-ai-probe run benchmark memory                   # GB/s de cópia em memória, conferido pelo sha256
-hw-ai-probe run benchmark disk --folder D:/temp    # MB/s de escrita e leitura sem o cache do sistema, conferido
-hw-ai-probe get capability                         # os TOPS e a banda que cada chip promete (rápido: nada roda nos chips)
-hw-ai-probe run benchmark ai                       # mede cada chip (int8, fp16, banda) e dá o score do chip e da máquina (~1 min)
-hw-ai-probe get health --log runs.jsonl            # execuções com erro, travadas ou perdidas (get runs, logs run <nome>)
+
+| Outra forma | Comando |
+|---|---|
+| Sem o uv | `pipx install hw-ai-probe` e, na primeira vez, `pipx ensurepath` |
+| Dentro de um ambiente Python seu (venv) | `python -m pip install hw-ai-probe` (no Linux, fora de um venv o pip recusa: PEP 668) |
+| A versão em desenvolvimento, do GitHub (precisa do `git`) | `uv tool install "git+https://github.com/assisjrs/hw-ai-probe.git"` |
+| De um clone, editável | `python -m pip install -e <pasta do clone>` |
+| Fixar a série atual (a 0.x pode mudar entre versões menores) | `uv tool install "hw-ai-probe>=0.3,<0.4"` |
+| Atualizar / remover | `uv tool upgrade hw-ai-probe` / `uv tool uninstall hw-ai-probe` |
+
+**Status:** alfa (0.x) — a linha de comando e o contrato JSON ainda podem mudar até a 1.0; toda mudança sai no [CHANGELOG.md](https://github.com/assisjrs/hw-ai-probe/blob/main/CHANGELOG.md).
+
+**Preciso instalar PyTorch ou OpenVINO antes?** Não:
+
+| O que você tem instalado | O que já funciona de imediato |
+|---|---|
+| **Só Python ≥ 3.10** *(zero dependências extras)* | Inventário completo, uso ao vivo, capacidade declarada, benchmarks de memória e disco (`sha256`), sentinela de execuções |
+| **PyTorch (CUDA) ou OpenVINO** *(no mesmo Python ou noutro venv)* | Tudo acima **+** benchmark real de IA (`run benchmark ai`), TOPS medidos, teto de tokens/s e score |
+
+Se os runtimes de IA moram em outros ambientes Python, aponte a pasta uma única vez — o `hw-ai-probe` descobre e executa em subprocesso isolado (`-I`), sem sujar seu ambiente:
+
+```bash
+hw set python-search <pasta dos ambientes>        # ou: hw set backend-python openvino <caminho/python>
+hw get config
 ```
-O mesmo pela biblioteca: `from hw_ai_probe.inventario import levantar` (o inventário em dicionário), `from hw_ai_probe import
-benchmarks` (`memoria()`, `disco(pasta)`), `uso`, `uso_gpu` (o uso ao vivo), `sentinela` (vigiar um processo), `medidas` (o arquivo
-de medidas). `python -m hw_ai_probe` é o mesmo que `hw-ai-probe`.
 
-### O score de IA
-Um número por chip e dois para a máquina, para comparar hardware para IA, em qualquer máquina (antiga ou futura):
-- **Tokens por segundo:** a expectativa (o teto) de um LLM de 3B, 7B, 14B, 32B e 70B parâmetros em int4 em cada chip, pela banda
-  medida — e `null` onde o modelo não cabe.
-- **Score do chip:** junta os dois gargalos da IA, a **computação** (multiplicação de matrizes em int8 e fp16, medida no chip) e a
-  **memória** (a banda, que limita um LLM gerando texto, e o tamanho, que diz o maior modelo que cabe). Um chip igual à referência
-  (10 TOPS, 100 GB/s, 8 GB) vale **1000**; o dobro em tudo vale 2000, um oitavo vale 125. Não tem teto.
-- **Score da máquina:** o **melhor chip** (o que uma tarefa sozinha alcança) e a **soma** do que a máquina aguenta em paralelo, por
-  domínio de memória: cada placa dedicada conta à parte e, de CPU, GPU integrada e NPU (que dividem a RAM), conta o melhor.
-- **Fonte de energia** (`power_source`): tomada (`ac`) ou bateria (`battery`); na bateria, um notebook mede 30–60% menos, e o
-  comando avisa.
-- Só conta o que foi medido e conferido: o chip sem runtime de IA ou com a conta errada fica sem score, com o motivo e a dica.
-O método inteiro está na Parte 2 (O score de IA).
+### 2. Usar em três degraus (do mais leve ao mais pesado)
 
-### Estrutura das pastas
+```bash
+# Degrau 1 — ~2 s, só leitura: o que existe e o que está pronto
+hw get devices                                    # tabela limpa (-o wide: tudo; -o json: máquinas)
+hw describe device gpu.0                          # todos os detalhes de um dispositivo
+hw scan devices --file inventario.json            # grava o inventário completo onde você mandar
+
+# Degrau 2 — instantâneo, sem aquecer os chips
+hw get capability                                 # TOPS e banda declarados (o que cada chip promete)
+hw get usage                                      # uso atual de RAM, CPU, GPUs e NPU, temp, clock e PCIe
+
+# Degrau 3 — carga real (~1 min na tomada para IA; segundos para RAM/disco)
+hw run benchmark ai                               # TOPS medidos, banda, LLM tok/s e score (evite com GPU em uso)
+hw run benchmark memory                           # GB/s de cópia em RAM, conferido por sha256
+hw run benchmark disk --folder <pasta>            # MB/s de escrita/leitura sem cache do SO, conferido
+```
+
+![Capacidade declarada, TOPS medidos e score de IA](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/docs/img/benchmark-ai.png)
+
+### Autocompletar no terminal (Tab, opcional)
+
+Altera o perfil do seu shell; faça só se quiser.
+
+```powershell
+# PowerShell (adicione ao $PROFILE para manter sempre ativo)
+hw-ai-probe completion powershell | Out-String | Invoke-Expression
+```
+
+```bash
+# Bash (adicione ao ~/.bashrc)
+source <(hw-ai-probe completion bash)
+```
+
+---
+
+## Usando com seu agente de IA
+
+Se você trabalha com **Claude Code, Gemini CLI, Codex, Cursor, GitHub Copilot** ou um agente próprio, o `hw-ai-probe` funciona como "olhos de hardware" confiáveis para o agente:
+
+- **Fim dos chutes:** em uma chamada JSON, o agente sabe exatamente quais chips existem, quanto há de VRAM livre agora, quais runtimes funcionam e até o teto de tokens/s antes de sugerir ou baixar um modelo.
+- **Menos tokens e menos loops de erro:** as respostas `-o json` são compactas e seguem o mesmo contrato de nomes em todos os comandos; qualquer erro esperado retorna código `2` com `{"error": "...", "hint": "..."}` dizendo como corrigir.
+- **Seguro para dar a um agente autônomo:** nada é gravado em disco sem `--file`, `--folder` ou `--log`; a saída nunca vaza usuário, hostname nem pasta pessoal (`~`); se um sandbox bloquear WMI/PDH, o campo `warnings` avisa para o agente não achar que a GPU sumiu.
+- **Acompanha tarefas longas sem ficar cego:** com `get health --log runs.jsonl -o json`, o agente verifica se um processo em segundo plano ainda está saudável, travou sem batimento ou falhou por falta de VRAM.
+
+![Saída estruturada em JSON (-o json) para agentes e scripts](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/docs/img/agent-json.png)
+
+### Como conectar (zero servidor MCP, zero daemon)
+
+1. **Zero configuração (só no `PATH`):** com o pacote instalado, basta pedir ao agente — ele descobre todos os verbos, recursos e campos sozinho via `hw-ai-probe api-resources -o json` e `hw-ai-probe explain <recurso> -o json`.
+2. **Com a skill inclusa:** o [SKILL.md](https://github.com/assisjrs/hw-ai-probe/blob/main/skills/hw-ai-probe/SKILL.md) faz o agente seguir desde o início as regras de leitura (`null` vs `0`, `checked: false`, `battery`, `warnings`). Três jeitos de instalar:
+   - **Pelo GitHub, numa linha:** `npx skills add assisjrs/hw-ai-probe` ou `gh skill install assisjrs/hw-ai-probe hw-ai-probe` (a skill fica em `skills/hw-ai-probe/`, o padrão Agent Skills; só essa pasta é copiada);
+   - **Offline, pelo pacote instalado:** `hw-ai-probe get skill --file <pasta de skills da sua ferramenta>/hw-ai-probe/SKILL.md` (por exemplo `~/.claude/skills/hw-ai-probe/SKILL.md` no Claude Code); nada é gravado fora do caminho que você der;
+   - **Sem instalar nada:** peça ao agente para rodar `hw-ai-probe get skill` e seguir o texto.
+
+**Exemplos do que pedir ao seu agente:**
+> *"Rode `hw-ai-probe get devices -o json` e `hw-ai-probe get usage -o json` para ver o que esta máquina tem disponível agora e qual runtime está pronto."*
+>
+> *"Meça a capacidade real com `hw-ai-probe run benchmark ai -o json` e me diga qual tamanho de LLM em int4 cabe com folga e quantos tokens/s esperar."*
+
+---
+
+## Score de IA, teto de tokens/s e calibração
+
+O benchmark de IA traduz métricas de hardware para decisões práticas, mantendo uma régua fixa para comparar máquinas antigas, atuais e futuras:
+
+- **Tokens por segundo (`llm_3b_int4_tok_s` … `llm_70b_int4_tok_s`):** para gerar cada token, um LLM lê todos os pesos da memória uma vez — logo o teto teórico é `banda medida ÷ tamanho dos pesos em int4`, reservando **1 GB de folga** para contexto KV, ativações e runtime (`null` quando não cabe). Na prática, inferência real em `llama.cpp`, Ollama ou OpenVINO GenAI costuma atingir **60–85%** desse teto.
+- **Score do chip:** combina **computação** (média geométrica de `int8` e `fp16` medidos no chip), **banda de memória** (matriz × vetor) e **memória útil para IA** (linear até 8 GB e `+1` ponto a cada dobra acima disso — 16 GB = 2, 32 GB = 3… — para valorizar modelos maiores sem deixar 128 GB de RAM lenta vencer uma GPU rápida). O chip de referência (**10 TOPS, 100 GB/s, 8 GB**) vale **1000**, sem teto.
+- **Score da máquina:** informa `best_score` (o que uma única tarefa alcança no melhor chip) e `total_score` (capacidade paralela somada por **domínio de memória**: cada GPU dedicada conta à parte; entre CPU, GPU integrada e NPU, que dividem a RAM, entra o melhor).
+- **Conferência e fonte de energia:** resultados que falham na verificação contra a CPU saem com `checked: false` e não pontuam; notebooks na bateria (`power_source: battery`) exibem aviso porque costumam medir 30–60% menos.
+
+### Calibração contra o Geekbench AI (2026-12-12)
+
+Os pontos absolutos não são idênticos aos do Geekbench AI (que executa modelos completos), mas a **proporção entre os chips** bate de perto. Comparação das medianas públicas do [Geekbench Browser](https://browser.geekbench.com/search?k=ai&q=Core+Ultra+7+155H) para o Core Ultra 7 155H via OpenVINO (CPU: 30 resultados; Arc integrada: 35; NPU: 82) contra o `hw-ai-probe` (base NPU = `1,00`):
+
+| Chip | Geekbench AI quantizado | `hw-ai-probe` int8 | Geekbench AI meia precisão | `hw-ai-probe` fp16 |
+|---|---:|---:|---:|---:|
+| NPU | 13.394 → `1,00` | 4,75 TOPS → `1,00` | 8.670 → `1,00` | 2,83 TOPS → `1,00` |
+| Arc integrada | 18.713 → `1,40` | 6,86 TOPS → `1,44` | 12.396 → `1,43` | 3,21 TOPS → `1,13` |
+| CPU | 6.421 → `0,48` | 2,51 TOPS → `0,53` | 2.668 → `0,31` | 0,75 TOPS → `0,27` |
+
+A ferramenta também evidencia o peso do runtime no mesmo chip: uma RTX medida pelo caminho genérico do OpenVINO rende fração do que entrega via CUDA — exatamente como acontece no Geekbench ao comparar caminhos genéricos/DirectML contra CUDA nativo.
+
+### Dúvidas rápidas sobre os números
+
+- **Por que o valor medido é menor que o declarado?** O declarado é pico teórico em catálogo/driver; o medido reflete carga densa real, limite térmico/elétrico da máquina e o caminho do runtime ativo.
+- **Por que `llm_14b_int4_tok_s` deu `null` em uma GPU de 8 GB?** Pesos int4 de 14B (~7,7 GB) mais 1 GB de folga mínima ultrapassam 8 GB — o modelo não caberia inteiro na VRAM com espaço para contexto.
+- **Por que apareceu `warning:` antes da tabela?** Em ambientes restritos (como sandboxes), o WMI ou os contadores PDH podem ser bloqueados pelo sistema; o comando avisa em `stderr` para que você saiba que o retrato está parcial, sem corromper o JSON.
+- **Posso comparar medidas feitas na bateria?** Evite: observe `power_source` na saída e ligue o notebook na tomada para comparações justas.
+
+---
+
+## Sentinela de execuções e biblioteca Python
+
+Para pipelines, agendadores ou treinos demorados, a **Sentinela** grava eventos auditáveis em JSONL (`start`, `process`, `heartbeat`, `end`, `error`), confere se o PID original ainda está vivo (validando a hora de nascimento do processo para evitar falsos positivos quando o Windows reaproveita PIDs) e classifica erros comuns pela saída.
+
+![Sentinela de execuções e benchmark de memória](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/docs/img/sentinela-benchmark.png)
+
+Tudo o que o console oferece também pode ser importado direto em Python (e `python -m hw_ai_probe` equivale ao comando `hw-ai-probe`):
+
+```python
+from hw_ai_probe import benchmarks, measurements, sentinel, usage
+from hw_ai_probe.inventory import collect
+
+inv = collect()                                      # dicionário completo (schema hw-ai-probe/inventory/v3)
+now = usage.read()                                   # leitura atual de memória, CPU, GPUs e NPU
+ram = benchmarks.memory(size_mb=64)                  # cópia em RAM validada por sha256
+# disk = benchmarks.disk("/caminho/da/pasta")        # leitura sem cache (unbuffered) + sha256
+
+# Vigiar um comando externo ou bloco Python no log auditável:
+# sentinel.watch_process("runs.jsonl", "job-01", ["python", "train.py"], expected_s=60, timeout_s=600)
+with sentinel.Run("runs.jsonl", "job-01", task="embed", device="gpu.0", expected_s=30) as run:
+    run.heartbeat("batch 1/4")
+
+runs = sentinel.health("runs.jsonl")                 # ok, error, running, stalled ou lost
+history = measurements.load("measurements.json")     # lê/registra histórico por tarefa (measurements/v2)
+```
+
+---
+
+## Segurança, privacidade e suporte oficial
+
+- **Zero rede:** nenhum módulo importa bibliotecas de rede (garantido por guarda automática em `tests/guards/test_no_network.py`).
+- **Somente leitura por padrão:** comandos só gravam em disco quando você informa `--file`, `--folder`, `--log` ou altera a configuração em `~/.hw-ai-probe/config.json` (`HW_AI_PROBE_CONFIG`).
+- **Saída pronta para colar:** nomes de usuário e computador são omitidos e a pasta pessoal vira `~` em toda saída, incluindo erros (`common.sanitize`, [ADR-0012](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0012-saida-sem-dados-pessoais.md)).
+- **Execução segura:** sondas externas rodam com `python -I` e timeout; no Windows x64, a leitura de instruções `cpuid` usa página W^X (gravável ou executável, nunca ambas ao mesmo tempo — [ADR-0009](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0009-instrucoes-da-cpu.md)). Veja [SECURITY.md](https://github.com/assisjrs/hw-ai-probe/blob/main/SECURITY.md) para detalhes e relato de vulnerabilidades.
+
+**Suporte oficial ([ADR-0011](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0011-suporte-oficial.md)):** **Windows (x86-64)** é o sistema principal e **Linux (x86-64)** o segundo (CPU, GPU e NPU via `/proc` e `/sys`; uso ao vivo de CPU, memória e GPUs com plugin). macOS, ARM e 32 bits não têm suporte oficial por enquanto (o macOS retorna inventário básico sem discos, áudio ou Neural Engine, sem garantias).
+
+---
+
+## Desenvolvimento e licença
+
+```bash
+python -m pytest tests -q                 # suíte completa (~20 s): guardas, unidade, integração
+python -m pytest tests/guards -q          # só as guardas (< 1 s)
+```
+
+- **`tests/guards/`:** o pacote (versão, comandos, Python mínimo, avisos de terceiros de cada plugin, skill empacotada igual à de `skills/hw-ai-probe/`), zero rede, contrato das saídas, núcleo sem marcas, estrutura dos ADRs, gatilhos de CI/publicação e W^X do `cpuid`.
+- **`tests/unit/`:** maior parte da suíte, com dados falsos de sistema, registro e plugins (rápidos e determinísticos).
+- **`tests/integration/`:** leem a máquina real conferindo formato e auto-conferência. *(O benchmark de IA completo não roda na suíte porque aquece todos os chips e disputa a GPU.)*
+- **CI (`.github/workflows/tests.yml`):** executa a suíte em Windows e Linux no Python 3.10 e 3.13, além de validar o wheel instalado fora do repositório.
+
+Guias do repositório: [CONTRIBUTING.md](https://github.com/assisjrs/hw-ai-probe/blob/main/CONTRIBUTING.md) · [AGENTS.md](https://github.com/assisjrs/hw-ai-probe/blob/main/AGENTS.md) · [Decisões de arquitetura (ADRs)](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/README.md) · [CHANGELOG.md](https://github.com/assisjrs/hw-ai-probe/blob/main/CHANGELOG.md) · [SECURITY.md](https://github.com/assisjrs/hw-ai-probe/blob/main/SECURITY.md)
+
+<details>
+<summary>Estrutura das pastas e empacotamento</summary>
+
 | Caminho | O que é |
 |---|---|
-| `hw_ai_probe/console.py` | o console genérico (verbo, recurso, formatos, erros com dica); genérico: quem usa a lib pode aproveitá-lo |
-| `hw_ai_probe/comandos.py` | os comandos do `hw-ai-probe` (cada um devolve o dado; o console formata) |
-| `hw_ai_probe/inventario/` | o inventário: `windows.py`, `linux.py`, `macos.py` (um coletor por sistema), `dxgi.py` e `dxcore.py` (Windows), `instrucoes.py` (instruções da CPU), `comum.py` (o que é comum e a configuração) |
-| `hw_ai_probe/inventario/backends/` | um plugin por backend de IA: `cuda`, `openvino`, `directml`, `vulkan`, `rocm`, `metal`; `_medir_cuda.py` e `_medir_openvino.py` são as medições de IA que rodam no Python do runtime |
-| `hw_ai_probe/benchmarks.py` | os testes rápidos de memória e disco |
-| `hw_ai_probe/ia.py` | a capacidade de IA de cada chip (declarada e medida) e o score |
-| `hw_ai_probe/contrato.json`, `contrato.py` | o contrato das saídas (cada campo, tipo e null) e o validador |
-| `hw_ai_probe/uso.py`, `uso_gpu.py` | o uso ao vivo (todos os dispositivos; e a GPU pelos plugins) |
-| `hw_ai_probe/sentinela.py` | a vigilância de execuções (log JSONL, batimento, saúde) |
-| `hw_ai_probe/medidas.py` | o arquivo de medidas (`measurements.json`) e as datas em UTC |
-| `hw_ai_probe/processos.py` | a árvore de processos (quem é filho de quem) |
-| `testes/` | os testes (pytest): `guardas/` (rodam primeiro), `unidade/`, `integracao/` |
-| `SECURITY.md` | como relatar uma vulnerabilidade e o que quem avalia a segurança precisa saber da lib |
-| `CONTRIBUTING.md` | como contribuir: aponta para o `AGENTS.md`, os testes e o processo de commit, CHANGELOG e ADR |
-| `AGENTS.md` | as regras para quem muda o código (pessoa ou agente de IA); `CLAUDE.md`, `GEMINI.md` e `.github/copilot-instructions.md` só apontam para ele |
-| `docs/adr/` | as decisões de arquitetura: contexto, decisão, alternativas e a evidência medida |
-| `CHANGELOG.md` | o que mudou em cada versão |
-| `SKILL.md` | a skill para um agente de IA usar a lib |
+| [`hw_ai_probe/console.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/console.py) | Console genérico (`<verb> <resource>`, formatos, erros com dica), reutilizável por quem usa a lib |
+| [`hw_ai_probe/commands.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/commands.py) | Comandos do `hw-ai-probe` |
+| [`hw_ai_probe/inventory/`](https://github.com/assisjrs/hw-ai-probe/tree/main/hw_ai_probe/inventory) | Coletores (`windows.py`, `linux.py`, `macos.py`), `dxgi.py`, `dxcore.py`, `instructions.py`, `common.py` |
+| [`hw_ai_probe/inventory/backends/`](https://github.com/assisjrs/hw-ai-probe/tree/main/hw_ai_probe/inventory/backends) | Plugins (`cuda`, `openvino`, `directml`, `vulkan`, `rocm`, `metal`) e scripts isolados `_measure_cuda.py` e `_measure_openvino.py` |
+| [`hw_ai_probe/benchmarks.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/benchmarks.py) | Benchmarks de memória e disco conferidos por `sha256` |
+| [`hw_ai_probe/ai.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/ai.py) | Capacidade declarada, benchmark sintético de IA, tokens/s e score |
+| [`hw_ai_probe/power.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/power.py) | Detecção da fonte de energia (`ac` vs `battery`) |
+| [`hw_ai_probe/contract.json`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/contract.json) / [`contract.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/contract.py) | Contrato das saídas (campos, tipos e nulabilidade) e validador |
+| [`hw_ai_probe/usage.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/usage.py) / [`gpu_usage.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/gpu_usage.py) | Uso ao vivo de sistema e GPUs |
+| [`hw_ai_probe/sentinel.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/sentinel.py) | Sentinela de execuções (log JSONL, batimento, saúde e classificação de erros) |
+| [`hw_ai_probe/measurements.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/measurements.py) | Leitura e escrita de `measurements.json` em UTC |
+| [`hw_ai_probe/processes.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/processes.py) | Árvore de processos |
+| [`tests/`](https://github.com/assisjrs/hw-ai-probe/tree/main/tests) | Suíte pytest (`guards/`, `unit/`, `integration/`) |
+| [`skills/hw-ai-probe/SKILL.md`](https://github.com/assisjrs/hw-ai-probe/blob/main/skills/hw-ai-probe/SKILL.md) | Skill pronta para carregar em agentes de IA (padrão Agent Skills); cópia idêntica de `hw_ai_probe/agent_skill.md`, que vai no pacote (`get skill`) |
 
-### Testes
-```
-python -m pytest testes -q                 # tudo, nesta ordem: guardas, unidade, integração (~20 s)
-python -m pytest testes/guardas -q         # só as guardas (menos de 1 s)
-```
-| Pasta | O que tem |
-|---|---|
-| `testes/guardas/` | rodam primeiro: nenhum dado pessoal nos arquivos, licenças, a estrutura do README e da skill, nada de rede, o contrato das saídas (nomes e tipos de cada campo), nenhuma marca no núcleo |
-| `testes/unidade/` | a maior parte: cada função com dados falsos (sistema, registro, plugins), rápidos e iguais em qualquer máquina |
-| `testes/integracao/` | leem a máquina de verdade (inventário, contadores, memória, disco, pids); conferem só o formato e a conferência, porque o resultado varia por máquina |
-
-No GitHub, o CI (`.github/workflows/testes.yml`) roda a suíte no Windows e no Linux, no Python 3.10 (o mínimo) e no 3.13.
-
-O benchmark de IA completo não entra na suíte: ele aquece todos os chips e disputa a GPU com qualquer outro programa que a esteja usando.
-
-### Montar o pacote
-```
+Gerar o wheel localmente:
+```bash
 python -m pip wheel . --no-deps -w dist      # gera dist/hw_ai_probe-<versão>-py3-none-any.whl
 ```
 
-### Implantar
-Numa máquina nova: instale o Python 3.10+, depois o pacote (`pip install <arquivo .whl>` ou `pip install -e <pasta>`), rode
-`hw-ai-probe get devices` para conferir e, se os backends de IA estiverem noutros ambientes, `hw-ai-probe set python-search <pasta>`. Não há
-serviço para subir: a lib roda quando é chamada.
+</details>
 
-### Licença
-MIT ([LICENSE](https://github.com/assisjrs/hw-ai-probe/blob/main/LICENSE)). O que a lib chama de terceiros, com a licença de cada um: [THIRD_PARTY_NOTICES.md](https://github.com/assisjrs/hw-ai-probe/blob/main/THIRD_PARTY_NOTICES.md).
+**Licença:** MIT ([LICENSE](https://github.com/assisjrs/hw-ai-probe/blob/main/LICENSE)). Tudo o que a biblioteca chama de terceiros e suas respectivas licenças estão em [THIRD_PARTY_NOTICES.md](https://github.com/assisjrs/hw-ai-probe/blob/main/THIRD_PARTY_NOTICES.md).
+
+---
 
 ## Parte 2 — para agentes de IA
 
+### Instalar e verificar
+Siga na ordem; a instalação precisa de rede (PyPI), a ferramenta depois não usa.
+
+1. **Já está instalado?** `hw-ai-probe version` respondendo com código 0 e versão 0.3 ou mais nova: pule para o passo 4 (mais antiga: `uv tool upgrade hw-ai-probe`; o `get skill` existe desde a 0.3).
+2. **Pré-requisitos:** Python 3.10 ou mais novo (`python --version`; no Linux, `python3 --version`) e o `uv` (`uv --version`) ou o `pipx` (`pipx --version`). Se não houver nenhum dos dois, ou o Python for mais antigo, pergunte ao usuário antes de instalar qualquer coisa (sem um Python adequado, o `uv` baixa um sozinho: isso também é instalar Python). Nunca use `pip install` no Python do sistema.
+3. **Instalar** (o mesmo comando no Windows e no Linux):
+   ```
+   uv tool install hw-ai-probe
+   ```
+   Sem o uv: `pipx install hw-ai-probe`. Se `hw-ai-probe` não for achado logo depois, chame pelo caminho completo ou, avisando o usuário (muda o PATH dele), rode `uv tool update-shell` (ou `pipx ensurepath`) e abra um terminal novo. Caminho completo: `~/.local/bin/hw-ai-probe` no Linux e `$HOME\.local\bin\hw-ai-probe.exe` no Windows.
+4. **Verificar** (leve, não aquece nada): `hw-ai-probe version` (código 0) e `hw-ai-probe get devices -o json` (JSON válido). `warnings` preenchido não é falha: é retrato parcial (comum em sandbox). Não use `run benchmark ai` como teste de instalação.
+5. **Instalar a skill:** `hw-ai-probe get skill --file "<destino>"` grava a skill da versão instalada; cria as pastas que faltarem e sobrescreve o arquivo (se ele já existir, pergunte antes: pode ter sido editado). Use sempre `hw-ai-probe`, não `hw`, que pode ser outro programa.
+   - Claude Code, para todos os projetos (o padrão, se o usuário não disser): Windows `"$HOME\.claude\skills\hw-ai-probe\SKILL.md"`, Linux `~/.claude/skills/hw-ai-probe/SKILL.md`;
+   - Claude Code, só neste projeto: `.claude/skills/hw-ai-probe/SKILL.md` a partir da raiz do projeto;
+   - outras ferramentas: a pasta de skills de cada uma (`gh skill install assisjrs/hw-ai-probe hw-ai-probe --agent <ferramenta>` já sabe o caminho de muitas).
+
+   Se a ferramenta não enxergar a skill na hora, abra uma sessão nova.
+6. **Pergunte antes de:** editar o perfil do shell (autocompletar), gravar a configuração da lib (`set python-search`, `set backend-python`: `~/.hw-ai-probe/config.json`), rodar `run benchmark ai` (aquece todos os chips por ~1 min) e instalar Python, uv, pipx, PyTorch ou OpenVINO.
+7. **Fora do suporte oficial** (macOS, ARM, 32 bits): avise o usuário antes de seguir.
+
 ### Como falar com a lib
-- Forma: `hw-ai-probe <verbo> <recurso> [nome...] [--opção valor | --flag] [-o table|wide|json] [--no-headers] [-- comando...]`.
-- **Use sempre `-o json`** e leia o dado; os campos são estáveis. A tabela é para pessoas.
+- Forma: `hw-ai-probe <verbo> <recurso> [nome...] [--opção valor | --flag] [-o table|wide|json] [--no-headers] [-- comando...]`. `table` mostra as colunas principais; `wide`, a tabela com todas; `json`, o dado inteiro.
+- **Use sempre `-o json`** e leia o dado; os campos são estáveis. A tabela é para pessoas. O JSON sai em ASCII (acentos como `\u00e9`), legível em qualquer terminal ou página de código.
 - Nada grava arquivo sem que você diga onde (`--file`, `--folder`, `--log`); sem isso, os comandos só mostram.
 
 ### Descobrir
 | Comando | Devolve |
 |---|---|
 | `hw-ai-probe api-resources -o json` | todos os verbos e recursos desta versão, com apelidos e ajuda — comece por aqui |
-| `hw-ai-probe explain <recurso> -o json` | o significado de cada campo do recurso (`devices`, `capability`, `usage`, `benchmark`, `runs`, `health`, `config`) |
+| `hw-ai-probe explain <recurso> -o json` | o significado de cada campo do recurso (`devices`, `capability`, `usage`, `benchmark`, `runs`, `health`, `config`, `skill`) |
 | `hw-ai-probe help`, `hw-ai-probe version` | a lista para pessoas; a versão |
 
 ### Recursos
@@ -141,164 +298,102 @@ MIT ([LICENSE](https://github.com/assisjrs/hw-ai-probe/blob/main/LICENSE)). O qu
 |---|---|
 | `get devices` / `describe device <id>` | os dispositivos e os backends de cada um |
 | `scan devices [--file f.json]` | o inventário completo (esquema `hw-ai-probe/inventory/v3`) |
-| `get usage` | o uso agora (memória; CPU; cada GPU e NPU: motor mais ocupado e memória em uso; temperatura e clock) |
+| `get usage` | o uso agora (memória; CPU; cada GPU e NPU: motor mais ocupado e memória em uso; temperatura, clock e link PCIe) |
 | `run benchmark memory [--size-mb N]` / `run benchmark disk --folder <pasta> [--size-mb N]` | os testes rápidos, sempre conferidos |
 | `get capability [id...]` | a capacidade de IA declarada de cada chip (TOPS int8 e fp16, banda, memória para IA; rápido) |
 | `run benchmark ai [id...] [--seconds N] [--file f.json]` | a capacidade medida de cada chip e o score do chip e da máquina (pesado: aquece todos os chips) |
 | `get config` / `set backend-python <backend> <python>` / `set python-search <pasta...> [--add]` | onde mora o Python de cada backend |
+| `get skill [--file <caminho>]` | a skill para agentes (o SKILL.md que vai no pacote); com `--file`, grava onde você mandar |
 | `get runs --log f.jsonl` / `get health --log f.jsonl` / `logs run <nome> --log f.jsonl [--follow]` | as execuções vigiadas |
 
-Exemplos reais (`-o json`, cortados):
-```
-hw-ai-probe get devices -o json
+<details>
+<summary>Exemplos reais em JSON (-o json, cortados)</summary>
+
+```json
+// hw-ai-probe get devices -o json
 [{"id": "gpu.0", "type": "gpu", "identified": true, "vendor": "NVIDIA", "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
   "model": "pci:10de:28a0", "driver_version": "32.0.16.1060", "memory_mb": 8188, "shared_memory": false,
   "precisions": ["fp32", "fp16", "bf16", "int8", "fp8"],
   "backends": [{"name": "cuda", "index": 0}, {"name": "openvino", "device": "GPU.1"}, {"name": "vulkan", "index": 1}],
   "hint": null, "raw": {"dxgi_index": 1}}, ...]
 
-hw-ai-probe get usage -o json
+// hw-ai-probe get usage -o json
 [{"device": "memory", "name": "system memory", "utilization_pct": 51.2, "memory_used_mb": 16478, "shared_memory_used_mb": null,
   "memory_mb": 32213, "temperature_c": null, "clock_mhz": null},
  {"device": "gpu.0", "name": "NVIDIA GeForce RTX 4060 Laptop GPU", "utilization_pct": 0.0, "memory_used_mb": 0,
   "shared_memory_used_mb": 0, "memory_mb": 7956, "temperature_c": 53, "clock_mhz": 2010}, ...]
 
-hw-ai-probe run benchmark memory --size-mb 32 -o json
+// hw-ai-probe run benchmark ai -o json (uma linha de devices, o machine e um item de tests)
+{"devices": [{"device": "gpu.0", "backend": "cuda", "declared_int8_tops": 98.8, "int8_tops": 86.8, "declared_fp16_tops": 49.4,
+   "fp16_tops": 24.5, "declared_memory_bandwidth_gb_s": 256.0, "memory_bandwidth_gb_s": 241.9, "memory_mb": 8188, "score": 2234,
+   "llm_7b_int4_tok_s": 62.8, "llm_14b_int4_tok_s": null, "checked": true, ...}, ...],
+ "machine": {"best_score": 2234, "best_device": "gpu.0", "total_score": 2943, "total_int8_tops": 99.43, "total_fp16_tops": 30.76,
+   "declared_total_int8_tops": 132.92, "declared_total_fp16_tops": 65.35},
+ "tests": [{"device": "cpu.0", "backend": "openvino", "test": "matmul 4096", "precision": "fp16", "runs_as": "fp32",
+   "throughput_tops": 0.64, "latency_ms": 302.6, "error_pct": 0.0, "checked": true}, ...], ...}
+
+// hw-ai-probe run benchmark memory --size-mb 32 -o json
 {"benchmark": "memory", "device": "memory", "result": {"copy_gb_s": 25.887, "read_write_gb_s": 51.774, "block_mb": 32,
  "repetition_count": 1543, "thread_count": 8}, "elapsed_s": 2.05, "checked": true,
  "check": "sha256 of destination equals sha256 of source (32 MB)"}
 ```
 
+</details>
+
+### Backends: o que cada um exige
+Um backend aparece em `backends` do dispositivo quando o que ele exige está instalado (neste Python ou noutro, apontado por `set python-search` / `set backend-python`); sem ele, o `hint` do dispositivo diz o que instalar.
+
+| Backend | Aparece com | Mede a IA (`run benchmark ai`) com |
+|---|---|---|
+| `cuda` (NVIDIA) | o driver da NVIDIA (traz o `nvidia-smi`); o PyTorch **não** é preciso para aparecer | PyTorch com CUDA |
+| `openvino` (CPU, GPU e NPU Intel) | o módulo `openvino` | o próprio OpenVINO |
+| `directml` (GPUs no Windows) | `onnxruntime` com o `DmlExecutionProvider` | — (só inventário) |
+| `vulkan` | o `vulkaninfo` (Vulkan SDK ou driver) | — |
+| `rocm` (AMD) | o `rocm-smi` | — |
+| `metal` (macOS) | o `system_profiler` | — |
+
+Um chip sem backend que mede fica só com a capacidade declarada (`get capability`).
+
 ### Esquemas
-- **Contrato:** todas as saídas para máquina (o `-o json`, os arquivos que a lib grava e os dicionários da API Python) estão em
-  `hw_ai_probe/contrato.json`: cada campo, o tipo e se pode ser `null` ou faltar. **Nomes:** a mesma informação tem o mesmo nome em
-  todo comando; inglês `snake_case`; medida termina na unidade (`_mb`, `_mhz`, `_c`, `_pct`, `_s`, `_gb_s`…; `memory_mb` é sempre um
-  tamanho de memória); contagem termina em `_count`; hora termina em `_at` (ISO 8601 UTC com `Z`); `device` aponta um dispositivo;
-  `problem` diz o que deu errado e `hint` o que fazer.
-- **Inventário** (`scan devices`): `{"schema": "hw-ai-probe/inventory/v3", "os": {"system", "release", "machine"}, "devices": [...],
-  "memory": {"memory_mb", "modules": [{"memory_mb", "speed_mhz", "type"}]}, "disks": [{"model", "size_gb", "type", "bus"}],
-  "audio": [{"name", "vendor"}], "warnings": [{"source", "problem", "hint"}]}`. **`warnings` vazio = retrato completo**; cada aviso diz
-  qual fonte do sistema falhou ou voltou vazia (`cim`, `cim.gpu`, `dxgi`, `dxcore`, `backend <nome>`, `cpu`, `memory`) e o que fazer.
-  O `get devices` escreve os mesmos avisos na saída de erro (`warning: …`), sem mudar o JSON.
-- **Dispositivo:** `id` (`tipo.número`; entre as GPUs, `gpu.0` é a de mais memória dedicada), `type` (`cpu`, `gpu`, `npu`,
-  `unknown`), `identified` (false: o sistema não disse o que é — leia `raw`), `vendor`, `name`, `model` (`pci:<fabricante>:<dispositivo>`
-  no PCI), `driver_version`, `firmware_version`, `memory_mb` (null = desconhecida, não zero), `shared_memory` (true = integrada,
-  usa a memória do sistema), `max_pcie_generation` e `max_pcie_lane_count` (o link PCIe máximo: 4 e 16 = PCIe 4.0 x16; `null` no chip
-  que fica dentro do processador), `instructions`, `precisions`, `backends` (`[{name, index | device}]`; vazio = nenhum runtime de IA
-  instalado), `hint` (o que instalar), `raw` (o que o sistema disse, sem mexer).
-- **Benchmark:** `benchmark`, `device`, `result` (cada nome com a unidade), `elapsed_s`, `checked`, `check`; no disco também `folder` (a pasta do usuário
-  aparece como `~`), `read_mode` (`unbuffered` ou `buffered`) e `note`.
-- **Uso:** uma linha por dispositivo (`memory`, `cpu.0`, cada GPU e NPU): `device`, `name`, `utilization_pct`, `memory_used_mb`,
-  `shared_memory_used_mb`, `memory_mb`, `temperature_c`, `clock_mhz`, `pcie_generation`, `pcie_lane_count` (o link PCIe
-  agora: cai em repouso por economia; se fica baixo sob carga, a placa está num slot ou riser mais lento; decide quanto demora
-  carregar um modelo e o quanto sofre o offload). `null` = o sistema não informa (não é zero). CPU no Windows: uso e clock pelos
-  contadores de desempenho; a temperatura só vem se a máquina expõe zonas térmicas ACPI sem administrador, e é a zona mais quente
-  (pode ser uma zona vizinha da CPU). CPU no Linux: `/proc/stat`, `cpufreq` e o sensor da CPU no `hwmon`. GPUs: temperatura e clock
-  pelos plugins (hoje a NVIDIA). Fora do Windows, o inventário que dá os ids é levantado uma vez por processo.
-  Sem os contadores (num sandbox, ou com o serviço desligado), o `get usage` avisa na saída de erro (`warning: pdh: …`) e o uso sai
-  `null`; o JSON da saída não muda.
-- **Execuções** (log JSONL da sentinela): eventos `start`, `process`, `heartbeat`, `end`, `error`, com `event_at`, `run`, `task`,
-  `device`, `pid`, `pid_started_at`; estados `ok`, `error`, `running`, `stalled`, `lost` (com `problem`); a saúde conta
-  `run_count`, `ok_count`, `error_count`, `running_count`, `stalled_count`, `lost_count`; erros classificados
-  (`out_of_memory`, `timeout`, `device_lost`…).
-- **Medidas** (`measurements.json`, esquema `hw-ai-probe/measurements/v2`): `updated_at` e, por tarefa e dispositivo, `value`,
-  `unit` (a unidade varia por tarefa), `quality`, `checked`, `measured_at`, `source`.
+- **Contrato:** todas as saídas para máquina (`-o json`, arquivos gravados e dicionários da API Python) estão em `hw_ai_probe/contract.json`: cada campo, o tipo e se pode ser `null` ou faltar. **Nomes:** a mesma informação tem o mesmo nome em todo comando; inglês `snake_case`; medida termina na unidade (`_mb`, `_mhz`, `_c`, `_pct`, `_s`, `_gb_s`…; `memory_mb` é sempre um tamanho de memória); contagem termina em `_count`; hora termina em `_at` (ISO 8601 UTC com `Z`); `device` aponta um dispositivo; `problem` diz o que deu errado e `hint` o que fazer.
+- **Inventário** (`scan devices`): `{"schema": "hw-ai-probe/inventory/v3", "os": {"system", "release", "machine"}, "devices": [...], "memory": {"memory_mb", "modules": [{"memory_mb", "speed_mhz", "type"}]}, "disks": [{"model", "size_gb", "type", "bus"}], "audio": [{"name", "vendor"}], "warnings": [{"source", "problem", "hint"}]}`. `warnings` vazio = retrato completo (veja **Erros e avisos**).
+- **Dispositivo:** `id` (`tipo.número`; entre as GPUs, `gpu.0` é a de mais memória dedicada), `type` (`cpu`, `gpu`, `npu`, `unknown`), `identified` (`false`: o sistema não disse o que é — leia `raw`), `vendor`, `name`, `model` (`pci:<fabricante>:<dispositivo>` no PCI), `driver_version`, `firmware_version`, `memory_mb` (`null` = desconhecida, não zero), `shared_memory` (`true` = integrada, usa a memória do sistema), `max_pcie_generation` e `max_pcie_lane_count` (`null` para chips dentro do processador), `instructions`, `precisions`, `backends` (`[{name, index | device}]`; vazio = nenhum runtime de IA instalado), `hint` (o que instalar), `raw` (o que o sistema disse, sem mexer).
+- **Benchmark:** `benchmark`, `device`, `result` (cada nome com a unidade), `elapsed_s`, `checked`, `check`; no disco também `folder` (a pasta do usuário aparece como `~`), `read_mode` (`unbuffered` ou `buffered`) e `note`.
+- **Capacidade declarada** (`get capability`): uma linha por chip com `device`, `name`, `declared_int8_tops`, `declared_fp16_tops`, `declared_memory_bandwidth_gb_s`, `declared_source`, `memory_mb` (a memória do chip para IA).
+- **Benchmark de IA** (`run benchmark ai`): `{"benchmark", "reference", "devices", "tests", "machine", "elapsed_s", "power_source", "checked"}`.
+  - `devices`: uma linha por chip com o **declarado e o medido lado a lado** — `declared_int8_tops` × `int8_tops`, `declared_fp16_tops` × `fp16_tops`, `declared_memory_bandwidth_gb_s` × `memory_bandwidth_gb_s` — e `backend` (o runtime que mediu), `memory_mb`, `score`, `llm_<N>b_int4_tok_s`, `fp16_runs_as`, `int8_runs_as`, `transfer_gb_s`, `compile_s`, `startup_s`, `release_s`, `memory_released`, `checked`, `check`, `problem`, `hint`.
+  - `tests`: um item por teste de cada runtime de cada chip (`device`, `backend`, `test`, `precision`, `runs_as`, `throughput_tops`, `bandwidth_gb_s`, `latency_ms`, `error_pct`, `checked`): serve para ver qual formato e qual runtime combinam com o chip, não para comparar chips.
+  - `machine`: `best_score`, `best_device`, `total_score`, `total_int8_tops`, `total_fp16_tops`, `declared_total_int8_tops`, `declared_total_fp16_tops`.
+  - `reference`: o chip que vale 1000 pontos.
+- **Fonte completa de cada campo:** `hw-ai-probe explain <recurso> -o json` (vem da versão instalada; ganha deste texto se os dois divergirem).
+- **Uso:** uma linha por dispositivo (`memory`, `cpu.0`, cada GPU e NPU): `device`, `name`, `utilization_pct`, `memory_used_mb`, `shared_memory_used_mb`, `memory_mb`, `temperature_c`, `clock_mhz`, `pcie_generation`, `pcie_lane_count` (cai em repouso por economia; se fica baixo sob carga, a placa está num slot ou riser mais lento). `null` = o sistema não informa (não é zero). Aqui `memory_mb` é a memória que o sistema deixa os programas usarem (no Windows, a do DXGI: a física menos a reserva do driver), por isso pode ser menor que o `memory_mb` do `get devices`, que é a física; livre agora = `memory_mb − memory_used_mb` desta linha.
+- **Execuções** (log JSONL da sentinela): eventos `start`, `process`, `heartbeat`, `end`, `error`, com `event_at`, `run`, `task`, `device`, `pid`, `pid_started_at`. Cada linha de `get runs` (e de `problems` no `get health`): `run`, `status`, `task`, `device`, `started_at`, `elapsed_s`, `expected_s`, `error_class`, `problem`. `status`: `ok`, `error`, `running`, `stalled` (sem batimento por mais que o `heartbeat_max_s` do início, ou mais de 3× o tempo esperado sem terminar), `lost` (o processo sumiu sem evento de fim; o motivo em `problem`); saúde conta `run_count`, `ok_count`, `error_count`, `running_count`, `stalled_count`, `lost_count`; erros classificados (`out_of_memory`, `timeout`, `device_lost`…).
+- **Medidas** (`measurements.json`, esquema `hw-ai-probe/measurements/v2`; pela API Python `measurements`, sem comando): `updated_at` e, por tarefa e dispositivo, `value`, `unit` (varia por tarefa), `quality`, `checked`, `measured_at`, `source`.
 - **Horas:** ISO 8601 em UTC com `Z`: `YYYY-mm-ddTHH:MMZ` nas medidas, com os segundos no log das execuções.
 
 ### O score de IA
-- **Declarada** (`get capability`): o que o chip promete, denso (sem esparsidade). Fontes: o catálogo do runtime (OpenVINO
-  `DEVICE_GOPS` para CPU/GPU/NPU Intel), a conta pelo driver (NVIDIA: SMs × clock × a taxa densa por SM da arquitetura, pela API
-  do driver, sem dependência), ou a estimativa da CPU (núcleos físicos × clock base × operações por ciclo do melhor conjunto de
-  instruções: VNNI, AVX2+FMA, AVX-512, AMX). A banda declarada: a da placa discreta (clock da memória × barramento) ou a da RAM
-  (velocidade × 8 bytes por módulo listado) para CPU, GPU integrada e NPU.
-- **Medida** (`run benchmark ai`): em **cada** runtime de IA do chip que sabe medir (hoje o PyTorch com CUDA para NVIDIA e o
-  OpenVINO para CPU, GPU e NPU — uma NVIDIA é medida pelos dois), sem instalar nada além do runtime; o chip fica com o runtime **todo
-  conferido** de maior score (o problema de um runtime que falhou fica em `check`). Computação: alguns formatos (matmul quadrada, matmul de prefill de LLM, convolução 3×3, e a atenção de um transformer — esta
-  só em fp16) em fp16 e em int8, com os dados já no chip, e vale o **melhor formato que conferiu** (cada chip tem o seu: a Arc integrada rende ~4× mais em convolução int8 do que em
-  matmul; a NPU, ~40% mais); a lista `tests` traz cada teste de cada runtime (formato, precisão, `throughput_tops` — a vazão, muitas requisições juntas —,
-  `latency_ms` — uma requisição sozinha, a mediana de 10 —; a vazão de cada teste é a mediana de 3 janelas que somam o tempo do teste,
-  para um pico ou uma queda passageira não decidir o número; a latência é o que sentem a voz em tempo real e o primeiro token de um LLM,
-  `error_pct`, `checked`); à parte, fora do score, a geração de um LLM com pesos **int4** (matriz × vetor com os pesos comprimidos em 4 bits:
-  `bandwidth_gb_s` dos pesos e `throughput_tops`; no OpenVINO; o PyTorch não tem int4 nativo sem bibliotecas extras; `runs_as` é `int4`
-  quando o modelo compilado mostra os pesos em int4, como na CPU, e `null` quando o runtime não mostra, como na GPU e na NPU; se mostrar
-  os pesos desempacotados, o teste não conta); banda: matriz × vetor (lê a matriz inteira a cada vez, como um LLM gerando texto); cada uma **conferida**
-  contra a CPU (fp16 e banda: erro relativo; int8: exato no CUDA, erro de quantização no OpenVINO; no OpenVINO a conferência usa o
-  máximo e a soma de cada linha, e o int8 que estoura na saída em fp16 é refeito com a saída em f32). O que não confere vira `null` e
-  `checked: false`, com o erro em `check`. Também: `transfer_gb_s` (RAM → placa discreta), `compile_s`, `startup_s` (do início do
-  processo ao primeiro resultado conferido), `release_s` e `memory_released` (a memória voltou?), e `fp16_runs_as` (a precisão que o
-  runtime usou de fato nos testes fp16: a CPU sem fp16 nativo usa fp32). A RTX também é medida pelo OpenVINO, que nela roda por um
-  caminho genérico (0,05–0,5 TOPS contra 24 pelo CUDA): o `tests` mostra o quanto o runtime pesa no mesmo chip.
-- **Score do chip** = 1000 × ∛(computação/10 TOPS × banda/100 GB/s × memória/8 GB), com a computação = média geométrica do int8 e do
-  fp16 conferidos (só um: ele). Memória para IA: a dedicada (placa discreta), a RAM (CPU), ou o maior entre o que o chip informa e
-  metade da RAM (integrada, NPU). O eixo da memória é linear até 8 GB e, acima, soma 1 ponto a cada vez que dobra
-  (8 GB = 1, 16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5): mais memória sempre conta (cabe modelo maior), mas não domina — a CPU
-  com 128 GB de RAM não passa uma placa muito mais rápida só pela quantidade.
-  A referência (`reference` na saída) é fixa: mudá-la é uma nova versão do contrato.
-- **Expectativa de tokens/s de um LLM** (`llm_3b_int4_tok_s` … `llm_70b_int4_tok_s`, por chip): para gerar cada token, um LLM lê
-  todos os pesos uma vez, então o teto é **banda ÷ tamanho dos pesos em int4** (meio byte por parâmetro + 10% de escalas e
-  embeddings: 7B ≈ 3,85 GB). Usa a melhor banda conferida do chip (matriz × vetor ou os pesos int4). É o teto para uma pessoa por
-  vez, com o modelo inteiro na memória do chip; os programas (llama.cpp, Ollama, OpenVINO GenAI) chegam a uns 60–85% disso; a leitura
-  do prompt (prefill, que depende dos TOPS) não entra; o modelo só "cabe" se sobrar 1 GB para o contexto, as ativações e o runtime;
-  o que não cabe sai `null`. Por número de parâmetros, sem nome de modelo.
-- **Score da máquina:** `best_score` e `best_device`, e `total_score` (a soma por domínio de memória); e os TOPS da máquina, a soma
-  dos chips:
-  `total_int8_tops` e `total_fp16_tops` (medidos), `declared_total_int8_tops` e `declared_total_fp16_tops` (declarados).
-- Os números medidos ficam abaixo dos declarados (o declarado é o pico; o notebook limita a potência; a matmul de teste é uma só);
-  compare chips pelo medido.
+- **Declarada** (`get capability`): o que o chip promete, denso (sem esparsidade), pelo catálogo do runtime, pela conta do driver ou pela estimativa da CPU (núcleos eficientes contam metade; clock base).
+- **Medida** (`run benchmark ai`): em cada runtime do chip que sabe medir (hoje PyTorch com CUDA e OpenVINO); o chip fica com o runtime **todo conferido** de maior score. Computação = o melhor formato que conferiu, em `int8` e `fp16`; banda = matriz × vetor acima do dobro do maior cache. No CUDA, o `fp16` do chip é o da acumulação em fp32 (o padrão dos frameworks); o modo que acumula em fp16, que o declarado das placas de consumo supõe, aparece só em `tests`.
+- **Score do chip:** `1000 × ∛(computação/10 TOPS × banda/100 GB/s × memória/8 GB)`, com `computação` = média geométrica do `int8` e `fp16` conferidos; o eixo da memória é linear até 8 GB e ganha `+1` a cada dobra acima disso (8 GB = 1, 16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5).
+- **Tokens/s (`llm_<N>b_int4_tok_s`, só no `run benchmark ai`; o `get capability` não traz):** `melhor banda conferida ÷ (N × 0,5 byte × 1,1)` para `N` em `(3, 7, 14, 32, 70)`, exigindo `1 GB` livre na memória do chip (`null` = não cabe). Programas reais chegam a 60–85% desse teto.
+- **Máquina:** `best_score` é o que uma tarefa sozinha alcança; `total_score` soma por domínio de memória (cada placa dedicada conta à parte; CPU, GPU integrada e NPU dividem a RAM e entra o melhor deles). Compare chips sempre pelo medido.
 
-### Calibração contra o Geekbench AI (2026-12-12)
-Os números não são comparáveis um a um (o Geekbench AI roda modelos reais e dá pontos; a lib mede o hardware em TOPS), mas a
-**proporção entre os chips** deve bater — e bate. Fonte: as medianas públicas do [Geekbench Browser](https://browser.geekbench.com/search?k=ai&q=Core+Ultra+7+155H)
-para o Core Ultra 7 155H pelo OpenVINO (CPU: 30 resultados; Arc: 35; NPU: 82), contra a medida da lib nesta máquina; a NPU vale 1,0:
-
-| Chip | Geekbench AI quantizado | lib int8 | Geekbench AI meia precisão | lib fp16 |
-|---|---|---|---|---|
-| NPU | 13.394 → 1,00 | 4,75 TOPS → 1,00 | 8.670 → 1,00 | 2,83 TOPS → 1,00 |
-| Arc integrada | 18.713 → 1,40 | 6,86 TOPS → 1,44 | 12.396 → 1,43 | 3,21 TOPS → 1,13 |
-| CPU | 6.421 → 0,48 | 2,51 TOPS → 0,53 | 2.668 → 0,31 | 0,75 TOPS → 0,27 |
-
-O int8 bate quase exato; no fp16, a lib vê a Arc um pouco abaixo (o Geekbench usa modelos que a Arc acelera melhor do que uma
-matmul crua). A RTX 4060 Laptop não entra na conta: no Geekbench ela só aparece pelo ONNX DirectML (mediana ~28.900 meia
-precisão, ~12.900 quantizado), um caminho mais fraco que o CUDA — o mesmo efeito que a lib mostra ao medir a RTX pelo OpenVINO.
-Também aparece no Geekbench o peso do runtime na Arc: pelo DirectML, ~8.000 em meia precisão, contra ~12.400 pelo OpenVINO.
-
-### Erros
-- Código 0: deu certo. Código 2: erro esperado, com `{"error": "...", "hint": "o que fazer"}` em `-o json` (ex.: `describe device
-  gpu.9` → `{"error": "unknown device: gpu.9", "hint": "list the ids with: hw-ai-probe get devices"}`). **Siga o `hint`.** Código 1:
-  falha inesperada (o tipo da exceção vem na mensagem).
-- `checked: false` num benchmark: a medida não bateu com a conferência; não use o número.
-- Aviso no inventário (`warnings`, ou `warning:` na saída de erro): o retrato está incompleto — um ambiente restrito (sandbox) pode
-  bloquear o WMI. Não conclua que um dispositivo não existe; siga o `hint`.
+### Erros e avisos
+- **Código 0:** sucesso. **Código 2:** erro esperado, com `{"error": "...", "hint": "o que fazer"}` em `-o json` — **siga o `hint`**. **Código 1:** falha inesperada (com o tipo da exceção).
+- `checked: false` num benchmark: a medida falhou na conferência; não use o número (o motivo está em `check`).
+- **`warnings`** (no `scan devices`; no `get devices` e no `get usage`, linhas `warning: …` em `stderr`, sem mudar o JSON): uma fonte do sistema falhou ou voltou vazia — `cim`, `cim.gpu`, `dxgi`, `dxcore`, `pdh`, `backend <nome>`, `cpu`, `memory` —, comum em sandbox que bloqueia WMI ou PDH. O retrato está incompleto: não conclua que um dispositivo não existe nem que o uso é zero (sem PDH o uso sai `null`); siga o `hint` só se o dado faltante importar para a tarefa.
 
 ### Limites
-- A lib não escolhe chip nem roda modelos de IA; quem decide é o programa que usa a lib.
-- Fontes no Windows: a CPU pelo registro (nome, fabricante, modelo), com os núcleos pela API (e, numa CPU híbrida, quantos são de
-  desempenho e quantos eficientes, pela classe de eficiência de cada um) e as instruções pelo `IsProcessorFeaturePresent`, pelo NumPy,
-  se houver, e pela folha 7 do `cpuid` (AVX-VNNI, AVX-512, AMX; no Windows x64, por um trecho fixo de 24 bytes de código de máquina
-  numa página executável, o mesmo método do py-cpuinfo; se o sistema não deixar, a lib segue sem); o driver dos
-  aceleradores pelo registro; as GPUs pelo CIM com o DXGI e o DXCore; memória, discos e áudio pelo CIM. O inventário completo leva
-  ~2 s nesta máquina de teste (o coletor e os plugins rodam ao mesmo tempo).
-- Sem o PowerShell/CIM (num sandbox, por exemplo), as GPUs vêm do DXGI, a NPU do DXCore e o tamanho da memória da API direta; ficam
-  vazios os discos, os módulos de memória e o áudio, e o aviso `cim` diz isso.
-- Uso ao vivo de GPU e NPU: no Windows, todas pelos contadores do sistema; fora dele, cada GPU e NPU do inventário com o uso que os
-  plugins leem (hoje a NVIDIA, pelo `nvidia-smi`); a que nenhum plugin lê aparece com os valores `null` (existe, o uso é desconhecido).
-- Sem DXCore (Windows anterior a 2020), a GPU integrada é deduzida pela regra de menos de 512 MB dedicados com memória compartilhada.
-- No Linux, os módulos de memória pedem root (ficam vazios); o firmware quase nunca vem do sistema.
-- A saída nunca traz o nome do usuário nem o do computador; a pasta do usuário vira `~`.
-- Um backend só aparece se a ferramenta ou o módulo dele estiver instalado (neste Python ou num ambiente configurado).
-- Capacidade de IA: a medida só existe onde há um runtime que mede (PyTorch com CUDA, OpenVINO); GPUs de outros fabricantes ficam com a
-  declarada e sem score até ganharem um plugin que mede. A estimativa da CPU conta
-  os núcleos eficientes de uma CPU híbrida pela metade (metade da largura vetorial) e usa o clock base (o real, sob carga, varia).
-- A banda é medida em vários tamanhos de matriz (64, 128, 256, 512 MB; só os que têm pelo menos o dobro do maior cache: o L3 do
-  processador, lido do sistema, ou o L2 da placa NVIDIA) e vale o melhor que conferiu — cada tamanho aparece em `tests`. O piso do
-  cache evita medir o cache no lugar da memória; os vários tamanhos evitam um caminho ruim do runtime (na Arc integrada: 64 MB →
-  ~40 GB/s, 512 MB → ~7, a queda é do software, não da memória). O maior cache do processador também vai no inventário
-  (`raw.cache_mb` da CPU).
-- No Linux, a estimativa da CPU pede o clock base (`cpufreq/base_frequency`, do driver intel_pstate); sem ele, fica `null`. A banda
-  declarada da RAM pede os módulos, que no Linux só o root lê: sem root, fica `null` (a medida não depende disso).
-- O score de um chip usa só os números que conferiram; se um dos testes não rodou ou não conferiu, o chip sai com `checked: false`
-  (o motivo em `check`) e o score dele vem do que sobrou — compare com cuidado.
+- A lib não escolhe chip nem roda modelos de IA; quem decide é o programa que a usa.
+- A saída nunca traz usuário nem hostname; a pasta pessoal vira `~`.
+- Medida de IA só onde há backend que mede (tabela acima); se um teste falhar na conferência, o chip sai com `checked: false` e o score usa só o que conferiu.
 
 ### A skill
-O [SKILL.md](https://github.com/assisjrs/hw-ai-probe/blob/main/SKILL.md) é o que um agente carrega para usar a lib: o quando usar, o fluxo e as regras. Ele se basta; esta parte é
-o aprofundamento.
+O [SKILL.md](https://github.com/assisjrs/hw-ai-probe/blob/main/skills/hw-ai-probe/SKILL.md) traz o protocolo enxuto que o agente carrega (quando usar, fluxo e regras). Ele se basta; esta Parte 2 é o aprofundamento. Ele vai no pacote: `hw-ai-probe get skill` mostra o texto e `--file <caminho>` grava onde a ferramenta do agente procura skills.
+
+### Referência: de onde vêm os dados
+- **Windows:** CPU pelo registro e pela API (núcleos de desempenho e eficientes; instruções por `IsProcessorFeaturePresent`, pelo NumPy, se houver, e pelas folhas 1 e 7 do `cpuid` numa página W^X de 24 bytes, que bastam sem o NumPy); driver pelo registro; GPUs pelo CIM, DXGI e DXCore; memória, discos e áudio pelo CIM. Sem CIM (sandbox), as GPUs vêm do DXGI, a NPU do DXCore e a RAM da API direta (discos, módulos e áudio ficam vazios, com aviso `cim`). Sem DXCore (Windows anterior a 2020), a GPU integrada é inferida por menos de 512 MB dedicados com memória compartilhada.
+- **Uso ao vivo:** no Windows, todos os dispositivos pelos contadores PDH e pelos plugins (temperatura e clock da NVIDIA); fora do Windows, a CPU por `/proc/stat`, `cpufreq` e `hwmon`, e as GPUs e NPUs pelos plugins (`nvidia-smi` hoje; sem plugin, os campos saem `null`).
+- **Linux:** módulos de memória pedem root (sem root ficam vazios e a banda declarada da RAM sai `null`); a estimativa da CPU pede `cpufreq/base_frequency`; firmware raramente é exposto.
+- **Declarada:** catálogo do runtime (OpenVINO `DEVICE_GOPS`), conta pelo driver (NVIDIA: SMs × clock × taxa densa por SM, pela API do driver) ou estimativa da CPU (núcleos físicos × clock base × operações por ciclo do melhor conjunto de instruções: VNNI, AVX2+FMA, AVX-512, AMX). Banda declarada: placa discreta (clock da memória × barramento) ou RAM (velocidade × 8 bytes por módulo) para CPU, GPU integrada e NPU.
+- **Medida:** formatos matmul quadrada, matmul de prefill de LLM, convolução 3×3 e atenção de transformer em fp16; `throughput_tops` é a mediana de 3 janelas e `latency_ms` a mediana de 10 requisições isoladas. Cada resultado é conferido contra uma referência na CPU (fp16 e banda por erro relativo; int8 exato no CUDA e por erro de quantização no OpenVINO); o que não confere vira `null`. O teste de LLM int4 (fora do score) usa pesos de 4 bits no OpenVINO (`runs_as` = `int4` quando o modelo compilado mostra os pesos em int4).

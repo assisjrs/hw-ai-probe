@@ -26,8 +26,8 @@ devolve um resultado errado rápido. O número sai bonito e não quer dizer nada
 - Um chip ou runtime cujo resultado não bate aparece sem medida, e a nota diz por quê.
 
 ## No código
-- `hw_ai_probe/benchmarks.py` (`memoria`, `disco`)
-- `hw_ai_probe/ia.py` (`_do_runtime`: só o que conferiu conta)
-- `testes/unidade/test_benchmarks.py::test_memoria_pega_copia_que_nao_aconteceu`
-- `testes/unidade/test_benchmarks.py::test_disco_pega_leitura_sem_cache_diferente_da_escrita_e_ainda_apaga`
-- `testes/unidade/test_ia.py::test_a_medida_que_nao_conferiu_nao_entra`
+- `hw_ai_probe/benchmarks.py` (`memory`, `disk`)
+- `hw_ai_probe/ai.py` (`_from_runtime`: só o que conferiu conta)
+- `tests/unit/test_benchmarks.py::test_memory_catches_a_copy_that_did_not_happen`
+- `tests/unit/test_benchmarks.py::test_disk_catches_an_uncached_read_differing_from_the_write_and_still_deletes`
+- `tests/unit/test_ai.py::test_a_measurement_that_failed_the_check_does_not_count`

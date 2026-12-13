@@ -21,5 +21,5 @@ manter todos com o mesmo cuidado não cabe no esforço de um projeto pequeno.
 - Um defeito fora do Windows e do Linux é bem-vindo, mas sem garantia de correção.
 
 ## No código
-- `.github/workflows/testes.yml`
-- `testes/guardas/test_sem_dados_pessoais.py` (`test_codigo_e_testes_rodam_no_python_minimo`: sintaxe e módulos do Python mínimo)
+- `.github/workflows/tests.yml`
+- `tests/guards/test_package.py` (`test_code_and_tests_run_on_the_minimum_python`: sintaxe e módulos do Python mínimo)

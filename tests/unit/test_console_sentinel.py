@@ -1,0 +1,63 @@
+"""Health through the console: get runs, get health and logs run, always over the log the caller points to (--log)."""
+import json
+
+import pytest
+
+from hw_ai_probe import sentinel as s
+from hw_ai_probe.__main__ import console
+
+
+def _json(capsys, *argv, code=0):
+    exit_code = console(collect=lambda: {}).run(list(argv) + ['-o', 'json']); out = capsys.readouterr().out
+    assert exit_code == code, out
+    return json.loads(out)
+
+
+@pytest.fixture
+def log(tmp_path):
+    path = str(tmp_path / 'runs.jsonl')
+    with s.Run(path, 'ok-1', task='voice', device='gpu.0', expected_s=10): pass
+    try:
+        with s.Run(path, 'error-1', task='task-a'): raise MemoryError()
+    except MemoryError: pass
+    return path
+
+
+def test_get_runs_and_health(log, capsys):
+    runs = _json(capsys, 'get', 'runs', '--log', log)
+    assert [(r['run'], r['status']) for r in runs] == [('ok-1', 'ok'), ('error-1', 'error')]
+    h = _json(capsys, 'get', 'health', '--log', log)
+    assert h['run_count'] == 2 and h['ok_count'] == 1 and h['error_count'] == 1 and h['stalled_count'] == 0 and h['healthy'] is False
+    assert [p['run'] for p in h['problems']] == ['error-1'] and h['problems'][0]['error_class'] == 'out_of_memory'
+
+
+def test_logs_run(log, capsys):
+    assert [e['event'] for e in _json(capsys, 'logs', 'run', 'error-1', '--log', log)] == ['start', 'error']
+    assert _json(capsys, 'logs', 'run', 'nothing', '--log', log, code=2)['hint'].startswith('list the runs')
+
+
+def test_without_a_log_it_says_what_to_do(capsys):
+    assert '--log' in _json(capsys, 'get', 'health', code=2)['hint']
+
+
+def test_the_user_folder_comes_out_as_a_tilde(capsys, tmp_path, monkeypatch):
+    """a log inside the user folder: the folder must not appear in the output. The user folder is pointed at tmp_path, so the
+    test is the same on Windows (USERPROFILE) and on Linux (HOME, where tmp_path is under /tmp)"""
+    import os
+    monkeypatch.setenv('HOME', str(tmp_path)); monkeypatch.setenv('USERPROFILE', str(tmp_path))
+    home_dir = os.path.expanduser('~'); path = str(tmp_path / 'runs.jsonl')
+    assert path.lower().startswith(home_dir.lower())
+    with s.Run(path, 'a'): pass
+    output = json.dumps(_json(capsys, 'get', 'health', '--log', path)) + json.dumps(_json(capsys, 'get', 'runs', '--log', path))
+    assert home_dir.lower() not in output.lower() and home_dir.replace('\\', '\\\\').lower() not in output.lower()
+
+
+def test_logs_run_follow_also_removes_the_user_folder(capsys, tmp_path):
+    """--follow used to print the raw events, with the user folder"""
+    import os
+    home_dir = os.path.expanduser('~'); path = str(tmp_path / 'runs.jsonl')
+    try:
+        with s.Run(path, 'b'): raise FileNotFoundError(os.path.join(home_dir, 'secret', 'x.bin'))
+    except FileNotFoundError: pass
+    exit_code = console(collect=lambda: {}).run(['logs', 'run', 'b', '--log', path, '--follow']); out = capsys.readouterr().out
+    assert exit_code == 0 and 'secret' in out and home_dir.lower() not in out.lower() and home_dir.replace('\\', '\\\\').lower() not in out.lower()
