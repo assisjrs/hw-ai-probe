@@ -116,3 +116,12 @@ def test_avx512_and_amx_count_only_if_the_system_enabled_them():
     assert instructions.enabled(everything, avx | avx512) == ['avx_vnni', 'avx512f', 'avx512_vnni']
     assert instructions.enabled(everything, avx | avx512 | amx) == everything
     assert instructions.enabled(everything, None) == []                                  # without knowing XCR0: nothing that depends on it
+
+
+def test_without_numpy_cpuid_still_reports_fma_f16c_and_bmi2():
+    """NumPy is optional: without it, fma, f16c (leaf 1, ECX bits 12 and 29) and bmi2 (leaf 7, EBX bit 8) were missing, and the
+    CPU estimate used a lower rate (the declared fp16 halved). fma and f16c need the AVX state enabled in XCR0"""
+    leaves = {(1, 0): (0, 0, (1 << 12) | (1 << 29), 0), (7, 0): (0, 1 << 8, 0, 0), (7, 1): (0, 0, 0, 0)}
+    assert sorted(instructions.names_from_leaves(leaves)) == ['bmi2', 'f16c', 'fma']
+    assert sorted(instructions.enabled(['fma', 'f16c', 'bmi2'], 0b111)) == ['bmi2', 'f16c', 'fma']
+    assert instructions.enabled(['fma', 'f16c', 'bmi2'], 0b11) == ['bmi2']

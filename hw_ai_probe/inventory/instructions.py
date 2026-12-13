@@ -41,7 +41,7 @@ def from_numpy():
 
 # cpuid leaf 7 — what IsProcessorFeaturePresent and NumPy do not say (AVX-VNNI, AMX…): (leaf, subleaf,
 # register 0..3 = eax, ebx, ecx, edx, bit) → canonical name
-BITS_CPUID = (((7, 0), 1, 16, 'avx512f'), ((7, 0), 2, 11, 'avx512_vnni'), ((7, 0), 3, 23, 'avx512_fp16'), ((7, 0), 3, 22, 'amx_bf16'),
+BITS_CPUID = (((1, 0), 2, 12, 'fma'), ((1, 0), 2, 29, 'f16c'), ((7, 0), 1, 8, 'bmi2'), ((7, 0), 1, 16, 'avx512f'), ((7, 0), 2, 11, 'avx512_vnni'), ((7, 0), 3, 23, 'avx512_fp16'), ((7, 0), 3, 22, 'amx_bf16'),
               ((7, 0), 3, 24, 'amx_tile'), ((7, 0), 3, 25, 'amx_int8'), ((7, 1), 0, 4, 'avx_vnni'), ((7, 1), 0, 5, 'avx512_bf16'))
 # void cpuid(int leaf, int subleaf, int *output) in the Windows x64 convention (rcx, rdx, r8): push rbx; mov eax, ecx; mov ecx, edx;
 # cpuid; mov [r8], eax; mov [r8+4], ebx; mov [r8+8], ecx; mov [r8+12], edx; pop rbx; ret — 24 fixed bytes, the same method as py-cpuinfo
@@ -50,7 +50,7 @@ CPUID_CODE_WIN64 = bytes.fromhex('53' '89c8' '89d1' '0fa2' '418900' '41895804' '
 
 # what the system enabled (XCR0): cpuid says what the CPU has; without the enabled state, the instruction does not run (ADR-0009)
 XCR0_AVX, XCR0_AVX512, XCR0_AMX = 0b110, 0b11100000, (1 << 17) | (1 << 18)
-NEEDS_XCR0 = {'avx_vnni': XCR0_AVX, 'avx512f': XCR0_AVX | XCR0_AVX512, 'avx512_vnni': XCR0_AVX | XCR0_AVX512,
+NEEDS_XCR0 = {'fma': XCR0_AVX, 'f16c': XCR0_AVX, 'avx_vnni': XCR0_AVX, 'avx512f': XCR0_AVX | XCR0_AVX512, 'avx512_vnni': XCR0_AVX | XCR0_AVX512,
                 'avx512_fp16': XCR0_AVX | XCR0_AVX512, 'avx512_bf16': XCR0_AVX | XCR0_AVX512,
                 'amx_tile': XCR0_AMX, 'amx_int8': XCR0_AMX, 'amx_bf16': XCR0_AMX}
 
@@ -111,10 +111,13 @@ def xcr0():
 
 
 def from_cpuid():
-    """the leaf 7 names (subleaves 0 and 1) through cpuid, if the CPU has that leaf; [] without cpuid"""
+    """the names from leaf 1 (fma, f16c) and leaf 7 (subleaves 0 and 1) through cpuid, so they do not depend on NumPy; [] without
+    cpuid"""
     base = cpuid(0, 0)
-    if not base or base[0] < 7: return []
-    return enabled(names_from_leaves({(7, 0): cpuid(7, 0), (7, 1): cpuid(7, 1)}), xcr0())
+    if not base or base[0] < 1: return []
+    leaves = {(1, 0): cpuid(1, 0)}
+    if base[0] >= 7: leaves.update({(7, 0): cpuid(7, 0), (7, 1): cpuid(7, 1)})
+    return enabled(names_from_leaves({k: v for k, v in leaves.items() if v}), xcr0())
 
 
 def from_windows():

@@ -283,7 +283,7 @@ Siga na ordem; a instalação precisa de rede (PyPI), a ferramenta depois não u
 
 ### Como falar com a lib
 - Forma: `hw-ai-probe <verbo> <recurso> [nome...] [--opção valor | --flag] [-o table|wide|json] [--no-headers] [-- comando...]`.
-- **Use sempre `-o json`** e leia o dado; os campos são estáveis. A tabela é para pessoas.
+- **Use sempre `-o json`** e leia o dado; os campos são estáveis. A tabela é para pessoas. O JSON sai em ASCII (acentos como `\u00e9`), legível em qualquer terminal ou página de código.
 - Nada grava arquivo sem que você diga onde (`--file`, `--folder`, `--log`); sem isso, os comandos só mostram.
 
 ### Descobrir
@@ -360,7 +360,7 @@ Siga na ordem; a instalação precisa de rede (PyPI), a ferramenta depois não u
 
 ### Limites
 - A lib não escolhe chip nem roda modelos de IA; quem decide é o programa que a usa.
-- **Fontes no Windows:** CPU pelo registro e API (núcleos de desempenho vs eficientes e instruções via `IsProcessorFeaturePresent`, NumPy e folha 7 do `cpuid` com página W^X de 24 bytes); driver pelo registro; GPUs pelo CIM + DXGI + DXCore; memória, discos e áudio pelo CIM. Sem CIM (sandbox), GPUs vêm do DXGI, NPU do DXCore e RAM pela API direta (discos, módulos e áudio ficam vazios com aviso `cim`).
+- **Fontes no Windows:** CPU pelo registro e API (núcleos de desempenho vs eficientes e instruções via `IsProcessorFeaturePresent`, NumPy, se houver, e folhas 1 e 7 do `cpuid` com página W^X de 24 bytes, que bastam sem o NumPy); driver pelo registro; GPUs pelo CIM + DXGI + DXCore; memória, discos e áudio pelo CIM. Sem CIM (sandbox), GPUs vêm do DXGI, NPU do DXCore e RAM pela API direta (discos, módulos e áudio ficam vazios com aviso `cim`).
 - **Uso ao vivo:** no Windows, todos os dispositivos pelos contadores PDH e plugins (temperatura/clock NVIDIA); fora do Windows, CPU via `/proc/stat`, `cpufreq` e `hwmon`, e GPUs/NPUs pelos plugins (`nvidia-smi` hoje; sem plugin, campos saem `null`).
 - **Linux:** módulos de memória pedem root (sem root ficam vazios e a banda declarada da RAM sai `null`); estimativa da CPU pede `cpufreq/base_frequency`; firmware raramente é exposto.
 - Sem DXCore (Windows anterior a 2020), GPU integrada é inferida por `< 512 MB` dedicados com memória compartilhada.

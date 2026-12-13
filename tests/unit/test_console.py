@@ -202,3 +202,17 @@ def test_a_text_field_is_printed_raw_in_table_mode_and_kept_in_json(capsys):
     c.command('get', 'doc', 'the document', text='content')(lambda n, o, r: {'name': 'd', 'content': '# Title\nline'})
     out = io.StringIO(); assert c.run(['get', 'doc'], output=out) == 0 and out.getvalue() == '# Title\nline\n'
     out = io.StringIO(); assert c.run(['get', 'doc', '-o', 'json'], output=out) == 0 and json.loads(out.getvalue())['name'] == 'd'
+
+
+def test_redirected_output_in_a_legacy_code_page_stays_readable():
+    """on Windows a redirected stdout uses the ANSI code page (cp1252): JSON came out with bytes that are not UTF-8 and text with
+    '→' crashed with UnicodeEncodeError. JSON is ASCII (escapes) and text is written as UTF-8"""
+    import io
+    c = Console('enc', '1.0', 'x')
+    c.command('get', 'thing', 'a thing', fields={'name': 'cpu → gpu'})(lambda n, o, r: {'name': 'Júnior × 2 — ok →'})
+    for argv in (['get', 'thing', '-o', 'json'], ['get', 'thing'], ['explain', 'thing']):
+        raw = io.BytesIO(); out = io.TextIOWrapper(raw, encoding='cp1252', errors='strict')
+        assert c.run(argv, output=out, errors=out) == 0, argv
+        out.flush(); text = raw.getvalue().decode('utf-8')                 # always valid UTF-8 (JSON: plain ASCII)
+        if '-o' in argv: assert text.isascii() and json.loads(text)['name'] == 'Júnior × 2 — ok →'
+        else: assert '→' in text

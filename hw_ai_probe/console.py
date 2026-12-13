@@ -77,6 +77,16 @@ def _parse_argv(argv):
     return pos, op, fmt, rest
 
 
+def _utf8(stream):
+    """a redirected stream on Windows uses the ANSI code page (cp1252), which cannot write '→' and writes '×' as a byte that is not
+    UTF-8: it is switched to UTF-8. A console is left alone (Python already writes Unicode to it)"""
+    encoding = (getattr(stream, 'encoding', None) or 'utf-8').lower().replace('-', '')
+    if encoding != 'utf8' and hasattr(stream, 'reconfigure') and not (hasattr(stream, 'isatty') and stream.isatty()):
+        try: stream.reconfigure(encoding='utf-8', errors='replace')
+        except (ValueError, OSError): pass                            # noqa: S110 — a stream that cannot change keeps its own
+    return stream
+
+
 GLOBAL_OPTIONS = ('no_headers', 'help', 'version')          # valid on any command (-o is read separately)
 
 
@@ -172,7 +182,7 @@ class Console:
         return data, fmt, (None if fmt == 'wide' else c['columns']), header
 
     def run(self, argv=None, output=None, errors=None):
-        output, errors = output or sys.stdout, errors or sys.stderr
+        output, errors = _utf8(output or sys.stdout), _utf8(errors or sys.stderr)
         argv = list(sys.argv[1:] if argv is None else argv)
         before = argv[:argv.index('--')] if '--' in argv else argv          # the chosen format also applies to a parsing error
         fmt = 'json' if any(before[i] in ('-o', '--output') and before[i + 1:i + 2] == ['json'] for i in range(len(before))) else 'table'
@@ -181,17 +191,17 @@ class Console:
         except Error as e:
             from hw_ai_probe.inventory.common import sanitize          # the error too, without the user folder
             e.message, e.hint = sanitize(e.message), sanitize(e.hint)
-            if fmt == 'json': print(json.dumps({'error': e.message, 'hint': e.hint}, ensure_ascii=False), file=output)
+            if fmt == 'json': print(json.dumps({'error': e.message, 'hint': e.hint}), file=output)
             else: print(f'error: {e.message}' + (f'\n  hint: {e.hint}' if e.hint else ''), file=errors)
             return 2
         except Exception as e:                                            # noqa: BLE001 — the console never fails without saying what
             from hw_ai_probe.inventory.common import sanitize
             msg = sanitize(f'{type(e).__name__}: {e}')
-            if fmt == 'json': print(json.dumps({'error': msg, 'hint': None}, ensure_ascii=False), file=output)
+            if fmt == 'json': print(json.dumps({'error': msg, 'hint': None}), file=output)
             else: print(f'error: {msg}', file=errors)
             return 1
         if data is None: return 0
-        if fmt == 'json': print(json.dumps(data, ensure_ascii=False, indent=1, default=str), file=output)
+        if fmt == 'json': print(json.dumps(data, indent=1, default=str), file=output)       # ASCII: readable in any code page
         elif isinstance(data, list): print(table(data, columns, header_row), file=output)
         elif isinstance(data, dict): print(key_value(data, columns=columns, header_row=header_row), file=output)
         else: print(data, file=output)

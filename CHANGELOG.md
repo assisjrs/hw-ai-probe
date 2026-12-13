@@ -24,6 +24,11 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   `python: uso_gpu.*` do contrato, a `python: gpu_usage.read_now()` e `read_devices()`.
 
 ### Corrigido
+- **Saída redirecionada no Windows:** com a saída num arquivo ou em outro programa, o Python escrevia em cp1252: o JSON saía
+  com bytes que não são UTF-8 e o `explain` travava no caractere `→`. O JSON sai em ASCII (acentos como `\u00e9`) e o texto
+  redirecionado, em UTF-8.
+- **CPU sem o NumPy:** FMA, F16C e BMI2 vêm do `cpuid` (folhas 1 e 7); sem o NumPy faltavam, e o fp16 declarado da CPU caía
+  pela metade (ADR-0009).
 - **Classe de erro `timeout` por engano:** uma saída com "passed" seguido de número ("checks passed 10/12") era
   classificada como `timeout`.
 - **`explain` incompleto:** `explain runs` não explicava `pid`, `pid_started_at` e `heartbeat_max_s` dos eventos; `explain health`,

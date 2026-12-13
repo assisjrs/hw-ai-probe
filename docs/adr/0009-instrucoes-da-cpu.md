@@ -14,7 +14,9 @@ habilitado o estado de AVX-512 ou AMX; sem isso a instrução não roda.
 - No Windows x64, a lib lê o `cpuid` com um trecho fixo de código de máquina (24 bytes) numa página que nasce gravável e
   vira só leitura e execução antes de rodar (W^X): o AVX-VNNI não tem API. O XCR0 vem da API do sistema
   (`GetEnabledXStateFeatures`), sem código de máquina.
-- AVX-512 e AMX só contam se o XCR0 mostra o estado habilitado.
+- O `cpuid` lê a folha 1 (FMA, F16C) e a folha 7 (BMI2, AVX-VNNI, AVX-512, AMX), para o resultado não depender do NumPy, que é
+  opcional: sem ele, faltavam FMA, F16C e BMI2, e o fp16 declarado da CPU caía pela metade.
+- AVX-512 e AMX só contam se o XCR0 mostra o estado habilitado; FMA, F16C e AVX-VNNI, se o estado AVX estiver habilitado.
 - Em CPU híbrida, o núcleo eficiente conta metade no declarado; no Linux, os núcleos de baixo consumo contam como eficientes.
 - Se o sistema não deixar executar a página, a lib segue sem essas instruções.
 
