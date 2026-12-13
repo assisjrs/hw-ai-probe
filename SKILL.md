@@ -16,10 +16,11 @@ description: Vendor-agnostic inventory and live usage of a machine's AI hardware
 Not for: choosing where to run a task or running AI models — that is the job of the program that uses the lib (a scheduler, for example).
 
 ## How to use it
-1. Discover: `hw-ai-probe api-resources -o json` (every command of this version) and `hw-ai-probe explain <resource> -o json` (what each
+1. Install (if `hw-ai-probe` is not on `PATH` yet): `uv tool install hw-ai-probe` / `pipx install hw-ai-probe` / `pip install hw-ai-probe` (or directly from GitHub: `pip install "git+https://github.com/assisjrs/hw-ai-probe.git"`).
+2. Discover: `hw-ai-probe api-resources -o json` (every command of this version) and `hw-ai-probe explain <resource> -o json` (what each
    field means). The tool documents itself; trust it over this file if they ever differ.
-2. Always add `-o json` and read the data; field names are stable.
-3. Typical calls:
+3. Always add `-o json` and read the data; field names are stable.
+4. Typical calls:
    - `hw-ai-probe get devices -o json` · `hw-ai-probe describe device gpu.0 -o json`
    - `hw-ai-probe get usage -o json` (memory, cpu.0, each GPU/NPU: utilization, memory, temperature_c, clock_mhz; null = not reported)
    - `hw-ai-probe run benchmark memory -o json` · `hw-ai-probe run benchmark disk --folder <folder> -o json`
@@ -27,7 +28,7 @@ Not for: choosing where to run a task or running AI models — that is the job o
      heavy on every chip: avoid running it while other programs use the GPU)
    - `hw-ai-probe get health --log <runs.jsonl> -o json` · `hw-ai-probe logs run <name> --log <runs.jsonl>`
    - `hw-ai-probe get config -o json` · `hw-ai-probe set python-search <folder>` (backends living in other Python environments)
-4. On error the exit code is 2 and the JSON is `{"error": "...", "hint": "..."}`: follow the hint.
+5. On error the exit code is 2 and the JSON is `{"error": "...", "hint": "..."}`: follow the hint.
 
 ## Reading the data correctly
 - Devices are by type (`cpu.0`, `gpu.0`, `npu.0`), never by brand; `gpu.0` has the most dedicated memory.
