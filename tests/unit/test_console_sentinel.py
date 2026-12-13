@@ -40,9 +40,11 @@ def test_without_a_log_it_says_what_to_do(capsys):
     assert '--log' in _json(capsys, 'get', 'health', code=2)['hint']
 
 
-def test_the_user_folder_comes_out_as_a_tilde(capsys, tmp_path):
-    """the test log sits inside the user folder (the Windows tmp_path); the user name must not appear in the output"""
+def test_the_user_folder_comes_out_as_a_tilde(capsys, tmp_path, monkeypatch):
+    """a log inside the user folder: the folder must not appear in the output. The user folder is pointed at tmp_path, so the
+    test is the same on Windows (USERPROFILE) and on Linux (HOME, where tmp_path is under /tmp)"""
     import os
+    monkeypatch.setenv('HOME', str(tmp_path)); monkeypatch.setenv('USERPROFILE', str(tmp_path))
     home_dir = os.path.expanduser('~'); path = str(tmp_path / 'runs.jsonl')
     assert path.lower().startswith(home_dir.lower())
     with s.Run(path, 'a'): pass

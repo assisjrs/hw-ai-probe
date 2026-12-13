@@ -1,5 +1,5 @@
 """CUDA: asks nvidia-smi (without it, the plugin vanishes). Gives name, memory, driver and compute capability; the precisions come from it."""
-import os, subprocess
+import ntpath, os, subprocess
 
 NAME = 'cuda'
 FIELDS = 'index,name,memory.total,driver_version,compute_cap'
@@ -74,7 +74,7 @@ def usage_data():
     without nvidia-smi, an empty card. No cache and no file: sharing the reading between processes is up to the program that uses the library."""
     v = {'processes': [], 'memory_used_mb': 0, 'memory_mb': 0, 'utilization_pct': 0}
     for c in _smi('--query-compute-apps=pid,used_memory,process_name'):
-        if len(c) >= 2 and c[0].isdigit(): v['processes'].append({'pid': int(c[0]), 'memory_used_mb': _num(c[1]), 'name': os.path.basename(c[2]) if len(c) > 2 else '?'})
+        if len(c) >= 2 and c[0].isdigit(): v['processes'].append({'pid': int(c[0]), 'memory_used_mb': _num(c[1]), 'name': ntpath.basename(c[2]) if len(c) > 2 else '?'})   # ntpath splits on backslash and slash, on any OS
     g = _smi('--query-gpu=memory.used,memory.total,utilization.gpu')
     if g: v['memory_used_mb'], v['memory_mb'], v['utilization_pct'] = ([_num(x) or 0 for x in g[0]] + [0, 0, 0])[:3]
     return v
