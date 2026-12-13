@@ -6,7 +6,33 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 
 ## [Não lançado]
 
+### Adicionado
+- **`run benchmark ai --backend <runtime[,runtime]>`:** mede só com os runtimes pedidos. Com `run benchmark ai gpu.0 --backend cuda`,
+  uma placa que também aparece no OpenVINO é medida só pelo PyTorch, e o outro runtime nem começa. Um chip sem nenhum dos runtimes
+  pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
+
 ### Corrigido
+- **Tabela com texto de várias linhas:** um `problem` com quebras de linha (o fim da saída de um comando, em `get runs`,
+  `get health` e `logs run`) quebrava a linha da tabela. Agora cada linha de dados é uma linha da tabela, com as quebras
+  mostradas como ` / `.
+- **PCIe de um chip sem link (Linux):** uma GPU integrada que o sysfs descreve com `Unknown` e largura `255` (HD Graphics 520)
+  saía com `max_pcie_lane_count: 255`. Só vale uma largura real (1, 2, 4, 8, 12, 16 ou 32); o resto vira `null`, como a geração.
+- **Dica de um chip cujo runtime não mede:** uma placa com `cuda:0` (pelo `nvidia-smi`) e sem PyTorch saía do `run benchmark ai`
+  com uma dica genérica. Cada runtime que mede declara o que instalar, e a linha do chip passa a dizer, por exemplo, para
+  instalar o PyTorch com CUDA e apontar `set backend-python cuda <python>`.
+- **`set backend-python` confere o que recebe:** recusa um backend que não existe (antes, `xyz` era gravado e nunca usado) e um
+  Python que não tem o módulo do backend (`openvino`, `torch`, `onnxruntime`), dizendo o que instalar. O `cuda` passa a ser
+  aceito (o PyTorch dele também podia morar noutro ambiente).
+- **Log inexistente:** `get runs`, `get health` e `logs run` com um `--log` que não existe davam "(nothing)" com código 0, e um
+  erro de digitação passava por "nenhuma execução". Agora é erro (`log not found`). `logs run --follow` continua esperando o
+  log ser criado. Quem consultava `get health` antes da primeira execução deve esperar o log existir.
+- **`explain runs`:** os campos de `logs run` sobrescreviam os de `get runs`, e saíam `status: end event only` e `error_class:
+  see explain runs`. Um campo mantém o significado do primeiro comando que o define, e o `error_class` dos eventos lista as classes.
+- **Opção ignorada no benchmark:** `run benchmark memory --seconds 2` aceitava a opção e a ignorava. Cada benchmark recusa as
+  opções que não usa e diz quais aceita.
+- **TOPS declarados de placa NVIDIA antiga:** uma Maxwell (GeForce 930M, 5.0) saía sem TOPS. Sem unidades de fp16 e int8, o fp16
+  conta a taxa de fp32 (como numa CPU sem fp16) e o int8 fica `null`. Os TOPS declarados pelo driver passam a ter duas casas
+  decimais, como os da CPU e agora também os do OpenVINO: um chip pequeno (0,72 TOPS) não vira mais 0,7 nem 0,0.
 - **`run benchmark ai` com OpenVINO não estoura mais a memória:** numa CPU com cache grande (504 MB de L3, matriz de 1024 MB),
   a medida passava de 13 GB de RAM e o sistema a matava, e a linha do chip dizia só "timeout or crash". O teste int4 e a matriz
   da banda deixaram de fazer cópias inteiras (1024 MB: de mais de 13,6 GB para 9,4 GB), e só entram os tamanhos cuja medida

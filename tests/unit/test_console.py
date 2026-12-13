@@ -216,3 +216,13 @@ def test_redirected_output_in_a_legacy_code_page_stays_readable():
         out.flush(); text = raw.getvalue().decode('utf-8')                 # always valid UTF-8 (JSON: plain ASCII)
         if '-o' in argv: assert text.isascii() and json.loads(text)['name'] == 'Júnior × 2 — ok →'
         else: assert '→' in text
+
+
+def test_a_multi_line_value_stays_on_its_row_of_the_table():
+    """an error message with several lines (the end of a command output) must not break the table into loose lines: each row
+    of data is one line of the table, the line breaks shown as ' / '"""
+    from hw_ai_probe.console import table
+    out = table([{'run': 'job-1', 'problem': 'loading\nRuntimeError: CUDA error: out of memory'}, {'run': 'job-2', 'problem': None}])
+    lines = out.splitlines()
+    assert len(lines) == 3, out
+    assert lines[1].split() == ['job-1', 'loading', '/', 'RuntimeError:', 'CUDA', 'error:', 'out', 'of', 'memory']

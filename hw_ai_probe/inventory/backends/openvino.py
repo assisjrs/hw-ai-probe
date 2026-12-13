@@ -5,6 +5,8 @@ import inspect, json, os, re
 
 NAME = 'openvino'
 MODULE = 'openvino'
+MEASURE_HINT = ('install OpenVINO and NumPy in a Python environment (pip install openvino numpy), then: '
+                'hw-ai-probe set backend-python openvino <that python>')
 PRECISIONS = ('fp32', 'fp16', 'bf16', 'int8', 'int4')
 OTHER_PYTHON_TIMEOUT_S = 120
 
@@ -79,13 +81,14 @@ MEASURE_TIME_S = 900
 
 def capability_of(raw_data):
     """the TOPS from DEVICE_GOPS (giga-operations per second, by type); zeros (a device it does not measure) are left out"""
+    from hw_ai_probe.ai import TOPS_DECIMALS
     out = []
     for x in raw_data or []:
         g = x.get('gops') or {}
         i8 = max(g.get('i8') or 0, g.get('u8') or 0); f16 = g.get('f16') or 0
         if not i8 and not f16: continue
-        out.append({'backend': NAME, 'device': x['device'], 'declared_int8_tops': round(i8 / 1000, 1) if i8 else None,
-                    'declared_fp16_tops': round(f16 / 1000, 1) if f16 else None, 'declared_memory_bandwidth_gb_s': None,
+        out.append({'backend': NAME, 'device': x['device'], 'declared_int8_tops': round(i8 / 1000, TOPS_DECIMALS) if i8 else None,
+                    'declared_fp16_tops': round(f16 / 1000, TOPS_DECIMALS) if f16 else None, 'declared_memory_bandwidth_gb_s': None,
                     'declared_source': 'OpenVINO DEVICE_GOPS'})
     return out
 

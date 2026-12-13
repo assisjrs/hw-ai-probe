@@ -138,6 +138,9 @@ def _by_pci(ctx, dirs, kind, pci_class, lspci):
     return out
 
 
+PCIE_LANE_COUNTS = (1, 2, 4, 8, 12, 16, 32)    # the widths a PCIe link can have; sysfs says 255 when there is no link
+
+
 PCIE_GENERATIONS = {'2.5': 1, '5.0': 2, '5': 2, '8.0': 3, '8': 3, '16.0': 4, '16': 4, '32.0': 5, '32': 5, '64.0': 6, '64': 6}
 
 
@@ -152,7 +155,8 @@ def pcie_link(read, dirs, which):
     for d in dirs:
         gen = pcie_gen(read(f'{d}/{which}_link_speed'))
         lanes = (read(f'{d}/{which}_link_width') or '').strip()
-        if gen or lanes.isdigit(): return gen, (int(lanes) or None) if lanes.isdigit() else None
+        lanes = int(lanes) if lanes.isdigit() and int(lanes) in PCIE_LANE_COUNTS else None
+        if gen or lanes: return gen, lanes
     return None, None
 
 

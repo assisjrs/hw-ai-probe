@@ -61,3 +61,19 @@ def test_logs_run_follow_also_removes_the_user_folder(capsys, tmp_path):
     except FileNotFoundError: pass
     exit_code = console(collect=lambda: {}).run(['logs', 'run', 'b', '--log', path, '--follow']); out = capsys.readouterr().out
     assert exit_code == 0 and 'secret' in out and home_dir.lower() not in out.lower() and home_dir.replace('\\', '\\\\').lower() not in out.lower()
+
+
+def test_a_log_that_does_not_exist_is_an_error_not_an_empty_list(capsys, tmp_path):
+    """a typo in --log must not look like 'no runs': get runs, get health and logs run say the log was not found (exit 2)"""
+    missing = str(tmp_path / 'typo.jsonl')
+    for argv in (('get', 'runs'), ('get', 'health'), ('logs', 'run', 'job-1')):
+        d = _json(capsys, *argv, '--log', missing, code=2)
+        assert 'log not found' in d['error'] and '--log' in d['hint']
+
+
+def test_explain_runs_describes_each_field_of_the_runs():
+    """explain merges the fields of get runs and logs run: a field the run list defines keeps its meaning (status: ok, error,
+    running, stalled or lost), and no description points back to explain itself"""
+    f = console(collect=lambda: {}).explain('runs')['fields']
+    assert f['status'].startswith('ok, error, running, stalled or lost')
+    assert 'out_of_memory' in f['error_class'] and 'explain' not in f['error_class']

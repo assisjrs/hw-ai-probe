@@ -48,7 +48,7 @@ def test_openvino_reads_the_gops_without_exec():
     module = types.SimpleNamespace(Core=Core)
     ctx = types.SimpleNamespace(import_module=lambda name: module)
     r = openvino.capability(ctx)
-    assert [x['device'] for x in r] == ['GPU.0'] and r[0]['declared_int8_tops'] == 18.4 and r[0]['declared_fp16_tops'] == 9.2
+    assert [x['device'] for x in r] == ['GPU.0'] and r[0]['declared_int8_tops'] == 18.43 and r[0]['declared_fp16_tops'] == 9.22
 
 
 def test_the_other_python_script_is_the_same_function():

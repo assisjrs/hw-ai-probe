@@ -40,13 +40,14 @@ MEASURE_FIELDS = {'benchmark': 'memory, disk or ai', 'device': 'what was measure
                  'parallel, not one model split across chips)', 'total_int8_tops': 'ai, machine: measured int8 TOPS summed over the chips',
                  'total_fp16_tops': 'ai, machine: measured fp16 TOPS summed over the chips', 'declared_total_int8_tops': 'ai, machine: '
                  'declared int8 TOPS summed over the chips', 'declared_total_fp16_tops': 'ai, machine: declared fp16 TOPS summed over the chips'}
-BENCHMARKS = ('ai', 'disk', 'memory')
+BENCHMARK_OPTIONS = {'ai': ('seconds', 'file', 'backend'), 'disk': ('folder', 'size_mb'), 'memory': ('size_mb',)}   # what each one uses
+BENCHMARKS = tuple(BENCHMARK_OPTIONS)
 CAPABILITY_FIELDS = {
     'device': 'the generic id (cpu.0, gpu.0, npu.0)', 'name': 'commercial name',
     'declared_int8_tops': 'int8 tera-operations per second the chip promises (dense, no sparsity): the runtime catalogue, the driver '
                           'count (compute units × clock × rate per unit) or the CPU estimate (cores × base clock × '
                           'operations per cycle of its instruction sets)',
-    'declared_fp16_tops': 'fp16 tera-operations per second the chip promises (a CPU without native fp16 counts its fp32 rate)',
+    'declared_fp16_tops': 'fp16 tera-operations per second the chip promises (a chip without native fp16 counts its fp32 rate)',
     'declared_memory_bandwidth_gb_s': 'memory bandwidth it promises (a discrete GPU: its memory clock × bus; CPU, integrated GPU and '
                                       'NPU: the system RAM, speed × 8 bytes per listed module)',
     'declared_source': 'where the declared numbers come from', 'memory_mb': 'memory the chip can use for AI (a discrete GPU: its '
@@ -98,6 +99,9 @@ def _size(options):
     return int(v)
 
 
+RUN_OPTIONS = tuple(dict.fromkeys(o for opts in BENCHMARK_OPTIONS.values() for o in opts))
+
+
 def register(con, collect):
     def find(names, inv=None):
         inv = inv or collect(); devs = inv['devices']
@@ -125,8 +129,9 @@ def register(con, collect):
     def _ai(names, options):
         from hw_ai_probe import ai
         seconds = _seconds(options, ai.SECONDS_PER_MEASURE); target = _file(options)     # option errors before measuring
+        runtimes = _backends(options, sorted(ai.plugin_meters()))
         inv = collect(); ids = [d['id'] for d in find(names, inv)] if names else None
-        r = ai.measure(inv, common.Ctx(), ids, seconds=seconds)
+        r = ai.measure(inv, common.Ctx(), ids, seconds=seconds, backends=runtimes)
         if r.get('power_source') == 'battery':
             _warn({'source': 'power', 'problem': 'the machine is on battery: the measurements can be 30-60% lower',
                      'hint': 'plug it in to compare with other runs'})
@@ -143,11 +148,15 @@ def register(con, collect):
         return [x for x in ai.declared(inv, ctx=common.Ctx()) if x['device'] in ids]
 
     @con.command('run', 'benchmark', 'quick benchmark: memory | disk --folder <folder> (optional --size-mb N) | ai [device...] '
-                 '(--seconds N per test, --file <f.json>; TOPS, bandwidth and the AI score of each chip and the machine; heavy: '
-                 'it warms every chip, so run it when the GPU is idle); always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **AI_FIELDS}, options=('file', 'seconds', 'folder', 'size_mb'))
+                 '(--backend <runtime[,runtime]> to measure with those only, --seconds N per test, --file <f.json>; TOPS, bandwidth and the AI score of each chip and the machine; heavy: '
+                 'it warms every chip, so run it when the GPU is idle); always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **AI_FIELDS}, options=RUN_OPTIONS)
     def _run(names, options, rest):
         if not names or names[0] not in BENCHMARKS:
             raise Error(f'unknown benchmark: {names[0]}' if names else 'missing benchmark name', f'available: {", ".join(BENCHMARKS)}')
+        outside = [o for o in options if o not in BENCHMARK_OPTIONS[names[0]] and o in RUN_OPTIONS]
+        if outside:
+            takes = ', '.join(f'--{o.replace("_", "-")}' for o in BENCHMARK_OPTIONS[names[0]])
+            raise Error(f'the {names[0]} benchmark does not take --{outside[0].replace("_", "-")}', f'it takes: {takes}')
         if names[0] == 'ai': return _ai(names[1:], options)
         size_mb = _size(options)
         if names[0] == 'memory': return benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
@@ -180,6 +189,17 @@ def _write_json(target, data):
     except OSError as e: raise Error(f'could not write the file: {e.strerror or e}', 'choose a writable path for --file') from None
 
 
+def _backends(options, known):
+    """--backend cuda[,openvino]: only these runtimes measure (None = all of them); a name outside 'known' is an error"""
+    v = options.get('backend')
+    if v is None: return None
+    names = [x.strip() for x in ('' if v is True else str(v)).split(',') if x.strip()]
+    if not names: raise Error('missing value for --backend', f'use one or more of: {", ".join(known)} (comma-separated)')
+    wrong = [x for x in names if x not in known]
+    if wrong: raise Error(f'unknown backend: {wrong[0]}', f'use one or more of: {", ".join(known)} (comma-separated)')
+    return names
+
+
 def _seconds(options, default):
     v = options.get('seconds')
     if v is None: return default
@@ -190,8 +210,8 @@ def _seconds(options, default):
 
 
 # ---------------- sentinel: runs, health and the auditable log ----------------
-RUN_FIELDS = {'run': 'the run name or id', 'status': 'ok, error, running, stalled or lost', 'task': 'what kind of job', 'device': 'where it ran',
-                   'started_at': 'start time (ISO 8601 UTC)', 'elapsed_s': 'seconds so far (or in total)', 'expected_s': 'seconds it was expected to take',
+RUN_FIELDS = {'run': 'the run name or id', 'status': 'ok, error, running, stalled or lost (in logs run, only the end event has it: ok)', 'task': 'what kind of job', 'device': 'where it ran',
+                   'started_at': 'start time (ISO 8601 UTC)', 'elapsed_s': 'seconds so far, or in total (in logs run: since the start, at that event)', 'expected_s': 'seconds it was expected to take',
                    'error_class': 'out_of_memory, timeout, device_lost, device_error, missing_file, interrupted, nonzero_exit or unknown',
                    'problem': 'why it is stalled or lost, or the end of the error message'}
 HEALTH_FIELDS = {'log': 'the log read', 'run_count': 'runs in the log', 'ok_count': 'finished well', 'error_count': 'finished with an error',
@@ -199,16 +219,19 @@ HEALTH_FIELDS = {'log': 'the log read', 'run_count': 'runs in the log', 'ok_coun
                 'healthy': 'true when nothing is stalled or failed', 'problems': 'the stalled and failed runs, each with the fields below',
                 **RUN_FIELDS}
 EVENT_FIELDS = {'event_at': 'time of the event (ISO 8601 UTC)', 'run': 'the run', 'event': 'start, heartbeat, end or error', 'elapsed_s': 'seconds since start',
-                 'message': 'heartbeat text or error message', 'error_class': 'see explain runs', 'exit_code': 'exit code of a command',
+                 'message': 'heartbeat text or error message', 'error_class': RUN_FIELDS['error_class'], 'exit_code': 'exit code of a command',
                  'status': 'end event only: ok (the run finished without error)',
                  'pid': 'start and process events: the process id being watched',
                  'pid_started_at': 'start and process events: when that process started (ISO 8601 UTC), so a reused pid is not mistaken for it',
                  'heartbeat_max_s': 'start event: seconds without a heartbeat before the run counts as stalled'}
 
 
-def _log(options):
+def _log(options, must_exist=True):
+    """the --log path; must_exist=False only to wait for a log that a run has not created yet (logs run --follow)"""
     v = options.get('log')
     if not v or v is True: raise Error('missing --log', 'point to the JSONL log of the runs: --log <file.jsonl> (the program that uses the library knows where its own is)')
+    if must_exist and not os.path.isfile(str(v)):
+        raise Error(f'log not found: {v}', 'check the path given to --log (the log is created by the first run written to it)')
     return str(v)
 
 
@@ -261,9 +284,15 @@ def register_config(con):
     @con.command('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', options=())
     def _backend_python(names, options, rest):
         from hw_ai_probe.inventory import backends
-        with_module = ', '.join(n for n, m in backends.discover() if getattr(m, 'MODULE', None))
+        plugins = {n: m for n, m in backends.discover() if getattr(m, 'MODULE', None)}
+        modules = {n: m.MODULE for n, m in plugins.items()}
+        with_module = ', '.join(sorted(modules))
         if len(names) != 2: raise Error('missing backend or python', f'usage: {con.name} set backend-python <backend> <python>  (backends: {with_module})')
+        if names[0] not in modules: raise Error(f'unknown backend: {names[0]}', f'use one of: {with_module}')
         if not os.path.isfile(names[1]): raise Error(f'python not found: {names[1]}', 'give the full path of python(.exe) inside the environment')
+        if not common.python_has_module(names[1], modules[names[0]]):
+            raise Error(f'{modules[names[0]]} is not installed in that python', getattr(plugins[names[0]], 'MEASURE_HINT', None) or
+                        f'install it there (<that python> -m pip install {modules[names[0]]}), or point to the environment that has it')
         d = common.read_config(); d.setdefault('backend_python', {})[names[0]] = names[1]
         return common.sanitize({'file': common.write_config(d), **d})
 
@@ -295,7 +324,7 @@ def register_sentinel(con):
     @con.command('logs', 'run', 'the events of one run (auditable JSONL): logs run <run> --log <file.jsonl> [--follow]', fields=EVENT_FIELDS, options=('log', 'follow'))
     def _logs(names, options, rest):
         import time
-        path = _log(options)
+        path = _log(options, must_exist=not options.get('follow'))
         if not names: raise Error('missing run', 'list the runs with: get runs --log <file.jsonl>')
         evs = sentinel.events(path, names[0])
         if not evs and not options.get('follow'): raise Error(f'unknown run: {names[0]}', 'list the runs with: get runs --log <file.jsonl>')

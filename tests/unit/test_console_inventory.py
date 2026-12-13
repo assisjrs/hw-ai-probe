@@ -1,6 +1,8 @@
 """Inventory and benchmark console (FAKE inventory injected)."""
 import json, os
 
+import pytest
+
 from hw_ai_probe import __main__ as main
 from hw_ai_probe.inventory.common import new_device
 
@@ -73,6 +75,7 @@ def test_explain_benchmark(capsys):
 # ---------------- the library configuration (the backends' Pythons), through the console ----------------
 def test_set_backend_python_and_python_search_write_the_config_and_get_config_shows_it(capsys, tmp_path, monkeypatch):
     path = tmp_path / 'cfg' / 'config.json'; monkeypatch.setenv('HW_AI_PROBE_CONFIG', str(path))
+    from hw_ai_probe.inventory import common; monkeypatch.setattr(common, 'python_has_module', lambda python, module: True)
     py = tmp_path / 'ov' / 'python.exe'; py.parent.mkdir(); py.write_text('')
     exit_code, out, _ = run_cmd(capsys, 'set', 'backend-python', 'openvino', str(py), '-o', 'json')
     assert exit_code == 0 and json.loads(path.read_text(encoding='utf-8'))['backend_python'] == {'openvino': str(py)}
@@ -108,3 +111,50 @@ def test_the_inventory_is_collected_once_per_command(monkeypatch):
     import io
     assert main.console(collect).run(['get', 'capability', 'cpu.0', '-o', 'json'], output=io.StringIO()) == 0
     assert len(collect_calls) == 1
+
+
+def test_set_backend_python_refuses_a_backend_that_does_not_exist(capsys, tmp_path, monkeypatch):
+    """a typo in the backend name must not be saved in silence (it would never be used): the error lists the valid backends"""
+    monkeypatch.setenv('HW_AI_PROBE_CONFIG', str(tmp_path / 'config.json'))
+    py = tmp_path / 'python.exe'; py.write_text('')
+    exit_code, _, err = run_cmd(capsys, 'set', 'backend-python', 'xyz', str(py))
+    assert exit_code == 2 and 'unknown backend: xyz' in err and 'cuda' in err and 'openvino' in err
+    assert not (tmp_path / 'config.json').exists()
+
+
+def test_set_backend_python_refuses_a_python_without_the_backend_module(capsys, tmp_path, monkeypatch):
+    """a Python that does not have the backend module (openvino) must not be saved: the measurement would never run there"""
+    from hw_ai_probe.inventory import common
+    monkeypatch.setenv('HW_AI_PROBE_CONFIG', str(tmp_path / 'config.json'))
+    monkeypatch.setattr(common, 'python_has_module', lambda python, module: False)
+    py = tmp_path / 'python.exe'; py.write_text('')
+    exit_code, _, err = run_cmd(capsys, 'set', 'backend-python', 'openvino', str(py))
+    assert exit_code == 2 and 'openvino' in err and 'not installed' in err and 'pip install' in err
+    assert not (tmp_path / 'config.json').exists()
+    monkeypatch.setattr(common, 'python_has_module', lambda python, module: module == 'torch')
+    exit_code, out, _ = run_cmd(capsys, 'set', 'backend-python', 'cuda', str(py), '-o', 'json')
+    assert exit_code == 0 and json.loads(out)['backend_python'] == {'cuda': common.sanitize(str(py))}
+
+
+def test_each_benchmark_refuses_the_options_it_does_not_use(capsys, monkeypatch):
+    """an option that a benchmark ignores (--seconds on memory or disk, --folder on ai) must not be dropped in silence: the
+    reader thinks it took effect. The error names the options that benchmark takes"""
+    from hw_ai_probe import ai, benchmarks
+    monkeypatch.setattr(benchmarks, 'memory', lambda **k: {'benchmark': 'memory'})
+    monkeypatch.setattr(ai, 'measure', lambda *a, **k: pytest.fail('the AI benchmark must not start'))
+    exit_code, _, err = run_cmd(capsys, 'run', 'benchmark', 'memory', '--seconds', '2')
+    assert exit_code == 2 and 'memory benchmark does not take --seconds' in err and '--size-mb' in err
+    exit_code, _, err = run_cmd(capsys, 'run', 'benchmark', 'ai', '--folder', '.')
+    assert exit_code == 2 and 'ai benchmark does not take --folder' in err and '--seconds' in err
+    exit_code, _, _ = run_cmd(capsys, 'run', 'benchmark', 'memory', '--size-mb', '16')
+    assert exit_code == 0
+
+
+def test_run_benchmark_ai_backend_must_be_a_runtime_that_measures(capsys, monkeypatch):
+    """--backend takes the name of a runtime that measures (cuda, openvino…); a typo or an empty value is an error that lists them"""
+    from hw_ai_probe import ai
+    monkeypatch.setattr(ai, 'measure', lambda *a, **k: pytest.fail('the AI benchmark must not start'))
+    exit_code, _, err = run_cmd(capsys, 'run', 'benchmark', 'ai', '--backend=')
+    assert exit_code == 2 and 'missing value for --backend' in err
+    exit_code, _, err = run_cmd(capsys, 'run', 'benchmark', 'ai', '--backend', 'cudda')
+    assert exit_code == 2 and 'unknown backend: cudda' in err and 'cuda' in err and 'openvino' in err

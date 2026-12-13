@@ -13,6 +13,7 @@ and machines deal with)."""
 import json, sys
 
 FORMATS = ('table', 'wide', 'json')
+LINE_BREAK_IN_CELL = ' / '          # a value with several lines stays on its row of the table
 
 
 class Error(Exception):
@@ -34,11 +35,16 @@ def _item(x):
     return _text(x)
 
 
+def _cell(v):
+    """a table cell: the value as text, its lines joined (a break would split the row)"""
+    return LINE_BREAK_IN_CELL.join(x.strip() for x in _text(v).splitlines() if x.strip()) or '-'
+
+
 def table(rows, columns=None, header_row=True):
     """columns: the ones the table shows (None = all, as in -o wide); header_row=False for scripts (--no-headers)"""
     if not rows: return '(nothing)'
     cols = [c for c in (columns or list(dict.fromkeys(k for l in rows for k in l)))]
-    cells = ([[c.upper() for c in cols]] if header_row else []) + [[_text(l.get(c)) for c in cols] for l in rows]
+    cells = ([[c.upper() for c in cols]] if header_row else []) + [[_cell(l.get(c)) for c in cols] for l in rows]
     widths = [max(len(r[i]) for r in cells) for i in range(len(cols))]
     return '\n'.join('   '.join(r[i].ljust(widths[i]) for i in range(len(cols))).rstrip() for r in cells)
 
@@ -129,7 +135,8 @@ class Console:
         if target is None: raise Error(f'unknown resource: {resource}', f'list the resources with: {self.name} api-resources')
         cmds = [(v, r) for v, r in self._order if r == target or r.rstrip('s') == target.rstrip('s')]
         fields = {}
-        for v, r in cmds: fields.update(self._cmds[(v, r)]['fields'])
+        for v, r in cmds:                                   # the first command that defines a field keeps its meaning
+            for k, text in self._cmds[(v, r)]['fields'].items(): fields.setdefault(k, text)
         return {'resource': target, 'commands': [f'{v} {r}' for v, r in cmds], 'fields': fields}
 
     def completion(self, shell):

@@ -38,6 +38,9 @@ def _best(instruction_flags, table):
     return next((ops for name, ops in table if name in instruction_flags), None)
 
 
+TOPS_DECIMALS = 2         # declared TOPS: two decimals, so a small chip (under 0.1 TOPS) does not round to zero
+
+
 def declared_cpu(d):
     """the CPU arithmetic: physical cores × base clock × operations per cycle of the best instruction set (dense estimate)"""
     raw, instruction_set = d.get('raw') or {}, set(d.get('instructions') or [])
@@ -48,7 +51,8 @@ def declared_cpu(d):
     per_cycle = cores * mhz * 1e6 / 1e12
     i8, f32 = _best(instruction_set, OPS_CPU_INT8), _best(instruction_set, OPS_CPU_FP32)
     f16 = max(x for x in (_best(instruction_set, OPS_CPU_FP16), f32) if x) if (f32 or _best(instruction_set, OPS_CPU_FP16)) else None
-    return {'declared_int8_tops': round(per_cycle * i8, 2) if i8 else None, 'declared_fp16_tops': round(per_cycle * f16, 2) if f16 else None}
+    return {'declared_int8_tops': round(per_cycle * i8, TOPS_DECIMALS) if i8 else None,
+            'declared_fp16_tops': round(per_cycle * f16, TOPS_DECIMALS) if f16 else None}
 
 
 def ram_bandwidth(memory):
@@ -177,6 +181,21 @@ def plugin_meters():
     return {name: mod.measure for name, mod in _backends.discover() if hasattr(mod, 'measure')}
 
 
+def plugin_measure_hints():
+    """{backend: what to install so that backend can measure} (MEASURE_HINT of each plugin that measures)"""
+    return {name: mod.MEASURE_HINT for name, mod in _backends.discover() if hasattr(mod, 'measure') and getattr(mod, 'MEASURE_HINT', None)}
+
+
+NO_RUNTIME_HINT = 'install an AI runtime for this device and point the library to its Python (see the hint of: hw-ai-probe get devices)'
+
+
+def _no_runtime_hint(d, hints):
+    """the device's own hint (nothing installed), else what its listed runtimes need to measure, else the generic one"""
+    if d.get('hint'): return d['hint']
+    found = list(dict.fromkeys(hints[b['name']] for b in d.get('backends') or [] if b['name'] in hints))
+    return '; or '.join(found) or NO_RUNTIME_HINT
+
+
 MEASURES = ('int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s')
 CHECK_BY_TEST = {'int8_tops': 'int8', 'fp16_tops': 'fp16', 'memory_bandwidth_gb_s': 'bandwidth'}
 EXTRAS = ('transfer_gb_s', 'compile_s', 'startup_s', 'release_s', 'memory_released', 'fp16_runs_as', 'int8_runs_as')
@@ -185,10 +204,12 @@ EMPTY_ROW = {**{k: None for k in MEASURES + EXTRAS}, 'backend': None, **{f'llm_{
 TEST_FIELDS = ('test', 'precision', 'runs_as', 'throughput_tops', 'bandwidth_gb_s', 'latency_ms', 'error_pct', 'checked')
 
 
-def _measure_all(d, ctx, meters, seconds):
-    """a card that runs on more than one runtime is measured by all of them: every runtime of the chip that can measure, in backend order"""
+def _measure_all(d, ctx, meters, seconds, backends=None):
+    """a card that runs on more than one runtime is measured by all of them: every runtime of the chip that can measure, in backend
+    order; backends: only these runtimes (None = all)"""
     out = []
     for b in d.get('backends') or []:
+        if backends and b['name'] not in backends: continue
         f = meters.get(b['name'])
         if f and b['name'] not in {x[0] for x in out}:
             m = f(ctx, _target(b), seconds)
@@ -213,23 +234,27 @@ def _from_runtime(base, backend, m):
     return row
 
 
-def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, seconds=SECONDS_PER_MEASURE, power_source_fn=None):
+def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, seconds=SECONDS_PER_MEASURE, power_source_fn=None,
+            measure_hints=None, backends=None):
     """measures each chip with every runtime of it that can measure and keeps the fully checked result (a partial one loses, even
-    with a higher score; then, the highest score); joins the declared values and the score"""
+    with a higher score; then, the highest score); joins the declared values and the score. backends: only these runtimes measure,
+    and a chip without any of them is left out (None = all); measure_hints: {backend: what to install} for a chip none of whose
+    runtimes could measure (None = the plugins' MEASURE_HINT)"""
     t0 = time.perf_counter()
     meters = meters if meters is not None else plugin_meters()
+    hints = measure_hints if measure_hints is not None else plugin_measure_hints()
     decl = {x['device']: x for x in (declared_from or (lambda i: declared(i, ctx=ctx)))(inv)}
     ram = (inv.get('memory') or {}).get('memory_mb')
     rows, tests = [], []
     for d in inv.get('devices') or []:
         if d['type'] not in AI_TYPES or (devices and d['id'] not in devices): continue
+        if backends and not any(b['name'] in backends for b in d.get('backends') or []): continue     # excluded, not missing
         base = decl.get(d['id']) or {'device': d['id'], 'name': d.get('name'), 'declared_int8_tops': None, 'declared_fp16_tops': None,
                                      'declared_memory_bandwidth_gb_s': None, 'declared_source': None, 'memory_mb': _ai_memory(d, ram)}
         empty = {**base, **EMPTY_ROW, 'score': None, 'checked': False, 'check': None, 'problem': None, 'hint': None}
-        measures = _measure_all(d, ctx, meters, seconds)
+        measures = _measure_all(d, ctx, meters, seconds, backends)
         if not measures:
-            rows.append({**empty, 'problem': 'no AI runtime that can measure this device', 'hint': d.get('hint') or
-                           'install an AI runtime for this device and point the library to its Python (see the hint of: hw-ai-probe get devices)'})
+            rows.append({**empty, 'problem': 'no AI runtime that can measure this device', 'hint': _no_runtime_hint(d, hints)})
             continue
         candidates = [_from_runtime(empty, b, m) for b, m in measures]
         # the fully checked runtime beats a partial one, even with a higher score; then, the highest score
