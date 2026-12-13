@@ -37,8 +37,9 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
     from the tag: `.github/workflows/publicar.yml` writes it into `VERSAO` before building, so nobody edits the number by hand.
     It publishes only when the repository variable `PUBLICAR_PYPI` is `true` (off until the repository is public) and the suite
     passes.
-  - The structure of the ADRs and of the CI is guarded by `testes/guardas/test_adrs.py` and `test_ci.py`. The content rules
-    above (no conversation, no personal data) have no test: the agent checks them before each commit (see Privacy and safety).
+  - `testes/guardas/test_adrs.py` checks only what something else relies on (unique numbers, title, status, date, index,
+    references); the sections follow `0000-modelo.md`. The content rules above (no conversation, no personal data) have no
+    test: the agent checks them before each commit (see Privacy and safety).
 
 ## Product: what this library is (and is not)
 - It **measures, it does not decide.** It answers "what hardware is this machine and how does it perform": devices, backends,
@@ -92,9 +93,13 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
   first public release the contract stays at version 1.
 - **TDD, always.** Write the test first, run it alone and see it fail for the right reason (it must catch the known defect),
   then write the code and see it pass. Every test you add must actually run — a test that cannot fail is a defect.
-- **Tests live in three folders:** `testes/guardas/` (guardrails: privacy, licenses, docs structure, no network, the output contract,
-  no brand words in the core; they run first), `testes/unidade/` (fake system data; most tests go here) and `testes/integracao/`
-  (the real machine; check format and self-checks only). A new test goes to the folder of its kind.
+- **Tests live in three folders:** `testes/guardas/` (guardrails: the package, no network, the output contract, no brand words in
+  the core code, ADR links, the CI and publishing triggers, W^X of the cpuid page; they run first), `testes/unidade/` (fake
+  system data; most tests go here) and `testes/integracao/` (the real machine; check format and self-checks only). A new test
+  goes to the folder of its kind.
+  A guard protects a promise that a machine can decide, that an innocent change elsewhere can break, and that nothing else
+  catches (a behaviour test, the build, a CI job). A test that copies the text of a doc, the YAML or `pyproject.toml` is not a
+  guard: wording and headings are reviewed, not tested.
 - **Never commit without reading the test results.** Run the whole suite (`python -m pytest testes -q`) before each commit and
   read the outcome; do not chain a commit after tests blindly.
 - **Every benchmark self-checks.** A result always carries `checked` and `check` (e.g. the sha256 of what was copied or read

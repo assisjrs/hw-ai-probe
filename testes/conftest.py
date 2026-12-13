@@ -3,7 +3,7 @@ máquina) nem as variáveis HW_AI_PROBE_PYTHON_*: cada teste diz a configuraçã
 import os, sys
 import pytest
 
-# testes/guardas (privacidade, licença, documentação, sem rede, contrato, núcleo sem marca) rodam primeiro;
+# testes/guardas (o pacote, sem rede, contrato, núcleo sem marca, ADRs, CI, W^X do cpuid) rodam primeiro;
 # testes/unidade (dados falsos, rápidos); testes/integracao (a máquina de verdade: varia por máquina, confere só formato e conferência)
 PASTA = os.path.dirname(os.path.abspath(__file__))
 ORDEM = ('guardas', 'unidade', 'integracao')

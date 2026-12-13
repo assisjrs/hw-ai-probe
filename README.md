@@ -101,7 +101,7 @@ python -m pytest testes/guardas -q         # só as guardas (menos de 1 s)
 ```
 | Pasta | O que tem |
 |---|---|
-| `testes/guardas/` | rodam primeiro: o pacote (metadados, versão, licenças, comandos, Python mínimo), nada de rede, o contrato das saídas (nomes e tipos de cada campo), nenhuma marca no núcleo, a forma dos ADRs e do CI |
+| `testes/guardas/` | rodam primeiro: o pacote (versão, comandos, Python mínimo, avisos de terceiros de cada plugin), nada de rede, o contrato das saídas (nomes e tipos de cada campo), nenhuma marca no código do núcleo, os ADRs (números, status, referências), os gatilhos do CI e da publicação, a página do cpuid sem W+X |
 | `testes/unidade/` | a maior parte: cada função com dados falsos (sistema, registro, plugins), rápidos e iguais em qualquer máquina |
 | `testes/integracao/` | leem a máquina de verdade (inventário, contadores, memória, disco, pids); conferem só o formato e a conferência, porque o resultado varia por máquina |
 

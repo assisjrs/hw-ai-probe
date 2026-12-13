@@ -25,7 +25,21 @@ CAMPOS_MEDIDA = {'benchmark': 'memory, disk or ai', 'device': 'what was measured
                  'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed',
                  'power_source': 'ai only: ac (plugged in), battery (the measurements can be 30-60% lower) or null (unknown)',
                  'check': 'what was checked (or why it failed)', 'folder': 'disk only: the folder used (the user folder shown as ~)',
-                 'note': 'caveats about the measure'}
+                 'note': 'caveats about the measure',
+                 # dentro de result: memória
+                 'copy_gb_s': 'memory: copy speed (read + write of a block)', 'read_write_gb_s': 'memory: read and write speed',
+                 'block_mb': 'memory: size of the block copied', 'repetition_count': 'memory: how many times the block was copied',
+                 'thread_count': 'memory: threads used',
+                 # dentro de result: disco
+                 'write_mb_s': 'disk: write speed', 'read_mb_s': 'disk: read speed', 'file_mb': 'disk: size of the test file',
+                 'read_mode': 'disk: unbuffered (bypassed the system cache: the disk itself) or buffered (the system refused it; see note)',
+                 # ai: a referência e a máquina
+                 'devices': 'ai: one row per chip (the columns above)', 'compute_tops': 'ai, reference: the TOPS of the reference '
+                 'machine that scores 1000', 'best_score': 'ai, machine: the best chip score', 'best_device': 'ai, machine: the chip with '
+                 'the best score', 'total_score': 'ai, machine: the sum of the best score of each memory domain (independent jobs in '
+                 'parallel, not one model split across chips)', 'total_int8_tops': 'ai, machine: measured int8 TOPS summed over the chips',
+                 'total_fp16_tops': 'ai, machine: measured fp16 TOPS summed over the chips', 'declared_total_int8_tops': 'ai, machine: '
+                 'declared int8 TOPS summed over the chips', 'declared_total_fp16_tops': 'ai, machine: declared fp16 TOPS summed over the chips'}
 BENCHMARKS = ('ai', 'disk', 'memory')
 CAMPOS_CAPACIDADE = {
     'device': 'the generic id (cpu.0, gpu.0, npu.0)', 'name': 'commercial name',
@@ -177,10 +191,14 @@ CAMPOS_EXECUCAO = {'run': 'the run name or id', 'status': 'ok, error, running, s
                    'problem': 'why it is stalled or lost, or the end of the error message'}
 CAMPOS_SAUDE = {'log': 'the log read', 'run_count': 'runs in the log', 'ok_count': 'finished well', 'error_count': 'finished with an error',
                 'running_count': 'running and alive', 'stalled_count': 'no heartbeat for too long, or far beyond the expected time', 'lost_count': 'its process is gone without an end event',
-                'healthy': 'true when nothing is stalled or failed', 'problems': 'the stalled and failed runs'}
+                'healthy': 'true when nothing is stalled or failed', 'problems': 'the stalled and failed runs, each with the fields below',
+                **CAMPOS_EXECUCAO}
 CAMPOS_EVENTO = {'event_at': 'time of the event (ISO 8601 UTC)', 'run': 'the run', 'event': 'start, heartbeat, end or error', 'elapsed_s': 'seconds since start',
                  'message': 'heartbeat text or error message', 'error_class': 'see explain runs', 'exit_code': 'exit code of a command',
-                 'status': 'end event only: ok (the run finished without error)'}
+                 'status': 'end event only: ok (the run finished without error)',
+                 'pid': 'start and process events: the process id being watched',
+                 'pid_started_at': 'start and process events: when that process started (ISO 8601 UTC), so a reused pid is not mistaken for it',
+                 'heartbeat_max_s': 'start event: seconds without a heartbeat before the run counts as stalled'}
 
 
 def _log(opcoes):

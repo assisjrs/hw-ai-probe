@@ -551,3 +551,39 @@ def test_o_fp16_do_chip_e_o_da_acumulacao_em_fp32():
     mod._teste('m (fp16 accumulate)', 'fp16', out, melhor, notas, lambda: (1, 2), lambda a, b: 0, 1, lambda c, a, b: (True, 0.0, 'ok'),
                0.01, conta_no_chip=False)
     assert melhor['fp16'] is None and out['tests'][0]['checked'] is True
+
+
+# ---------------- o índice do dispositivo chega inteiro a cada etapa ----------------
+def _script_de_medida(monkeypatch, nome, falsos):
+    """carrega um script de medida com os runtimes falsos (sem placa e sem o runtime instalado)"""
+    import importlib.util, os, sys, types
+    for mod_nome, attrs in falsos.items():
+        monkeypatch.setitem(sys.modules, mod_nome, types.SimpleNamespace(**attrs) if isinstance(attrs, dict) else attrs)
+    caminho = os.path.join(os.path.dirname(ia.__file__), 'inventario', 'backends', nome)
+    spec = importlib.util.spec_from_file_location(nome[:-3] + '_indice', caminho); mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_os_scripts_de_medida_passam_o_mesmo_dispositivo_a_cada_etapa(monkeypatch):
+    """uma reatribuição no main já trocou o índice da placa por uma lista, e a medida inteira da CUDA se perdia no fim: cada etapa
+    recebe o dispositivo que entrou"""
+    import types
+    ns = types.SimpleNamespace
+    torch = {'device': lambda s: s, 'Generator': lambda: ns(manual_seed=lambda s: None), 'uint8': None,
+             'empty': lambda *a, **k: ns(pin_memory=lambda: 'h'), 'empty_like': lambda *a, **k: 'x',
+             'cuda': ns(init=lambda: None, synchronize=lambda: None, empty_cache=lambda: None), 'nn': ns(functional=ns())}
+    cuda = _script_de_medida(monkeypatch, '_medir_cuda.py', {'torch': torch, 'torch.nn': torch['nn'], 'torch.nn.functional': ns()})
+    vistos = []
+    monkeypatch.setattr(cuda, '_usada_mb', lambda i: vistos.append(('usada', i)) or 0)
+    monkeypatch.setattr(cuda, '_computacao', lambda d, g, s, out: vistos.append(('computacao', d)))
+    monkeypatch.setattr(cuda, '_banda', lambda d, g, s, t, out, i: vistos.append(('banda', d, i)))
+    monkeypatch.setattr(cuda, '_vazao', lambda f, s: 1.0)
+    cuda.main(1, 0.01)
+    assert vistos == [('usada', 1), ('computacao', 'cuda:1'), ('banda', 'cuda:1', 1), ('usada', 1)]
+    ov = _script_de_medida(monkeypatch, '_medir_openvino.py', {'openvino': {'Core': lambda: 'core', 'opset13': ns()}, 'openvino.opset13': {}})
+    vistos.clear()
+    for etapa in ('_computacao', '_int4', '_banda'):
+        monkeypatch.setattr(ov, etapa, lambda core, dev, *a, _e=etapa: vistos.append((_e, dev)))
+    ov.main('GPU.1', 0.01)
+    assert vistos == [('_computacao', 'GPU.1'), ('_int4', 'GPU.1'), ('_banda', 'GPU.1')]

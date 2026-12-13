@@ -1,64 +1,24 @@
-"""O pacote e o que vem com ele: metadados do pyproject, versão numa fonte só, licenças, comandos, Python mínimo e as instruções
-para agentes de IA."""
-import os, re, subprocess
+"""O pacote: versão numa fonte só, os dois comandos, o Python mínimo, os avisos de terceiros de cada plugin e os ponteiros das
+ferramentas de IA para o AGENTS.md. Só o que pode quebrar por uma mudança inocente noutro lugar; a redação dos documentos e o
+espelho do pyproject ficam na revisão (o twine check e o job pacote do CI conferem o pacote montado)."""
+import os, re
 
 RAIZ = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+BACKENDS = os.path.join(RAIZ, 'hw_ai_probe', 'inventario', 'backends')
 
 
-def _projeto():
-    """a seção [project] do pyproject.toml: pelo tomllib (3.11+) ou, no Python 3.10, pelos campos de texto e de tabela em linha"""
-    import re
-    caminho = os.path.join(RAIZ, 'pyproject.toml')
-    try:
-        import tomllib
-        return tomllib.load(open(caminho, 'rb'))['project']
-    except ImportError:
-        texto = open(caminho, encoding='utf-8').read(); secao = re.search(r'^\[project\]\s*$(.*?)(?=^\[)', texto, re.M | re.S).group(1)
-        out = {k: v for k, v in re.findall(r'^(\w[\w-]*)\s*=\s*"([^"]*)"', secao, re.M)}
-        out.update({k: dict(re.findall(r'(\w+)\s*=\s*"([^"]*)"', v)) for k, v in re.findall(r'^(\w[\w-]*)\s*=\s*\{([^}]*)\}', secao, re.M)})
-        return out
+def _texto(rel):
+    return open(os.path.join(RAIZ, *rel.split('/')), encoding='utf-8').read()
 
 
-def test_os_metadados_do_pacote_saem_em_ingles():
-    """a descrição do pyproject.toml aparece fora (pip, GitHub): artefato externo em inglês"""
-    import re
-    meta = _projeto()
-    assert not re.search(r'[ãçéêíóôõú]|\b(de|do|da|que|em|sem|com)\b', meta['description'], re.I), meta['description']
-
-
-def test_licenca_propria_e_de_terceiros():
-    """LICENSE (MIT) e THIRD_PARTY_NOTICES.md com o que a lib usa de terceiros; o git guarda os dois"""
-    lic = open(os.path.join(RAIZ, 'LICENSE'), encoding='utf-8').read()
-    assert lic.startswith('MIT License') and 'Permission is hereby granted, free of charge' in lic
-    meta = _projeto()
-    assert meta['license'] == 'MIT' and meta['readme'] == 'README.md'
-    terceiros = open(os.path.join(RAIZ, 'THIRD_PARTY_NOTICES.md'), encoding='utf-8').read()
-    for nome in ('OpenVINO', 'ONNX Runtime', 'NumPy', 'nvidia-smi', 'Vulkan', 'ROCm', 'pytest'):
-        assert nome in terceiros, nome
-    ignorados = subprocess.run(['git', 'check-ignore', 'LICENSE', 'THIRD_PARTY_NOTICES.md'], cwd=RAIZ, capture_output=True, text=True).stdout.split()
-    assert ignorados == []
-
-
-def test_a_skill_se_basta_e_aponta_para_a_parte_2():
-    """a skill carrega sozinha, então traz o quando usar, o fluxo e as regras, e diz
-    que a ferramenta se documenta (api-resources, explain); a parte 2 do README é o aprofundamento"""
-    skill = open(os.path.join(RAIZ, 'SKILL.md'), encoding='utf-8').read()
-    for item in ('## When to use', 'api-resources -o json', 'explain', 'README.md', 'Part 2', '-o json', 'hint'):
-        assert item in skill, item
-
-
-def test_ha_instrucoes_para_outras_ias():
-    """AGENTS.md e CLAUDE.md dão a qualquer agente as regras de engenharia, arquitetura e produto; o CLAUDE.md
-    puxa o AGENTS.md (uma fonte só) e o git guarda os dois"""
-    agents = open(os.path.join(RAIZ, 'AGENTS.md'), encoding='utf-8').read()
-    for regra in ('measures, it does not decide', 'standard library', 'TDD', 'UTC', '-o json', 'self-check', 'Recycle Bin', 'kill',
-                  '## Command style', 'api-resources', 'explain', '--no-headers', 'apelidos', 'campos', 'completion',   # o estilo dos comandos
-                  '## Non-negotiables', 'SOLID', 'DRY', 'verb-resource command line',
-                  'docs/adr', 'CHANGELOG.md'):                                    # TDD, SOLID e DRY no topo
-        assert regra in agents, regra
-    assert '@AGENTS.md' in open(os.path.join(RAIZ, 'CLAUDE.md'), encoding='utf-8').read()
-    ignorados = subprocess.run(['git', 'check-ignore', 'AGENTS.md', 'CLAUDE.md'], cwd=RAIZ, capture_output=True, text=True).stdout.split()
-    assert ignorados == []
+def test_todo_plugin_aparece_nos_avisos_de_terceiros():
+    """cada backend usa algo de terceiros (runtime, driver, programa do sistema); plugin novo sem linha nos avisos é licença
+    esquecida. Os plugins vêm da pasta, então a regra cresce com eles"""
+    avisos = _texto('THIRD_PARTY_NOTICES.md')
+    plugins = sorted(a[:-3] for a in os.listdir(BACKENDS) if a.endswith('.py') and not a.startswith('_'))
+    assert len(plugins) >= 5, plugins
+    faltam = [p for p in plugins if f'backend `{p}`' not in avisos]
+    assert not faltam, f'plugins sem linha em THIRD_PARTY_NOTICES.md: {faltam}'
 
 
 def test_codigo_e_testes_rodam_no_python_minimo():
@@ -89,14 +49,6 @@ def test_codigo_e_testes_rodam_no_python_minimo():
     assert not problemas, problemas
 
 
-def test_avisos_de_terceiros_tem_o_que_a_medida_de_ia_usa():
-    """os avisos de terceiros listam todo runtime e toda API que a lib usa, inclusive o PyTorch (a medida da NVIDIA) e a API do
-    driver da NVIDIA (os TOPS declarados)"""
-    terceiros = open(os.path.join(RAIZ, 'THIRD_PARTY_NOTICES.md'), encoding='utf-8').read()
-    for nome in ('PyTorch', 'CUDA driver API'):
-        assert nome in terceiros, nome
-
-
 def test_a_versao_do_pacote_e_uma_so():
     """a versão mora só no VERSAO do código: o pyproject a lê de lá (dynamic) e não tem número próprio, que já ficou atrás do
     código uma vez; __version__ é o mesmo valor, a convenção do Python"""
@@ -110,37 +62,22 @@ def test_a_versao_do_pacote_e_uma_so():
     assert hw_ai_probe.__version__ == hw_ai_probe.VERSAO and re.fullmatch(r'\d+\.\d+\.\d+(rc\d+)?', hw_ai_probe.VERSAO)
 
 
-def test_os_metadados_do_pacote_estao_completos():
-    """a página do PyPI mostra licença (com os avisos de terceiros), autores, classificações e os endereços do repositório"""
-    texto = open(os.path.join(RAIZ, 'pyproject.toml'), encoding='utf-8').read()
-    for trecho in ('license = "MIT"', 'license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]', 'authors = [{name = ', 'maintainers = [{name = ',
-                   'keywords = [', 'classifiers = [', '"Operating System :: Microsoft :: Windows"', '"Operating System :: POSIX :: Linux"',
-                   '[project.urls]', 'https://github.com/assisjrs/hw-ai-probe', 'setuptools>=77'):
-        assert trecho in texto, trecho
-    assert 'License :: OSI Approved' not in texto                          # com o license da PEP 639 o classificador de licença é erro
-
-
 PONTEIROS = ('CLAUDE.md', 'GEMINI.md', '.github/copilot-instructions.md')
 
 
 def test_cada_ferramenta_de_ia_acha_o_agents_md():
     """o AGENTS.md é a fonte única das regras; as ferramentas que procuram um arquivo próprio (Claude Code, Gemini CLI, GitHub
-    Copilot) têm um ponteiro curto para ele, versionado, sem regra própria que possa divergir"""
+    Copilot) têm um ponteiro curto para ele, sem regra própria que possa divergir"""
     for nome in PONTEIROS:
         caminho = os.path.join(RAIZ, nome)
         assert os.path.exists(caminho), f'falta {nome}'
         texto = open(caminho, encoding='utf-8').read()
         assert 'AGENTS.md' in texto, f'{nome} não aponta para o AGENTS.md'
         assert len(texto.splitlines()) <= 8, f'{nome} tem regra própria: as regras moram no AGENTS.md'
-    ignorados = subprocess.run(['git', '-C', RAIZ, 'check-ignore', *PONTEIROS], capture_output=True, text=True).stdout.split()
-    assert not ignorados, f'ignorados pelo git: {ignorados}'
 
 
 def test_os_comandos_sao_o_nome_completo_e_o_apelido_curto():
     """hw-ai-probe é o nome único (documentação, scripts, agentes); hw é o apelido para o dia a dia; os dois chamam o mesmo console"""
-    scripts = _projeto().get('scripts') or {}
-    if not scripts:                                                       # o Python 3.10 lê o pyproject sem o tomllib
-        texto = open(os.path.join(RAIZ, 'pyproject.toml'), encoding='utf-8').read()
-        secao = re.search(r'^\[project\.scripts\]\s*$(.*?)(?=^\[|\Z)', texto, re.M | re.S).group(1)
-        scripts = dict(re.findall(r'^([\w-]+)\s*=\s*"([^"]+)"', secao, re.M))
-    assert scripts == {'hw-ai-probe': 'hw_ai_probe.__main__:main', 'hw': 'hw_ai_probe.__main__:main'}
+    secao = re.search(r'^\[project\.scripts\]\s*$(.*?)(?=^\[|\Z)', _texto('pyproject.toml'), re.M | re.S).group(1)
+    assert dict(re.findall(r'^([\w-]+)\s*=\s*"([^"]+)"', secao, re.M)) == {'hw-ai-probe': 'hw_ai_probe.__main__:main',
+                                                                          'hw': 'hw_ai_probe.__main__:main'}

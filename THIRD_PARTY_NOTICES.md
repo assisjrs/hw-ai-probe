@@ -18,7 +18,7 @@ desenvolvimento. Cada um segue a própria licença, que vale para quem o instala
 | rocm-smi (AMD ROCm) | backend `rocm` | executa o programa | MIT |
 | Windows: PowerShell, `Get-CimInstance`, registro, DXGI, DXCore, contadores de desempenho (PDH), gerenciador de dispositivos (cfgmgr32) | inventário e uso no Windows | chama componentes do sistema operacional | componentes do Windows (Microsoft) |
 | Linux: `/proc`, `/sys`, `lspci` (pciutils) | inventário no Linux | lê arquivos do sistema; executa o `lspci`, se houver | `lspci`: GPL-2.0 (só executado, não ligado) |
-| macOS: `sysctl`, `system_profiler` | inventário no macOS | executa programas do sistema | componentes do macOS (Apple) |
+| macOS: `sysctl`, `system_profiler` | inventário no macOS e backend `metal` | executa programas do sistema | componentes do macOS (Apple) |
 
 ## Desenvolvimento (não vão no pacote)
 | Item | Para quê | Licença |

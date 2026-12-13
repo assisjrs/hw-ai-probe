@@ -6,6 +6,12 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 
 ## [Não lançado]
 
+### Corrigido
+- **`explain` incompleto:** `explain runs` não explicava `pid`, `pid_started_at` e `heartbeat_max_s` dos eventos; `explain health`,
+  os campos das execuções dentro de `problems`; `explain benchmark`, os campos de `result` (memória e disco), da referência e
+  da máquina (`best_score`, `total_score` e os totais de TOPS).
+- **Avisos de terceiros:** faltava o backend `metal` (o `system_profiler` do macOS).
+
 ## [0.2.0] - 2026-12-13
 
 Esta versão aprofunda a capacidade de IA: novos formatos de teste, medidas mais estáveis, a expectativa de tokens por segundo de

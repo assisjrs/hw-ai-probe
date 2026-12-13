@@ -241,3 +241,22 @@ def test_a_busca_comeca_pelo_proprio_python(monkeypatch):
     monkeypatch.delenv('HW_AI_PROBE_PYTHON_CUDA', raising=False)
     c = comum.Ctx(sistema='Linux', roda=_roda_por_modulo(lambda py, m: py == sys.executable and m == 'torch'), config={})
     assert c.python_de('cuda', 'torch') == sys.executable
+
+
+def test_toda_sonda_em_outro_python_roda_isolada():
+    """'python -c' põe a pasta atual no caminho de import — um openvino.py ou torch.py ali seria
+    executado no lugar do pacote. Toda chamada a outro Python vai com -I (isolado)."""
+    import json
+    from hw_ai_probe.inventario import comum
+    vistos = []
+    def roda(cmd, timeout=60): vistos.append(cmd); return json.dumps({'openvino': True, 'ok': True})
+    c = comum.Ctx(sistema='Windows', roda=roda, config={'backend_python': {}, 'python_search': []})
+    c.config = {'python_search': []}
+    import os
+    os.environ['HW_AI_PROBE_PYTHON_TESTE'] = 'C:/py/python.exe'
+    try:
+        c.noutro_python('teste', 'openvino', 'print(1)')
+        c._aceita('C:/py/python.exe', 'teste', ('print(1)', lambda d: True))
+    finally: del os.environ['HW_AI_PROBE_PYTHON_TESTE']
+    pythons = [x for x in vistos if x and x[0].endswith('python.exe')]
+    assert pythons and all(x[1] == '-I' for x in pythons), pythons
