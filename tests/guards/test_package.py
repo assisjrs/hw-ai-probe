@@ -117,3 +117,13 @@ def test_the_claude_code_marketplace_installs_only_the_plugin_folder():
     assert os.path.exists(os.path.join(ROOT, *SKILL_PATH.split('/')))
     front = dict(re.findall(r'^(name|description):\s*(.+)$', _text(SKILL_PATH).split('---')[1], re.M))
     assert front['name'] == 'hw-ai-probe' and len(front['description']) <= 1024
+
+
+def test_npx_skills_is_pointed_at_the_plugin_skills():
+    """npx skills add looks in skills/ and in tool folders, and in a marketplace only at skills declared there; skills.sh.json
+    points it at the plugin's skills folder, so it does not depend on its fallback recursive search (Claude Code ignores the file)"""
+    import json
+    paths = json.loads(_text('skills.sh.json'))['paths']
+    assert './plugins/hw-ai-probe/skills' in paths
+    assert os.path.exists(os.path.join(ROOT, 'plugins', 'hw-ai-probe', 'skills', 'hw-ai-probe', 'SKILL.md'))
+
