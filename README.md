@@ -114,6 +114,8 @@ O repositório também é um marketplace de plugins do Claude Code. Dentro do Cl
 /plugin install hw-ai-probe@hw-ai-probe
 ```
 
+No app do Claude, o mesmo pelo menu: **Configurações → Plugins → Adicionar → Adicionar marketplace**, com `assisjrs/hw-ai-probe`, e depois instale o plugin `hw-ai-probe`.
+
 O plugin traz a skill que ensina o Claude a usar o `hw-ai-probe` (o comando precisa estar instalado, como acima); ela fica disponível como `/hw-ai-probe:hw-ai-probe` e o Claude a usa sozinho quando a conversa pede. Para atualizar: `/plugin marketplace update hw-ai-probe`. Sem o Claude Code, as outras formas de instalar a skill estão em [Usando com seu agente de IA](#usando-com-seu-agente-de-ia).
 
 ### Autocompletar no terminal (Tab, opcional)
