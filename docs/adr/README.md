@@ -20,3 +20,4 @@ não é óbvia pela leitura.
 | [0011](0011-suporte-oficial.md) | Suporte oficial: Windows primeiro, Linux depois | Aceito |
 | [0012](0012-saida-sem-dados-pessoais.md) | A saída não mostra a pasta do usuário nem os nomes de usuário e de máquina | Aceito |
 | [0013](0013-todo-benchmark-se-confere.md) | Todo benchmark se confere: sem medida não conferida | Aceito |
+| [0014](0014-medida-cabe-na-ram-livre.md) | A medida de IA só usa tamanhos que cabem na RAM livre | Aceito |

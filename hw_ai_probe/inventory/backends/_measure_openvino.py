@@ -20,6 +20,8 @@ FORMATS = (('matmul 4096', ('mm', 4096, 4096, 4096)), ('matmul 512x4096 (LLM pre
             ('conv3x3 512ch 28x28', ('conv', 512, 28)), ('attention 32 heads x 512 x 128 (transformer)', ('attn', 32, 512, 128)))
 FP16_ONLY = ('attn',)            # attention is measured in fp16 (int8 attention is not the common use)
 INT4_K = 16384                 # matrix × vector with int4 weights, like an LLM generating each token; the rows come from the size
+INT4_BLOCKS = 16               # the int4 weights and their NumPy reference are built in this many blocks of rows: the whole matrix in
+                               # int8 or float32 never sits in RAM (it took ~20x the weights: 1024 MB of weights passed 13 GB)
 # the bandwidth: several sizes the library picks above twice the cache, and the best counts (on the integrated GPU, the runtime
 # switches path with giant weights and the 'bandwidth' drops because of software — in one measurement, 128 MB → 45 GB/s and
 # 512 MB → 7 GB/s —, so a single size will not do)
@@ -223,7 +225,7 @@ def _bandwidth(core, dev, rng, seconds, sizes, out):
         out['tests'].append(test)
         r = cm = None
         try:
-            Wb = rng.standard_normal((k, k), dtype=np.float32) * 0.01
+            Wb = rng.standard_normal((k, k), dtype=np.float32); Wb *= 0.01   # scaled in place: one copy of the matrix in RAM
             v = op.parameter([k, 1], ov.Type.f32, name='v')
             cm = core.compile_model(ov.Model([op.matmul(op.constant(Wb), v, False, False)], [v], 'gemv'), dev,
                                     {'PERFORMANCE_HINT': 'LATENCY', 'INFERENCE_PRECISION_HINT': 'f16'})
@@ -245,6 +247,19 @@ def _bandwidth(core, dev, rng, seconds, sizes, out):
     out['check'].append('bandwidth best: ' + (best[1] if best else 'none') + ' (sizes above twice the cache); ' + '; '.join(notes))
 
 
+def _int4_data(rng, n, k, vv):
+    """the int4 weights (n x k integers in -8..7, two per byte, low nibble first), the per-row scales and the NumPy reference
+    vv @ (W × scale).T, built INT4_BLOCKS rows at a time (only the packed matrix is whole in RAM)"""
+    packed = np.empty((n, k // 2), dtype=np.uint8); ref = np.empty((1, n), dtype=np.float32)
+    scale = (rng.random((n, 1), dtype=np.float32) * 0.01 + 0.001)
+    step = max(1, -(-n // INT4_BLOCKS))
+    for i in range(0, n, step):
+        Wq = rng.integers(-8, 8, size=(min(step, n - i), k), dtype=np.int8)
+        packed[i:i + len(Wq)] = (Wq[:, 0::2] & 0x0F) | ((Wq[:, 1::2] & 0x0F) << 4)
+        ref[0, i:i + len(Wq)] = (Wq.astype(np.float32) @ vv[0]) * scale[i:i + len(Wq), 0]
+    return packed, scale, ref
+
+
 def _int4(core, dev, rng, seconds, out, mb):
     """the generation of an LLM with int4 weights (matrix × vector; the weight compression pattern OpenVINO recognizes: i4
     constant → convert → × per-channel scale); measures the GB/s of the compressed weights and the TOPS; checked against NumPy. Outside the score"""
@@ -254,9 +269,8 @@ def _int4(core, dev, rng, seconds, out, mb):
          'error_pct': None, 'checked': False}; out['tests'].append(t)
     cm = r = None
     try:
-        Wq = rng.integers(-8, 8, size=(n, k), dtype=np.int8)                # the integers directly (no float matrix: less RAM)
-        scale = (rng.random((n, 1), dtype=np.float32) * 0.01 + 0.001)
-        packed = ((Wq[:, 0::2] & 0x0F) | ((Wq[:, 1::2] & 0x0F) << 4)).astype(np.uint8)
+        vv = rng.standard_normal((1, k), dtype=np.float32)
+        packed, scale, ref = _int4_data(rng, n, k, vv)
         w = op.multiply(op.convert(op.constant(ov.Tensor(packed, [n, k], ov.Type.i4)), ov.Type.f16), op.constant(scale.astype(np.float16)))
         v = op.parameter([1, k], ov.Type.f32, name='v')
         cm = core.compile_model(ov.Model([op.matmul(v, op.convert(w, ov.Type.f32), False, True)], [v]), dev,
@@ -265,8 +279,8 @@ def _int4(core, dev, rng, seconds, out, mb):
         if weights is False: out['check'].append(f'{label}: weights unpacked by the runtime (not counted)'); return
         t['runs_as'] = 'int4' if weights else None                            # the weights precision; None: the runtime does not show it
         if weights is None: out['check'].append(f'{label}: this runtime does not show the weights format')
-        vv = rng.standard_normal((1, k), dtype=np.float32); r = cm.create_infer_request(); y = r.infer({0: vv})[0]
-        error = _error(y, vv @ (Wq.astype(np.float32) * scale).T); t['error_pct'] = round(error * 100, 3) if np.isfinite(error) else None
+        r = cm.create_infer_request(); y = r.infer({0: vv})[0]
+        error = _error(y, ref); t['error_pct'] = round(error * 100, 3) if np.isfinite(error) else None
         if error > TOLERANCE['fp16']: out['check'].append(f'{label}: relative error {error:.4f}'); return
         rate = _time_windows(lambda: (r.infer({0: vv}), 1)[1], seconds)
         t.update(bandwidth_gb_s=round(n * k / 2 * rate / 1e9, 1), throughput_tops=round(2 * n * k * rate / 1e12, 3), checked=True)
