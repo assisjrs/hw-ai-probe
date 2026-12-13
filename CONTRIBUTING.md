@@ -7,7 +7,8 @@ Quando algo não estiver lá, pergunte na issue ou no PR em vez de adivinhar.
 integração. Todo código novo nasce de um teste que falha primeiro (TDD); leia o resultado antes de abrir o PR.
 
 **Commits.** Mensagens em português, dizendo tecnicamente o que mudou e por quê, depois de ler o resultado dos testes. Uma mudança
-por commit e nada de dados pessoais ou segredos nos arquivos.
+por commit e nada de dados pessoais ou segredos nos arquivos: antes do commit, revise a diferença e a mensagem (não há teste para
+isso; o AGENTS.md lista o que procurar).
 
 **CHANGELOG.** O que quem usa a lib percebe (recurso, comportamento, campo de saída, correção, remoção) entra em "Não lançado"
 do [CHANGELOG.md](CHANGELOG.md), na mesma mudança. Testes, CI e refatorações internas ficam de fora.

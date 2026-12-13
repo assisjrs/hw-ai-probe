@@ -37,7 +37,8 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
     from the tag: `.github/workflows/publicar.yml` writes it into `VERSAO` before building, so nobody edits the number by hand.
     It publishes only when the repository variable `PUBLICAR_PYPI` is `true` (off until the repository is public) and the suite
     passes.
-  - Guarded by `testes/guardas/test_sem_conversa.py`, `test_sem_dados_pessoais.py`, `test_adrs.py` and `test_ci.py`.
+  - The structure of the ADRs and of the CI is guarded by `testes/guardas/test_adrs.py` and `test_ci.py`. The content rules
+    above (no conversation, no personal data) have no test: the agent checks them before each commit (see Privacy and safety).
 
 ## Product: what this library is (and is not)
 - It **measures, it does not decide.** It answers "what hardware is this machine and how does it perform": devices, backends,
@@ -159,11 +160,14 @@ can reuse it); the commands are registered in `hw_ai_probe/comandos.py`.
 
 ## Privacy and safety
 - **No personal data in the repository or in the output.** No person, user or computer names, e-mails or home paths in files;
-  the output replaces the user's home with `~` and omits user and host names (`comum.sanitizar`). The test
-  `testes/guardas/test_sem_dados_pessoais.py` checks every tracked file; keep it green.
+  the output replaces the user's home with `~` and omits user and host names (`comum.sanitizar`, covered by unit tests).
 - **Authorship lives in two places only,** as in most open-source projects: the copyright line of LICENSE and the
   `authors`/`maintainers` lines of `pyproject.toml` (name only, no e-mail). Commits use the GitHub no-reply e-mail. Anywhere
-  else (code, comments, docs, data, commit messages) a person's name is still a leak, and the guard rejects it.
+  else (code, comments, docs, data, commit messages) a person's name is a leak.
+- **Before each commit, the agent reviews the diff and the commit message** for: conversation (who asked, who reviewed,
+  quotes), a person's name outside the two authorship places, e-mails other than the no-reply one, home paths
+  (`C:\Users\<name>`, `/home/<name>`), the computer name, tokens or keys, and mentions of the programs that use the library.
+  There is no test for this on purpose: a pattern test either misses the leak or rejects ordinary text, so it is a review step.
 - **No secrets.** Never commit tokens, keys or passwords, and never ask anyone to paste one into a chat.
 - **Processes:** never kill processes by name or by command line. Stop only processes you started, identified by PID and
   creation time.

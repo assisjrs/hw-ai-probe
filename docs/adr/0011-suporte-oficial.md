@@ -22,4 +22,4 @@ manter todos com o mesmo cuidado não cabe no esforço de um projeto pequeno.
 
 ## No código
 - `.github/workflows/testes.yml`
-- `testes/guardas/test_sem_dados_pessoais.py` (`test_codigo_e_testes_rodam_no_python_minimo`: sintaxe e módulos do Python mínimo)
+- `testes/guardas/test_pacote.py` (`test_codigo_e_testes_rodam_no_python_minimo`: sintaxe e módulos do Python mínimo)
