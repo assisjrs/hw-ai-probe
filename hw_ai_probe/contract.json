@@ -219,6 +219,12 @@
     "str"
    ]
   },
+  "get skill": {
+   "name": "str",
+   "description": "str",
+   "content": "str*",
+   "file": "str*"
+  },
   "get runs": [
    "run"
   ],

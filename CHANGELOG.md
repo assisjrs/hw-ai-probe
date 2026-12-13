@@ -6,6 +6,12 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 
 ## [Não lançado]
 
+### Adicionado
+- **`get skill [--file <caminho>]`:** a skill para agentes vai no pacote; o comando mostra o texto (em `-o json`: `name`,
+  `description`, `content`) ou grava onde você mandar, sem rede. No repositório, a skill fica em `skills/hw-ai-probe/SKILL.md`,
+  o padrão Agent Skills, para `gh skill install` e `npx skills add` copiarem só ela.
+- **`Console.command(..., text=)`:** um comando que devolve um documento declara o campo de texto, que a tabela imprime como está.
+
 ### Mudado
 - **API Python em inglês:** todo o código passa a inglês — pacotes, módulos, funções, classes, constantes, parâmetros,
   comentários e docstrings. Os principais: `hw_ai_probe.inventory` (`collect()` no lugar de `levantar()`), `commands`,

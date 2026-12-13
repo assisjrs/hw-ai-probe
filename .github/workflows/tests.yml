@@ -55,12 +55,13 @@ jobs:
           "$BIN/hw-ai-probe" version
           "$BIN/hw" version
           "$BIN/hw-ai-probe" api-resources -o json
+          "$BIN/hw-ai-probe" get skill -o json > /dev/null
           "$BIN/python" -I -c "
           import importlib.resources as r
-          raiz = r.files('hw_ai_probe')
-          assert 'site-packages' in str(raiz), raiz
-          assert raiz.joinpath('contract.json').is_file()
-          for nome in ('_measure_openvino.py', '_measure_cuda.py'):
-              assert raiz.joinpath('inventory', 'backends', nome).is_file(), nome
-          print('package ok:', raiz)
+          root = r.files('hw_ai_probe')
+          assert 'site-packages' in str(root), root
+          assert root.joinpath('contract.json').is_file() and root.joinpath('agent_skill.md').is_file()
+          for name in ('_measure_openvino.py', '_measure_cuda.py'):
+              assert root.joinpath('inventory', 'backends', name).is_file(), name
+          print('package ok:', root)
           "

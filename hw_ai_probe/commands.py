@@ -1,6 +1,6 @@
 """Console commands of the hardware library: get/describe/scan devices and run benchmark. The inventory comes from a function
 (injectable in tests); nothing is written except where the caller says so (--file)."""
-import json, os, sys
+import json, os, re, sys
 
 from hw_ai_probe import benchmarks
 from hw_ai_probe.console import Error
@@ -160,6 +160,11 @@ def _warn(w):
     print(f"warning: {w['source']}: {w['problem']} (hint: {w['hint']})", file=sys.stderr)
 
 
+def read_skill():
+    """the agent skill shipped in the package (hw_ai_probe/agent_skill.md; skills/hw-ai-probe/SKILL.md in the repository is the same file)"""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'agent_skill.md'), encoding='utf-8') as f: return f.read()
+
+
 def _file(options):
     """the --file path (None without the option); --file without a path is an error (it is not silently ignored)"""
     target = options.get('file')
@@ -236,6 +241,22 @@ def register_config(con):
                          'python_search': 'folders whose environments are tested for each backend module'}, options=())
     def _config(names, options, rest):
         return common.sanitize({'file': common.config_path(), 'backend_python': {}, 'python_search': [], **common.read_config()})
+
+    @con.command('get', 'skill', 'the agent skill (SKILL.md) that ships with the library: it prints it; --file <path> writes it there '
+                 '(e.g. into the skills folder of your agent tool)', text='content', options=('file',),
+                 fields={'name': 'the skill name (front matter)', 'description': 'when an agent should use it (front matter)',
+                         'content': 'the whole SKILL.md (without --file; printed as is in table mode)',
+                         'file': 'with --file: where it was written (the user folder shown as ~)'})
+    def _skill(names, options, rest):
+        target = _file(options); content = read_skill()
+        front = dict(re.findall(r'^(name|description):\s*(.+)$', content.split('---')[1], re.M)) if content.startswith('---') else {}
+        head = {'name': front.get('name'), 'description': front.get('description')}
+        if target is None: return {**head, 'content': content}
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
+            with open(target, 'w', encoding='utf-8', newline='\n') as f: f.write(content)
+        except OSError as e: raise Error(f'could not write the file: {e.strerror or e}', 'choose a writable path for --file') from None
+        return {'file': common.sanitize(os.path.abspath(target)), **head}
 
     @con.command('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', options=())
     def _backend_python(names, options, rest):

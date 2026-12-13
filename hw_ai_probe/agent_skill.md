@@ -29,6 +29,8 @@ Not for: choosing where to run a task or running AI models — that is the job o
    - `hw-ai-probe get health --log <runs.jsonl> -o json` · `hw-ai-probe logs run <name> --log <runs.jsonl>`
    - `hw-ai-probe get config -o json` · `hw-ai-probe set python-search <folder>` (backends living in other Python environments)
 5. On error the exit code is 2 and the JSON is `{"error": "...", "hint": "..."}`: follow the hint.
+6. To install this skill for an agent tool without network access: `hw-ai-probe get skill --file <skills folder>/hw-ai-probe/SKILL.md`
+   (it writes only there); `hw-ai-probe get skill` prints it.
 
 ## Reading the data correctly
 - Devices are by type (`cpu.0`, `gpu.0`, `npu.0`), never by brand; `gpu.0` has the most dedicated memory.

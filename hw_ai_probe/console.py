@@ -87,12 +87,13 @@ class Console:
         self._cmds = {}        # (verb, resource or alias) -> {f, help, resource, aliases, columns, fields, options}
         self._order = []
 
-    def command(self, verb, resource, help_text, aliases=(), columns=None, fields=None, options=None):
+    def command(self, verb, resource, help_text, aliases=(), columns=None, fields=None, options=None, text=None):
         """columns: those of the default table (-o wide and json show all of them); fields: {field: what it is}, for explain; options: the
-        options the command accepts (with '_' in place of '-'): an option outside them is an error; None = accepts any"""
+        options the command accepts (with '_' in place of '-'): an option outside them is an error; None = accepts any; text: the field
+        that holds a document, printed as is in table mode (JSON keeps the whole object)"""
         def register_fn(f):
             c = {'f': f, 'help': help_text, 'resource': resource, 'aliases': tuple(aliases), 'columns': columns, 'fields': dict(fields or {}),
-                 'options': None if options is None else tuple(options)}
+                 'options': None if options is None else tuple(options), 'text': text}
             for r in (resource, *aliases): self._cmds[(verb, r)] = c
             self._order.append((verb, resource)); return f
         return register_fn
@@ -166,7 +167,9 @@ class Console:
             if outside:
                 accepted = ', '.join(f'--{o.replace("_", "-")}' for o in c['options']) or 'none'
                 raise Error(f'unknown option: --{outside[0].replace("_", "-")}', f'{self.name} {verb} {c["resource"]} accepts: {accepted}')
-        return c['f'](names, op, rest), fmt, (None if fmt == 'wide' else c['columns']), header
+        data = c['f'](names, op, rest)
+        if c['text'] and fmt != 'json' and isinstance(data, dict) and c['text'] in data: return data[c['text']].rstrip('\n'), fmt, None, header
+        return data, fmt, (None if fmt == 'wide' else c['columns']), header
 
     def run(self, argv=None, output=None, errors=None):
         output, errors = output or sys.stdout, errors or sys.stderr

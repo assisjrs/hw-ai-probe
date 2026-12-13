@@ -85,3 +85,17 @@ def test_the_commands_are_the_full_name_and_the_short_alias():
     section = re.search(r'^\[project\.scripts\]\s*$(.*?)(?=^\[|\Z)', _text('pyproject.toml'), re.M | re.S).group(1)
     assert dict(re.findall(r'^([\w-]+)\s*=\s*"([^"]+)"', section, re.M)) == {'hw-ai-probe': 'hw_ai_probe.__main__:main',
                                                                           'hw': 'hw_ai_probe.__main__:main'}
+
+
+def test_the_published_skill_is_the_packaged_one():
+    """the package ships hw_ai_probe/agent_skill.md (get skill reads it); tools that install skills from GitHub (gh skill, npx skills)
+    read skills/<name>/SKILL.md, the Agent Skills layout, and copy only that folder: the two must be the same file, so an edit to
+    only one of them breaks here. A SKILL.md at the root would make those tools copy the whole repository as the skill"""
+    published = _text('skills/hw-ai-probe/SKILL.md'); packaged = _text('hw_ai_probe/agent_skill.md')
+    assert published == packaged, 'skills/hw-ai-probe/SKILL.md and hw_ai_probe/agent_skill.md differ: copy the edited one over the other'
+    import subprocess
+    files = subprocess.run(['git', '-C', ROOT, 'ls-files', '-co', '--exclude-standard'], capture_output=True, text=True).stdout.split('\n')
+    skills = sorted(f for f in files if os.path.basename(f).lower() == 'skill.md')
+    assert skills in ([], ['skills/hw-ai-probe/SKILL.md']), f'one discoverable SKILL.md only, or the tools copy the wrong folder: {skills}'
+    data = re.search(r'^\[tool\.setuptools\.package-data\]\s*$(.*?)(?=^\[|\Z)', _text('pyproject.toml'), re.M | re.S).group(1)
+    assert '"agent_skill.md"' in data, 'pyproject package-data must ship hw_ai_probe/agent_skill.md'

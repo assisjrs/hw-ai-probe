@@ -50,4 +50,4 @@ version = {attr = "hw_ai_probe.VERSION"}
 include = ["hw_ai_probe*"]
 
 [tool.setuptools.package-data]
-hw_ai_probe = ["contract.json"]
+hw_ai_probe = ["contract.json", "agent_skill.md"]

@@ -58,6 +58,8 @@ pip install -e <pasta do hw-ai-probe>
 hw version
 ```
 
+**Status:** alfa (0.x) — a linha de comando e o contrato JSON ainda podem mudar até a 1.0; toda mudança sai no [CHANGELOG.md](https://github.com/assisjrs/hw-ai-probe/blob/main/CHANGELOG.md).
+
 **Preciso instalar PyTorch ou OpenVINO antes?** Não:
 
 | O que você tem instalado | O que já funciona de imediato |
@@ -120,7 +122,10 @@ Se você trabalha com **Claude Code, Gemini CLI, Codex, Cursor, GitHub Copilot**
 ### Como conectar (zero servidor MCP, zero daemon)
 
 1. **Zero configuração (só no `PATH`):** com o pacote instalado, basta pedir ao agente — ele descobre todos os verbos, recursos e campos sozinho via `hw-ai-probe api-resources -o json` e `hw-ai-probe explain <recurso> -o json`.
-2. **Com a skill inclusa:** aponte o arquivo [SKILL.md](https://github.com/assisjrs/hw-ai-probe/blob/main/SKILL.md) para o agente quando quiser que ele siga desde o início as regras de leitura (`null` vs `0`, `checked: false`, `battery`, `warnings`).
+2. **Com a skill inclusa:** o [SKILL.md](https://github.com/assisjrs/hw-ai-probe/blob/main/skills/hw-ai-probe/SKILL.md) faz o agente seguir desde o início as regras de leitura (`null` vs `0`, `checked: false`, `battery`, `warnings`). Três jeitos de instalar:
+   - **Pelo GitHub, numa linha:** `npx skills add assisjrs/hw-ai-probe` ou `gh skill install assisjrs/hw-ai-probe hw-ai-probe` (a skill fica em `skills/hw-ai-probe/`, o padrão Agent Skills; só essa pasta é copiada);
+   - **Offline, pelo pacote instalado:** `hw-ai-probe get skill --file <pasta de skills da sua ferramenta>/hw-ai-probe/SKILL.md` (por exemplo `~/.claude/skills/hw-ai-probe/SKILL.md` no Claude Code); nada é gravado fora do caminho que você der;
+   - **Sem instalar nada:** peça ao agente para rodar `hw-ai-probe get skill` e seguir o texto.
 
 **Exemplos do que pedir ao seu agente:**
 > *"Rode `hw-ai-probe get devices -o json` e `hw-ai-probe get usage -o json` para ver o que esta máquina tem disponível agora e qual runtime está pronto."*
@@ -169,20 +174,20 @@ Tudo o que o console oferece também pode ser importado direto em Python (e `pyt
 
 ```python
 from hw_ai_probe import benchmarks, measurements, sentinel, usage
-from hw_ai_probe.inventory import collect_inventory
+from hw_ai_probe.inventory import collect
 
-inv = collect_inventory()                            # dicionário completo (schema hw-ai-probe/inventory/v3)
-agora = usage.read()                                 # leitura atual de memória, CPU, GPUs e NPU
+inv = collect()                                      # dicionário completo (schema hw-ai-probe/inventory/v3)
+now = usage.read()                                   # leitura atual de memória, CPU, GPUs e NPU
 ram = benchmarks.memory(size_mb=64)                  # cópia em RAM validada por sha256
-# disco = benchmarks.disk("/caminho/da/pasta")       # leitura sem cache (unbuffered) + sha256
+# disk = benchmarks.disk("/caminho/da/pasta")        # leitura sem cache (unbuffered) + sha256
 
 # Vigiar um comando externo ou bloco Python no log auditável:
 # sentinel.watch_process("runs.jsonl", "job-01", ["python", "train.py"], expected_s=60, timeout_s=600)
-with sentinel.Run("runs.jsonl", "job-01", task="embed", device="gpu.0", expected_s=30) as ex:
-    ex.heartbeat("batch 1/4")
+with sentinel.Run("runs.jsonl", "job-01", task="embed", device="gpu.0", expected_s=30) as run:
+    run.heartbeat("batch 1/4")
 
-estado = sentinel.health("runs.jsonl")               # ok, error, running, stalled ou lost
-medidas = measurements.load("measurements.json")     # lê/registra histórico por tarefa (measurements/v2)
+runs = sentinel.health("runs.jsonl")                 # ok, error, running, stalled ou lost
+history = measurements.load("measurements.json")     # lê/registra histórico por tarefa (measurements/v2)
 ```
 
 ---
@@ -205,7 +210,7 @@ python -m pytest tests -q                 # suíte completa (~20 s): guardas, un
 python -m pytest tests/guards -q          # só as guardas (< 1 s)
 ```
 
-- **`tests/guards/`:** metadados e empacotamento, zero rede, contrato das saídas, núcleo sem marcas, estrutura dos ADRs, gatilhos de CI/publicação e W^X do `cpuid`.
+- **`tests/guards/`:** o pacote (versão, comandos, Python mínimo, avisos de terceiros de cada plugin, skill empacotada igual à de `skills/hw-ai-probe/`), zero rede, contrato das saídas, núcleo sem marcas, estrutura dos ADRs, gatilhos de CI/publicação e W^X do `cpuid`.
 - **`tests/unit/`:** maior parte da suíte, com dados falsos de sistema, registro e plugins (rápidos e determinísticos).
 - **`tests/integration/`:** leem a máquina real conferindo formato e auto-conferência. *(O benchmark de IA completo não roda na suíte porque aquece todos os chips e disputa a GPU.)*
 - **CI (`.github/workflows/tests.yml`):** executa a suíte em Windows e Linux no Python 3.10 e 3.13, além de validar o wheel instalado fora do repositório.
@@ -230,7 +235,7 @@ Guias do repositório: [CONTRIBUTING.md](https://github.com/assisjrs/hw-ai-probe
 | [`hw_ai_probe/measurements.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/measurements.py) | Leitura e escrita de `measurements.json` em UTC |
 | [`hw_ai_probe/processes.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/processes.py) | Árvore de processos |
 | [`tests/`](https://github.com/assisjrs/hw-ai-probe/tree/main/tests) | Suíte pytest (`guards/`, `unit/`, `integration/`) |
-| [`SKILL.md`](https://github.com/assisjrs/hw-ai-probe/blob/main/SKILL.md) | Skill pronta para carregar em agentes de IA |
+| [`skills/hw-ai-probe/SKILL.md`](https://github.com/assisjrs/hw-ai-probe/blob/main/skills/hw-ai-probe/SKILL.md) | Skill pronta para carregar em agentes de IA (padrão Agent Skills); cópia idêntica de `hw_ai_probe/agent_skill.md`, que vai no pacote (`get skill`) |
 
 Gerar o wheel localmente:
 ```bash
@@ -254,7 +259,7 @@ python -m pip wheel . --no-deps -w dist      # gera dist/hw_ai_probe-<versão>-p
 | Comando | Devolve |
 |---|---|
 | `hw-ai-probe api-resources -o json` | todos os verbos e recursos desta versão, com apelidos e ajuda — comece por aqui |
-| `hw-ai-probe explain <recurso> -o json` | o significado de cada campo do recurso (`devices`, `capability`, `usage`, `benchmark`, `runs`, `health`, `config`) |
+| `hw-ai-probe explain <recurso> -o json` | o significado de cada campo do recurso (`devices`, `capability`, `usage`, `benchmark`, `runs`, `health`, `config`, `skill`) |
 | `hw-ai-probe help`, `hw-ai-probe version` | a lista para pessoas; a versão |
 
 ### Recursos
@@ -267,6 +272,7 @@ python -m pip wheel . --no-deps -w dist      # gera dist/hw_ai_probe-<versão>-p
 | `get capability [id...]` | a capacidade de IA declarada de cada chip (TOPS int8 e fp16, banda, memória para IA; rápido) |
 | `run benchmark ai [id...] [--seconds N] [--file f.json]` | a capacidade medida de cada chip e o score do chip e da máquina (pesado: aquece todos os chips) |
 | `get config` / `set backend-python <backend> <python>` / `set python-search <pasta...> [--add]` | onde mora o Python de cada backend |
+| `get skill [--file <caminho>]` | a skill para agentes (o SKILL.md que vai no pacote); com `--file`, grava onde você mandar |
 | `get runs --log f.jsonl` / `get health --log f.jsonl` / `logs run <nome> --log f.jsonl [--follow]` | as execuções vigiadas |
 
 <details>
@@ -307,7 +313,7 @@ python -m pip wheel . --no-deps -w dist      # gera dist/hw_ai_probe-<versão>-p
 ### O score de IA
 - **Declarada (`get capability`):** o que o chip promete, denso (sem esparsidade). Fontes: catálogo do runtime (OpenVINO `DEVICE_GOPS`), conta pelo driver (NVIDIA: SMs × clock × taxa densa por SM pela API do driver, sem dependência) ou estimativa da CPU (núcleos físicos × clock base × operações por ciclo do melhor conjunto de instruções: VNNI, AVX2+FMA, AVX-512, AMX). Banda declarada: placa discreta (clock da memória × barramento) ou RAM (velocidade × 8 bytes por módulo listado) para CPU, GPU integrada e NPU.
 - **Medida (`run benchmark ai`):** roda em **cada** runtime do chip que sabe medir (hoje PyTorch com CUDA para NVIDIA e OpenVINO para CPU, GPU e NPU), sem instalar nada além do runtime já presente; o chip fica com o runtime **todo conferido** de maior score:
-  - *Computação:* formatos (matmul quadrada, matmul de prefill de LLM, convolução 3×3 e atenção de transformer em fp16) em `fp16` e `int8`, mantendo o **melhor formato que conferiu**. `tests` traz `throughput_tops` (mediana de 3 janelas), `latency_ms` (uma requisição isolada, mediana de 10), `error_pct` e `checked`.
+  - *Computação:* formatos (matmul quadrada, matmul de prefill de LLM, convolução 3×3 e atenção de transformer em fp16) em `fp16` e `int8`, mantendo o **melhor formato que conferiu**. `tests` traz `throughput_tops` (mediana de 3 janelas), `latency_ms` (uma requisição isolada, mediana de 10), `error_pct` e `checked`. No CUDA, o `fp16` do chip é o da acumulação em fp32 (o padrão dos frameworks); o modo que acumula em fp16, que o declarado das placas de consumo supõe, aparece em `tests`, fora do número do chip.
   - *Banda de memória:* matriz × vetor em vários tamanhos acima do dobro do maior cache (L3 da CPU ou L2 da placa), valendo o melhor tamanho que conferiu.
   - *LLM int4 (fora do score):* matriz × vetor com pesos comprimidos em 4 bits (`bandwidth_gb_s` e `throughput_tops` no OpenVINO; `runs_as` é `int4` quando o modelo compilado mostra pesos em int4, ou `null` quando não expõe; pesos desempacotados não contam).
   - *Conferência:* comparada contra referência na CPU (fp16 e banda por erro relativo; int8 exato no CUDA e erro de quantização no OpenVINO usando máximo e soma por linha, refazendo com saída f32 se estourar fp16). O que não confere vira `null` e `checked: false` com o motivo em `check`.
@@ -333,4 +339,4 @@ python -m pip wheel . --no-deps -w dist      # gera dist/hw_ai_probe-<versão>-p
 - Se um teste de um chip falhar na conferência, `checked` sai `false` e o score usa só o que conferiu — compare com cuidado.
 
 ### A skill
-O [SKILL.md](https://github.com/assisjrs/hw-ai-probe/blob/main/SKILL.md) traz o protocolo enxuto que o agente carrega (quando usar, fluxo e regras). Ele se basta; esta Parte 2 é o aprofundamento.
+O [SKILL.md](https://github.com/assisjrs/hw-ai-probe/blob/main/skills/hw-ai-probe/SKILL.md) traz o protocolo enxuto que o agente carrega (quando usar, fluxo e regras). Ele se basta; esta Parte 2 é o aprofundamento. Ele vai no pacote: `hw-ai-probe get skill` mostra o texto e `--file <caminho>` grava onde a ferramenta do agente procura skills.

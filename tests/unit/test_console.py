@@ -192,3 +192,13 @@ def test_completion_covers_the_name_and_the_aliases(capsys):
     ps, sh = c.completion('powershell'), c.completion('bash')
     assert "-CommandName 'test-full', 'tc'" in ps
     assert sh.rstrip().endswith('complete -F _test_full test-full tc')
+
+
+def test_a_text_field_is_printed_raw_in_table_mode_and_kept_in_json(capsys):
+    """a command whose answer is a document (the skill) declares which field is the text: the table prints it as is, JSON keeps
+    the object"""
+    import io
+    c = Console('doc', '1.0', 'x')
+    c.command('get', 'doc', 'the document', text='content')(lambda n, o, r: {'name': 'd', 'content': '# Title\nline'})
+    out = io.StringIO(); assert c.run(['get', 'doc'], output=out) == 0 and out.getvalue() == '# Title\nline\n'
+    out = io.StringIO(); assert c.run(['get', 'doc', '-o', 'json'], output=out) == 0 and json.loads(out.getvalue())['name'] == 'd'

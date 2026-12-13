@@ -8,7 +8,7 @@ import pytest
 from hw_ai_probe import benchmarks, contract, inventory, sentinel, usage
 
 # the fingerprint of each contract version: changed a field without bumping the version (and migrating the stored files)? it breaks here
-FINGERPRINTS = {1: '9ab5e8fbd18519c9'}
+FINGERPRINTS = {1: '9c65a682b967394b'}
 
 
 def _fingerprint():
@@ -96,7 +96,7 @@ def test_every_output_field_has_an_explain_entry():
     from hw_ai_probe import __main__ as main
     con = main.console()
     for resource, outputs in (('devices', ('get devices',)), ('usage', ('get usage',)), ('capability', ('get capability',)),
-                            ('runs', ('get runs', 'logs run')), ('health', ('get health',)), ('config', ('get config',)),
+                            ('runs', ('get runs', 'logs run')), ('health', ('get health',)), ('config', ('get config',)), ('skill', ('get skill',)),
                             ('benchmark', ('run benchmark memory', 'run benchmark disk', 'run benchmark ai'))):
         missing = set().union(*(contract.fields(s) for s in outputs)) - set(con.explain(resource)['fields'])
         assert not missing, (resource, missing)

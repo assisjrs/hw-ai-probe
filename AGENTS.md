@@ -3,7 +3,7 @@
 Instructions for any AI agent (or person) changing this repository. They record the project's rules for engineering,
 architecture and product. When a rule here conflicts with a habit of yours, the rule wins; when something is not covered, ask
 the project owner instead of guessing. README.md (in Portuguese; part 1 for people, part 2 for AI agents) describes the library and
-how to use it; SKILL.md is what an agent loads to use it; this file describes how to change it.
+how to use it; skills/hw-ai-probe/SKILL.md is what an agent loads to use it (a copy of hw_ai_probe/agent_skill.md, which ships in the package); this file describes how to change it.
 
 ## Non-negotiables
 - **TDD.** No production code without a test written first, run alone, and seen failing for the right reason — the failing test
@@ -185,7 +185,8 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
 1. Read README.md, this file and the module you will touch.
 2. Write the failing test; run it alone; see it fail.
 3. Write the code; run the test; run the whole suite.
-4. Update README.md (both parts) and SKILL.md if behaviour or commands changed (`explain` text too).
+4. Update README.md (both parts) and the skill if behaviour or commands changed (`explain` text too): edit
+   `hw_ai_probe/agent_skill.md` and copy it over `skills/hw-ai-probe/SKILL.md` (a guard checks they are equal).
 5. Add the change to CHANGELOG.md ("Não lançado"); if it is an architectural decision, write the ADR (or the ADR that
    supersedes the old one) and point to it from the code.
 6. Commit with a Portuguese message that says what changed and why, after reading the test results.
