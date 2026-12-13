@@ -2,6 +2,8 @@
 
 **Descubra em segundos o que sua máquina realmente entrega para IA — para você e para o seu agente de IA.**
 
+[![PyPI](https://img.shields.io/pypi/v/hw-ai-probe.svg)](https://pypi.org/project/hw-ai-probe/)
+[![Testes](https://github.com/assisjrs/hw-ai-probe/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/assisjrs/hw-ai-probe/actions/workflows/tests.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green.svg)](https://github.com/assisjrs/hw-ai-probe/blob/main/LICENSE)
 [![Dependências: nenhuma](https://img.shields.io/badge/depend%C3%AAncias-nenhuma%20no%20n%C3%BAcleo-brightgreen.svg)](https://github.com/assisjrs/hw-ai-probe/blob/main/pyproject.toml)
@@ -133,8 +135,9 @@ Se você trabalha com **Claude Code, Gemini CLI, Codex, Cursor, GitHub Copilot**
 ### Como conectar (zero servidor MCP, zero daemon)
 
 1. **Zero configuração (só no `PATH`):** com o pacote instalado, basta pedir ao agente — ele descobre todos os verbos, recursos e campos sozinho via `hw-ai-probe api-resources -o json` e `hw-ai-probe explain <recurso> -o json`.
-2. **Com a skill inclusa:** o [SKILL.md](https://github.com/assisjrs/hw-ai-probe/blob/main/skills/hw-ai-probe/SKILL.md) faz o agente seguir desde o início as regras de leitura (`null` vs `0`, `checked: false`, `battery`, `warnings`). Três jeitos de instalar:
-   - **Pelo GitHub, numa linha:** `npx skills add assisjrs/hw-ai-probe` ou `gh skill install assisjrs/hw-ai-probe hw-ai-probe` (a skill fica em `skills/hw-ai-probe/`, o padrão Agent Skills; só essa pasta é copiada);
+2. **Com a skill inclusa:** o [SKILL.md](https://github.com/assisjrs/hw-ai-probe/blob/main/plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md) faz o agente seguir desde o início as regras de leitura (`null` vs `0`, `checked: false`, `battery`, `warnings`). Jeitos de instalar:
+   - **No Claude Code, como plugin:** `/plugin marketplace add assisjrs/hw-ai-probe` e depois `/plugin install hw-ai-probe@hw-ai-probe` (a skill fica disponível como `/hw-ai-probe:hw-ai-probe`);
+   - **Pelo GitHub, em outras ferramentas:** `npx skills add assisjrs/hw-ai-probe` ou `gh skill install assisjrs/hw-ai-probe hw-ai-probe` (a skill segue o padrão Agent Skills; só a pasta dela é copiada);
    - **Offline, pelo pacote instalado:** `hw-ai-probe get skill --file <pasta de skills da sua ferramenta>/hw-ai-probe/SKILL.md` (por exemplo `~/.claude/skills/hw-ai-probe/SKILL.md` no Claude Code); nada é gravado fora do caminho que você der;
    - **Sem instalar nada:** peça ao agente para rodar `hw-ai-probe get skill` e seguir o texto.
 
@@ -221,7 +224,7 @@ python -m pytest tests -q                 # suíte completa (~20 s): guardas, un
 python -m pytest tests/guards -q          # só as guardas (< 1 s)
 ```
 
-- **`tests/guards/`:** o pacote (versão, comandos, Python mínimo, avisos de terceiros de cada plugin, skill empacotada igual à de `skills/hw-ai-probe/`), zero rede, contrato das saídas, núcleo sem marcas, estrutura dos ADRs, gatilhos de CI/publicação e W^X do `cpuid`.
+- **`tests/guards/`:** o pacote (versão, comandos, Python mínimo, avisos de terceiros de cada plugin, skill empacotada igual à do plugin, marketplace do Claude Code), zero rede, contrato das saídas, núcleo sem marcas, estrutura dos ADRs, gatilhos de CI/publicação e W^X do `cpuid`.
 - **`tests/unit/`:** maior parte da suíte, com dados falsos de sistema, registro e plugins (rápidos e determinísticos).
 - **`tests/integration/`:** leem a máquina real conferindo formato e auto-conferência. *(O benchmark de IA completo não roda na suíte porque aquece todos os chips e disputa a GPU.)*
 - **CI (`.github/workflows/tests.yml`):** executa a suíte em Windows e Linux no Python 3.10 e 3.13, além de validar o wheel instalado fora do repositório.
@@ -246,7 +249,8 @@ Guias do repositório: [CONTRIBUTING.md](https://github.com/assisjrs/hw-ai-probe
 | [`hw_ai_probe/measurements.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/measurements.py) | Leitura e escrita de `measurements.json` em UTC |
 | [`hw_ai_probe/processes.py`](https://github.com/assisjrs/hw-ai-probe/blob/main/hw_ai_probe/processes.py) | Árvore de processos |
 | [`tests/`](https://github.com/assisjrs/hw-ai-probe/tree/main/tests) | Suíte pytest (`guards/`, `unit/`, `integration/`) |
-| [`skills/hw-ai-probe/SKILL.md`](https://github.com/assisjrs/hw-ai-probe/blob/main/skills/hw-ai-probe/SKILL.md) | Skill pronta para carregar em agentes de IA (padrão Agent Skills); cópia idêntica de `hw_ai_probe/agent_skill.md`, que vai no pacote (`get skill`) |
+| [`plugins/hw-ai-probe/`](https://github.com/assisjrs/hw-ai-probe/tree/main/plugins/hw-ai-probe) e [`.claude-plugin/marketplace.json`](https://github.com/assisjrs/hw-ai-probe/blob/main/.claude-plugin/marketplace.json) | O plugin do Claude Code (o manifesto e a skill em `skills/hw-ai-probe/SKILL.md`) e o marketplace que o publica |
+| [`plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md`](https://github.com/assisjrs/hw-ai-probe/blob/main/plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md) | Skill pronta para carregar em agentes de IA (padrão Agent Skills); cópia idêntica de `hw_ai_probe/agent_skill.md`, que vai no pacote (`get skill`) |
 
 Gerar o wheel localmente:
 ```bash
@@ -275,6 +279,7 @@ Siga na ordem; a instalação precisa de rede (PyPI), a ferramenta depois não u
 5. **Instalar a skill:** `hw-ai-probe get skill --file "<destino>"` grava a skill da versão instalada; cria as pastas que faltarem e sobrescreve o arquivo (se ele já existir, pergunte antes: pode ter sido editado). Use sempre `hw-ai-probe`, não `hw`, que pode ser outro programa.
    - Claude Code, para todos os projetos (o padrão, se o usuário não disser): Windows `"$HOME\.claude\skills\hw-ai-probe\SKILL.md"`, Linux `~/.claude/skills/hw-ai-probe/SKILL.md`;
    - Claude Code, só neste projeto: `.claude/skills/hw-ai-probe/SKILL.md` a partir da raiz do projeto;
+   - Claude Code, como plugin (pergunte antes: muda a configuração do Claude Code do usuário): `/plugin marketplace add assisjrs/hw-ai-probe` e `/plugin install hw-ai-probe@hw-ai-probe`;
    - outras ferramentas: a pasta de skills de cada uma (`gh skill install assisjrs/hw-ai-probe hw-ai-probe --agent <ferramenta>` já sabe o caminho de muitas).
 
    Se a ferramenta não enxergar a skill na hora, abra uma sessão nova.
@@ -389,7 +394,7 @@ Um chip sem backend que mede fica só com a capacidade declarada (`get capabilit
 - Medida de IA só onde há backend que mede (tabela acima); se um teste falhar na conferência, o chip sai com `checked: false` e o score usa só o que conferiu.
 
 ### A skill
-O [SKILL.md](https://github.com/assisjrs/hw-ai-probe/blob/main/skills/hw-ai-probe/SKILL.md) traz o protocolo enxuto que o agente carrega (quando usar, fluxo e regras). Ele se basta; esta Parte 2 é o aprofundamento. Ele vai no pacote: `hw-ai-probe get skill` mostra o texto e `--file <caminho>` grava onde a ferramenta do agente procura skills.
+O [SKILL.md](https://github.com/assisjrs/hw-ai-probe/blob/main/plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md) traz o protocolo enxuto que o agente carrega (quando usar, fluxo e regras). Ele se basta; esta Parte 2 é o aprofundamento. Ele vai no pacote: `hw-ai-probe get skill` mostra o texto e `--file <caminho>` grava onde a ferramenta do agente procura skills.
 
 ### Referência: de onde vêm os dados
 - **Windows:** CPU pelo registro e pela API (núcleos de desempenho e eficientes; instruções por `IsProcessorFeaturePresent`, pelo NumPy, se houver, e pelas folhas 1 e 7 do `cpuid` numa página W^X de 24 bytes, que bastam sem o NumPy); driver pelo registro; GPUs pelo CIM, DXGI e DXCore; memória, discos e áudio pelo CIM. Sem CIM (sandbox), as GPUs vêm do DXGI, a NPU do DXCore e a RAM da API direta (discos, módulos e áudio ficam vazios, com aviso `cim`). Sem DXCore (Windows anterior a 2020), a GPU integrada é inferida por menos de 512 MB dedicados com memória compartilhada.

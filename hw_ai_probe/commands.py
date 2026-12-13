@@ -161,7 +161,7 @@ def _warn(w):
 
 
 def read_skill():
-    """the agent skill shipped in the package (hw_ai_probe/agent_skill.md; skills/hw-ai-probe/SKILL.md in the repository is the same file)"""
+    """the agent skill shipped in the package (hw_ai_probe/agent_skill.md; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md in the repository is the same file)"""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'agent_skill.md'), encoding='utf-8') as f: return f.read()
 
 
