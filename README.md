@@ -282,7 +282,7 @@ Siga na ordem; a instalação precisa de rede (PyPI), a ferramenta depois não u
 7. **Fora do suporte oficial** (macOS, ARM, 32 bits): avise o usuário antes de seguir.
 
 ### Como falar com a lib
-- Forma: `hw-ai-probe <verbo> <recurso> [nome...] [--opção valor | --flag] [-o table|wide|json] [--no-headers] [-- comando...]`.
+- Forma: `hw-ai-probe <verbo> <recurso> [nome...] [--opção valor | --flag] [-o table|wide|json] [--no-headers] [-- comando...]`. `table` mostra as colunas principais; `wide`, a tabela com todas; `json`, o dado inteiro.
 - **Use sempre `-o json`** e leia o dado; os campos são estáveis. A tabela é para pessoas. O JSON sai em ASCII (acentos como `\u00e9`), legível em qualquer terminal ou página de código.
 - Nada grava arquivo sem que você diga onde (`--file`, `--folder`, `--log`); sem isso, os comandos só mostram.
 
@@ -323,6 +323,15 @@ Siga na ordem; a instalação precisa de rede (PyPI), a ferramenta depois não u
  {"device": "gpu.0", "name": "NVIDIA GeForce RTX 4060 Laptop GPU", "utilization_pct": 0.0, "memory_used_mb": 0,
   "shared_memory_used_mb": 0, "memory_mb": 7956, "temperature_c": 53, "clock_mhz": 2010}, ...]
 
+// hw-ai-probe run benchmark ai -o json (uma linha de devices, o machine e um item de tests)
+{"devices": [{"device": "gpu.0", "backend": "cuda", "declared_int8_tops": 98.8, "int8_tops": 86.8, "declared_fp16_tops": 49.4,
+   "fp16_tops": 24.5, "declared_memory_bandwidth_gb_s": 256.0, "memory_bandwidth_gb_s": 241.9, "memory_mb": 8188, "score": 2234,
+   "llm_7b_int4_tok_s": 62.8, "llm_14b_int4_tok_s": null, "checked": true, ...}, ...],
+ "machine": {"best_score": 2234, "best_device": "gpu.0", "total_score": 2943, "total_int8_tops": 99.43, "total_fp16_tops": 30.76,
+   "declared_total_int8_tops": 132.92, "declared_total_fp16_tops": 65.35},
+ "tests": [{"device": "cpu.0", "backend": "openvino", "test": "matmul 4096", "precision": "fp16", "runs_as": "fp32",
+   "throughput_tops": 0.64, "latency_ms": 302.6, "error_pct": 0.0, "checked": true}, ...], ...}
+
 // hw-ai-probe run benchmark memory --size-mb 32 -o json
 {"benchmark": "memory", "device": "memory", "result": {"copy_gb_s": 25.887, "read_write_gb_s": 51.774, "block_mb": 32,
  "repetition_count": 1543, "thread_count": 8}, "elapsed_s": 2.05, "checked": true,
@@ -331,43 +340,60 @@ Siga na ordem; a instalação precisa de rede (PyPI), a ferramenta depois não u
 
 </details>
 
+### Backends: o que cada um exige
+Um backend aparece em `backends` do dispositivo quando o que ele exige está instalado (neste Python ou noutro, apontado por `set python-search` / `set backend-python`); sem ele, o `hint` do dispositivo diz o que instalar.
+
+| Backend | Aparece com | Mede a IA (`run benchmark ai`) com |
+|---|---|---|
+| `cuda` (NVIDIA) | o driver da NVIDIA (traz o `nvidia-smi`); o PyTorch **não** é preciso para aparecer | PyTorch com CUDA |
+| `openvino` (CPU, GPU e NPU Intel) | o módulo `openvino` | o próprio OpenVINO |
+| `directml` (GPUs no Windows) | `onnxruntime` com o `DmlExecutionProvider` | — (só inventário) |
+| `vulkan` | o `vulkaninfo` (Vulkan SDK ou driver) | — |
+| `rocm` (AMD) | o `rocm-smi` | — |
+| `metal` (macOS) | o `system_profiler` | — |
+
+Um chip sem backend que mede fica só com a capacidade declarada (`get capability`).
+
 ### Esquemas
 - **Contrato:** todas as saídas para máquina (`-o json`, arquivos gravados e dicionários da API Python) estão em `hw_ai_probe/contract.json`: cada campo, o tipo e se pode ser `null` ou faltar. **Nomes:** a mesma informação tem o mesmo nome em todo comando; inglês `snake_case`; medida termina na unidade (`_mb`, `_mhz`, `_c`, `_pct`, `_s`, `_gb_s`…; `memory_mb` é sempre um tamanho de memória); contagem termina em `_count`; hora termina em `_at` (ISO 8601 UTC com `Z`); `device` aponta um dispositivo; `problem` diz o que deu errado e `hint` o que fazer.
-- **Inventário** (`scan devices`): `{"schema": "hw-ai-probe/inventory/v3", "os": {"system", "release", "machine"}, "devices": [...], "memory": {"memory_mb", "modules": [{"memory_mb", "speed_mhz", "type"}]}, "disks": [{"model", "size_gb", "type", "bus"}], "audio": [{"name", "vendor"}], "warnings": [{"source", "problem", "hint"}]}`. **`warnings` vazio = retrato completo**; cada aviso diz qual fonte falhou ou voltou vazia (`cim`, `cim.gpu`, `dxgi`, `dxcore`, `backend <nome>`, `cpu`, `memory`) e o que fazer. O `get devices` escreve os mesmos avisos em `stderr` (`warning: …`), sem mudar o JSON.
+- **Inventário** (`scan devices`): `{"schema": "hw-ai-probe/inventory/v3", "os": {"system", "release", "machine"}, "devices": [...], "memory": {"memory_mb", "modules": [{"memory_mb", "speed_mhz", "type"}]}, "disks": [{"model", "size_gb", "type", "bus"}], "audio": [{"name", "vendor"}], "warnings": [{"source", "problem", "hint"}]}`. `warnings` vazio = retrato completo (veja **Erros e avisos**).
 - **Dispositivo:** `id` (`tipo.número`; entre as GPUs, `gpu.0` é a de mais memória dedicada), `type` (`cpu`, `gpu`, `npu`, `unknown`), `identified` (`false`: o sistema não disse o que é — leia `raw`), `vendor`, `name`, `model` (`pci:<fabricante>:<dispositivo>` no PCI), `driver_version`, `firmware_version`, `memory_mb` (`null` = desconhecida, não zero), `shared_memory` (`true` = integrada, usa a memória do sistema), `max_pcie_generation` e `max_pcie_lane_count` (`null` para chips dentro do processador), `instructions`, `precisions`, `backends` (`[{name, index | device}]`; vazio = nenhum runtime de IA instalado), `hint` (o que instalar), `raw` (o que o sistema disse, sem mexer).
 - **Benchmark:** `benchmark`, `device`, `result` (cada nome com a unidade), `elapsed_s`, `checked`, `check`; no disco também `folder` (a pasta do usuário aparece como `~`), `read_mode` (`unbuffered` ou `buffered`) e `note`.
-- **Uso:** uma linha por dispositivo (`memory`, `cpu.0`, cada GPU e NPU): `device`, `name`, `utilization_pct`, `memory_used_mb`, `shared_memory_used_mb`, `memory_mb`, `temperature_c`, `clock_mhz`, `pcie_generation`, `pcie_lane_count` (cai em repouso por economia; se fica baixo sob carga, a placa está num slot ou riser mais lento). `null` = o sistema não informa (não é zero). Sem os contadores PDH no Windows (sandbox ou serviço desligado), `get usage` avisa em `stderr` (`warning: pdh: …`) e o uso sai `null`, mantendo o JSON válido.
-- **Execuções** (log JSONL da sentinela): eventos `start`, `process`, `heartbeat`, `end`, `error`, com `event_at`, `run`, `task`, `device`, `pid`, `pid_started_at`; estados `ok`, `error`, `running`, `stalled`, `lost` (com `problem`); saúde conta `run_count`, `ok_count`, `error_count`, `running_count`, `stalled_count`, `lost_count`; erros classificados (`out_of_memory`, `timeout`, `device_lost`…).
-- **Medidas** (`measurements.json`, esquema `hw-ai-probe/measurements/v2`): `updated_at` e, por tarefa e dispositivo, `value`, `unit` (varia por tarefa), `quality`, `checked`, `measured_at`, `source`.
+- **Capacidade declarada** (`get capability`): uma linha por chip com `device`, `name`, `declared_int8_tops`, `declared_fp16_tops`, `declared_memory_bandwidth_gb_s`, `declared_source`, `memory_mb` (a memória do chip para IA).
+- **Benchmark de IA** (`run benchmark ai`): `{"benchmark", "reference", "devices", "tests", "machine", "elapsed_s", "power_source", "checked"}`.
+  - `devices`: uma linha por chip com o **declarado e o medido lado a lado** — `declared_int8_tops` × `int8_tops`, `declared_fp16_tops` × `fp16_tops`, `declared_memory_bandwidth_gb_s` × `memory_bandwidth_gb_s` — e `backend` (o runtime que mediu), `memory_mb`, `score`, `llm_<N>b_int4_tok_s`, `fp16_runs_as`, `int8_runs_as`, `transfer_gb_s`, `compile_s`, `startup_s`, `release_s`, `memory_released`, `checked`, `check`, `problem`, `hint`.
+  - `tests`: um item por teste de cada runtime de cada chip (`device`, `backend`, `test`, `precision`, `runs_as`, `throughput_tops`, `bandwidth_gb_s`, `latency_ms`, `error_pct`, `checked`): serve para ver qual formato e qual runtime combinam com o chip, não para comparar chips.
+  - `machine`: `best_score`, `best_device`, `total_score`, `total_int8_tops`, `total_fp16_tops`, `declared_total_int8_tops`, `declared_total_fp16_tops`.
+  - `reference`: o chip que vale 1000 pontos.
+- **Fonte completa de cada campo:** `hw-ai-probe explain <recurso> -o json` (vem da versão instalada; ganha deste texto se os dois divergirem).
+- **Uso:** uma linha por dispositivo (`memory`, `cpu.0`, cada GPU e NPU): `device`, `name`, `utilization_pct`, `memory_used_mb`, `shared_memory_used_mb`, `memory_mb`, `temperature_c`, `clock_mhz`, `pcie_generation`, `pcie_lane_count` (cai em repouso por economia; se fica baixo sob carga, a placa está num slot ou riser mais lento). `null` = o sistema não informa (não é zero). Aqui `memory_mb` é a memória que o sistema deixa os programas usarem (no Windows, a do DXGI: a física menos a reserva do driver), por isso pode ser menor que o `memory_mb` do `get devices`, que é a física; livre agora = `memory_mb − memory_used_mb` desta linha.
+- **Execuções** (log JSONL da sentinela): eventos `start`, `process`, `heartbeat`, `end`, `error`, com `event_at`, `run`, `task`, `device`, `pid`, `pid_started_at`. Cada linha de `get runs` (e de `problems` no `get health`): `run`, `status`, `task`, `device`, `started_at`, `elapsed_s`, `expected_s`, `error_class`, `problem`. `status`: `ok`, `error`, `running`, `stalled` (sem batimento por mais que o `heartbeat_max_s` do início, ou mais de 3× o tempo esperado sem terminar), `lost` (o processo sumiu sem evento de fim; o motivo em `problem`); saúde conta `run_count`, `ok_count`, `error_count`, `running_count`, `stalled_count`, `lost_count`; erros classificados (`out_of_memory`, `timeout`, `device_lost`…).
+- **Medidas** (`measurements.json`, esquema `hw-ai-probe/measurements/v2`; pela API Python `measurements`, sem comando): `updated_at` e, por tarefa e dispositivo, `value`, `unit` (varia por tarefa), `quality`, `checked`, `measured_at`, `source`.
 - **Horas:** ISO 8601 em UTC com `Z`: `YYYY-mm-ddTHH:MMZ` nas medidas, com os segundos no log das execuções.
 
 ### O score de IA
-- **Declarada (`get capability`):** o que o chip promete, denso (sem esparsidade). Fontes: catálogo do runtime (OpenVINO `DEVICE_GOPS`), conta pelo driver (NVIDIA: SMs × clock × taxa densa por SM pela API do driver, sem dependência) ou estimativa da CPU (núcleos físicos × clock base × operações por ciclo do melhor conjunto de instruções: VNNI, AVX2+FMA, AVX-512, AMX). Banda declarada: placa discreta (clock da memória × barramento) ou RAM (velocidade × 8 bytes por módulo listado) para CPU, GPU integrada e NPU.
-- **Medida (`run benchmark ai`):** roda em **cada** runtime do chip que sabe medir (hoje PyTorch com CUDA para NVIDIA e OpenVINO para CPU, GPU e NPU), sem instalar nada além do runtime já presente; o chip fica com o runtime **todo conferido** de maior score:
-  - *Computação:* formatos (matmul quadrada, matmul de prefill de LLM, convolução 3×3 e atenção de transformer em fp16) em `fp16` e `int8`, mantendo o **melhor formato que conferiu**. `tests` traz `throughput_tops` (mediana de 3 janelas), `latency_ms` (uma requisição isolada, mediana de 10), `error_pct` e `checked`. No CUDA, o `fp16` do chip é o da acumulação em fp32 (o padrão dos frameworks); o modo que acumula em fp16, que o declarado das placas de consumo supõe, aparece em `tests`, fora do número do chip.
-  - *Banda de memória:* matriz × vetor em vários tamanhos acima do dobro do maior cache (L3 da CPU ou L2 da placa), valendo o melhor tamanho que conferiu.
-  - *LLM int4 (fora do score):* matriz × vetor com pesos comprimidos em 4 bits (`bandwidth_gb_s` e `throughput_tops` no OpenVINO; `runs_as` é `int4` quando o modelo compilado mostra pesos em int4, ou `null` quando não expõe; pesos desempacotados não contam).
-  - *Conferência:* comparada contra referência na CPU (fp16 e banda por erro relativo; int8 exato no CUDA e erro de quantização no OpenVINO usando máximo e soma por linha, refazendo com saída f32 se estourar fp16). O que não confere vira `null` e `checked: false` com o motivo em `check`.
-  - *Ciclo de vida e precisão real:* registra `transfer_gb_s`, `compile_s`, `startup_s`, `release_s`, `memory_released` e `fp16_runs_as` (`fp32` quando a CPU não tem fp16 nativo).
-- **Fórmula do score do chip:** `1000 × ∛(computação/10 TOPS × banda/100 GB/s × memória/8 GB)`, com `computação` = média geométrica do `int8` e `fp16` conferidos (ou o único presente). O eixo da memória é `memória/8 GB` até 8 GB e `+1` ponto a cada vez que dobra acima disso (8 GB = 1, 16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5). Referência (`reference`) fixa por versão do contrato.
-- **Expectativa de tokens/s (`llm_<N>b_int4_tok_s`):** `melhor banda conferida ÷ (N × 0,5 byte × 1,1)` para `N` em `(3, 7, 14, 32, 70)`, exigindo `1 GB` livre na memória do chip para contexto e runtime (`null` se não couber).
-- **Score da máquina:** `best_score` / `best_device` e `total_score` (soma por domínio de memória), além de `total_int8_tops`, `total_fp16_tops` e equivalentes `declared_*`. Compare chips sempre pelo medido.
+- **Declarada** (`get capability`): o que o chip promete, denso (sem esparsidade), pelo catálogo do runtime, pela conta do driver ou pela estimativa da CPU (núcleos eficientes contam metade; clock base).
+- **Medida** (`run benchmark ai`): em cada runtime do chip que sabe medir (hoje PyTorch com CUDA e OpenVINO); o chip fica com o runtime **todo conferido** de maior score. Computação = o melhor formato que conferiu, em `int8` e `fp16`; banda = matriz × vetor acima do dobro do maior cache. No CUDA, o `fp16` do chip é o da acumulação em fp32 (o padrão dos frameworks); o modo que acumula em fp16, que o declarado das placas de consumo supõe, aparece só em `tests`.
+- **Score do chip:** `1000 × ∛(computação/10 TOPS × banda/100 GB/s × memória/8 GB)`, com `computação` = média geométrica do `int8` e `fp16` conferidos; o eixo da memória é linear até 8 GB e ganha `+1` a cada dobra acima disso (8 GB = 1, 16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5).
+- **Tokens/s (`llm_<N>b_int4_tok_s`, só no `run benchmark ai`; o `get capability` não traz):** `melhor banda conferida ÷ (N × 0,5 byte × 1,1)` para `N` em `(3, 7, 14, 32, 70)`, exigindo `1 GB` livre na memória do chip (`null` = não cabe). Programas reais chegam a 60–85% desse teto.
+- **Máquina:** `best_score` é o que uma tarefa sozinha alcança; `total_score` soma por domínio de memória (cada placa dedicada conta à parte; CPU, GPU integrada e NPU dividem a RAM e entra o melhor deles). Compare chips sempre pelo medido.
 
-### Erros
+### Erros e avisos
 - **Código 0:** sucesso. **Código 2:** erro esperado, com `{"error": "...", "hint": "o que fazer"}` em `-o json` — **siga o `hint`**. **Código 1:** falha inesperada (com o tipo da exceção).
-- `checked: false` num benchmark: a medida falhou na conferência; não use o número.
-- `warnings` (ou `warning:` em `stderr`): retrato incompleto (comum quando sandbox bloqueia WMI/PDH); não conclua que um dispositivo não existe — siga o `hint`.
+- `checked: false` num benchmark: a medida falhou na conferência; não use o número (o motivo está em `check`).
+- **`warnings`** (no `scan devices`; no `get devices` e no `get usage`, linhas `warning: …` em `stderr`, sem mudar o JSON): uma fonte do sistema falhou ou voltou vazia — `cim`, `cim.gpu`, `dxgi`, `dxcore`, `pdh`, `backend <nome>`, `cpu`, `memory` —, comum em sandbox que bloqueia WMI ou PDH. O retrato está incompleto: não conclua que um dispositivo não existe nem que o uso é zero (sem PDH o uso sai `null`); siga o `hint` só se o dado faltante importar para a tarefa.
 
 ### Limites
 - A lib não escolhe chip nem roda modelos de IA; quem decide é o programa que a usa.
-- **Fontes no Windows:** CPU pelo registro e API (núcleos de desempenho vs eficientes e instruções via `IsProcessorFeaturePresent`, NumPy, se houver, e folhas 1 e 7 do `cpuid` com página W^X de 24 bytes, que bastam sem o NumPy); driver pelo registro; GPUs pelo CIM + DXGI + DXCore; memória, discos e áudio pelo CIM. Sem CIM (sandbox), GPUs vêm do DXGI, NPU do DXCore e RAM pela API direta (discos, módulos e áudio ficam vazios com aviso `cim`).
-- **Uso ao vivo:** no Windows, todos os dispositivos pelos contadores PDH e plugins (temperatura/clock NVIDIA); fora do Windows, CPU via `/proc/stat`, `cpufreq` e `hwmon`, e GPUs/NPUs pelos plugins (`nvidia-smi` hoje; sem plugin, campos saem `null`).
-- **Linux:** módulos de memória pedem root (sem root ficam vazios e a banda declarada da RAM sai `null`); estimativa da CPU pede `cpufreq/base_frequency`; firmware raramente é exposto.
-- Sem DXCore (Windows anterior a 2020), GPU integrada é inferida por `< 512 MB` dedicados com memória compartilhada.
 - A saída nunca traz usuário nem hostname; a pasta pessoal vira `~`.
-- Um backend só aparece se sua ferramenta/módulo estiver instalado (neste Python ou configurado via `get config`).
-- Medida sintética de IA só existe onde há plugin que mede (PyTorch+CUDA e OpenVINO hoje); outros chips ficam com a declarada até ganharem plugin. Estimativa da CPU conta núcleos eficientes pela metade e usa clock base.
-- Se um teste de um chip falhar na conferência, `checked` sai `false` e o score usa só o que conferiu — compare com cuidado.
+- Medida de IA só onde há backend que mede (tabela acima); se um teste falhar na conferência, o chip sai com `checked: false` e o score usa só o que conferiu.
 
 ### A skill
 O [SKILL.md](https://github.com/assisjrs/hw-ai-probe/blob/main/skills/hw-ai-probe/SKILL.md) traz o protocolo enxuto que o agente carrega (quando usar, fluxo e regras). Ele se basta; esta Parte 2 é o aprofundamento. Ele vai no pacote: `hw-ai-probe get skill` mostra o texto e `--file <caminho>` grava onde a ferramenta do agente procura skills.
+
+### Referência: de onde vêm os dados
+- **Windows:** CPU pelo registro e pela API (núcleos de desempenho e eficientes; instruções por `IsProcessorFeaturePresent`, pelo NumPy, se houver, e pelas folhas 1 e 7 do `cpuid` numa página W^X de 24 bytes, que bastam sem o NumPy); driver pelo registro; GPUs pelo CIM, DXGI e DXCore; memória, discos e áudio pelo CIM. Sem CIM (sandbox), as GPUs vêm do DXGI, a NPU do DXCore e a RAM da API direta (discos, módulos e áudio ficam vazios, com aviso `cim`). Sem DXCore (Windows anterior a 2020), a GPU integrada é inferida por menos de 512 MB dedicados com memória compartilhada.
+- **Uso ao vivo:** no Windows, todos os dispositivos pelos contadores PDH e pelos plugins (temperatura e clock da NVIDIA); fora do Windows, a CPU por `/proc/stat`, `cpufreq` e `hwmon`, e as GPUs e NPUs pelos plugins (`nvidia-smi` hoje; sem plugin, os campos saem `null`).
+- **Linux:** módulos de memória pedem root (sem root ficam vazios e a banda declarada da RAM sai `null`); a estimativa da CPU pede `cpufreq/base_frequency`; firmware raramente é exposto.
+- **Declarada:** catálogo do runtime (OpenVINO `DEVICE_GOPS`), conta pelo driver (NVIDIA: SMs × clock × taxa densa por SM, pela API do driver) ou estimativa da CPU (núcleos físicos × clock base × operações por ciclo do melhor conjunto de instruções: VNNI, AVX2+FMA, AVX-512, AMX). Banda declarada: placa discreta (clock da memória × barramento) ou RAM (velocidade × 8 bytes por módulo) para CPU, GPU integrada e NPU.
+- **Medida:** formatos matmul quadrada, matmul de prefill de LLM, convolução 3×3 e atenção de transformer em fp16; `throughput_tops` é a mediana de 3 janelas e `latency_ms` a mediana de 10 requisições isoladas. Cada resultado é conferido contra uma referência na CPU (fp16 e banda por erro relativo; int8 exato no CUDA e por erro de quantização no OpenVINO); o que não confere vira `null`. O teste de LLM int4 (fora do score) usa pesos de 4 bits no OpenVINO (`runs_as` = `int4` quando o modelo compilado mostra os pesos em int4).
