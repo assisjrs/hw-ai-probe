@@ -1,14 +1,14 @@
 # Os testes da hw-ai-probe nos dois sistemas oficiais (Windows primeiro, Linux depois) e no Python mínimo do pyproject e num recente.
 # As guardas rodam primeiro (o conftest ordena: guards, unit, integration). Sem GPU nos runners: a integração confere só o formato.
-name: testes
+name: tests
 
 on:
   push:
   pull_request:
-  workflow_call:   # a publicação (publicar.yml) roda a suíte antes de publicar
+  workflow_call:   # a publicação (publish.yml) roda a suíte antes de publicar
 
 jobs:
-  testes:
+  tests:
     strategy:
       fail-fast: false
       matrix:
@@ -20,16 +20,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Instalar a lib e o pytest
+      - name: Install the library and pytest
         run: python -m pip install . pytest
-      - name: Guardas, unidade e integração
+      - name: Guards, unit and integration tests
         run: python -m pytest tests -q
         env:
           PYTHONUTF8: '1'
 
   # O pacote de verdade: construído, conferido e instalado num venv FORA da pasta do repositório (a suíte acima roda sobre os fontes
   # e não vê um arquivo de dados ou um script que o pyproject esqueceu de empacotar).
-  pacote:
+  package:
     strategy:
       fail-fast: false
       matrix:
@@ -40,12 +40,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Construir e conferir os metadados
+      - name: Build and check the metadata
         run: |
           python -m pip install build twine
           python -m build
           twine check dist/*
-      - name: Instalar a roda num venv fora do repositório e rodar os comandos de outra pasta
+      - name: Install the wheel in a venv outside the repository and run the commands from another folder
         shell: bash
         run: |
           python -m venv "$RUNNER_TEMP/venv"
@@ -62,5 +62,5 @@ jobs:
           assert raiz.joinpath('contract.json').is_file()
           for nome in ('_measure_openvino.py', '_measure_cuda.py'):
               assert raiz.joinpath('inventory', 'backends', nome).is_file(), nome
-          print('pacote ok:', raiz)
+          print('package ok:', raiz)
           "

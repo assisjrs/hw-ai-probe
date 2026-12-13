@@ -34,8 +34,8 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
     notices (features, behaviour, output fields, fixes, removals); tests, CI and internal refactors stay out. *Release:* rename
     "Não lançado" to `[X.Y.Z] - AAAA-MM-DD`, open a new empty "Não lançado", and publish a GitHub Release whose tag is
     `vX.Y.Z` (a pre-release with `vX.Y.ZrcN` is a TestPyPI rehearsal) and whose notes are that CHANGELOG section. The version comes
-    from the tag: `.github/workflows/publicar.yml` writes it into `VERSAO` before building, so nobody edits the number by hand.
-    It publishes only when the repository variable `PUBLICAR_PYPI` is `true` (off until the repository is public) and the suite
+    from the tag: `.github/workflows/publish.yml` writes it into `VERSAO` before building, so nobody edits the number by hand.
+    It publishes only when the repository variable `PUBLISH_PYPI` is `true` (off until the repository is public) and the suite
     passes.
   - `tests/guards/test_adrs.py` checks only what something else relies on (unique numbers, title, status, date, index,
     references); the sections follow `0000-modelo.md`. The content rules above (no conversation, no personal data) have no

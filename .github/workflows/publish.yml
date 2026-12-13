@@ -1,29 +1,29 @@
 # Publica a hw-ai-probe quando uma Release do GitHub é publicada, só depois de a suíte passar. A versão do pacote vem da etiqueta
 # da release (vX.Y.Z; vX.Y.ZrcN para ensaio): a construção grava esse número no VERSAO antes de construir, sem edição à mão.
 # Release marcada como pré-lançamento (prerelease) vai para o TestPyPI; release normal, para o PyPI.
-# DESLIGADO enquanto a variável do repositório PUBLICAR_PYPI não for "true" (Settings > Secrets and variables > Actions > Variables).
-# Antes de ligar: no PyPI e no TestPyPI, cadastrar este repositório como "trusted publisher" (workflow publicar.yml, ambientes
+# DESLIGADO enquanto a variável do repositório PUBLISH_PYPI não for "true" (Settings > Secrets and variables > Actions > Variables).
+# Antes de ligar: no PyPI e no TestPyPI, cadastrar este repositório como "trusted publisher" (workflow publish.yml, ambientes
 # pypi e testpypi). Sem senha nem token guardado: o GitHub prova a identidade do repositório (id-token).
-name: publicar
+name: publish
 
 on:
   release:
     types: [published]
 
 jobs:
-  testes:
-    if: vars.PUBLICAR_PYPI == 'true'
-    uses: ./.github/workflows/testes.yml
+  tests:
+    if: vars.PUBLISH_PYPI == 'true'
+    uses: ./.github/workflows/tests.yml
 
-  construir:
-    needs: testes
+  build:
+    needs: tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: a versão vem da etiqueta da release
+      - name: Take the version from the release tag
         env:
           ETIQUETA: ${{ github.event.release.tag_name }}
           PRE: ${{ github.event.release.prerelease }}
@@ -42,7 +42,7 @@ jobs:
           path: dist/
 
   testpypi:
-    needs: construir
+    needs: build
     if: github.event.release.prerelease
     runs-on: ubuntu-latest
     environment: testpypi
@@ -58,7 +58,7 @@ jobs:
           repository-url: https://test.pypi.org/legacy/
 
   pypi:
-    needs: construir
+    needs: build
     if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     environment: pypi

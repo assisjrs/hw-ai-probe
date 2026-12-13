@@ -105,7 +105,7 @@ python -m pytest tests/guards -q         # só as guardas (menos de 1 s)
 | `tests/unit/` | a maior parte: cada função com dados falsos (sistema, registro, plugins), rápidos e iguais em qualquer máquina |
 | `tests/integration/` | leem a máquina de verdade (inventário, contadores, memória, disco, pids); conferem só o formato e a conferência, porque o resultado varia por máquina |
 
-No GitHub, o CI (`.github/workflows/testes.yml`) roda a suíte no Windows e no Linux, no Python 3.10 (o mínimo) e no 3.13.
+No GitHub, o CI (`.github/workflows/tests.yml`) roda a suíte no Windows e no Linux, no Python 3.10 (o mínimo) e no 3.13.
 
 O benchmark de IA completo não entra na suíte: ele aquece todos os chips e disputa a GPU com qualquer outro programa que a esteja usando.
 
