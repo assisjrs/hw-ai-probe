@@ -581,7 +581,8 @@ def test_the_measurement_scripts_pass_the_same_device_to_every_step(monkeypatch)
     monkeypatch.setattr(cuda, '_throughput', lambda f, s: 1.0)
     cuda.main(1, 0.01)
     assert calls == [('used', 1), ('computation', 'cuda:1'), ('bandwidth', 'cuda:1', 1), ('used', 1)]
-    ov = _measure_script(monkeypatch, '_measure_openvino.py', {'openvino': {'Core': lambda: 'core', 'opset13': ns()}, 'openvino.opset13': {}})
+    ov = _measure_script(monkeypatch, '_measure_openvino.py', {'numpy': {'random': ns(default_rng=lambda seed: 'rng')},
+                                                              'openvino': {'Core': lambda: 'core', 'opset13': ns()}, 'openvino.opset13': {}})
     calls.clear()
     for step in ('_compute', '_int4', '_bandwidth'):
         monkeypatch.setattr(ov, step, lambda core, dev, *a, _e=step: calls.append((_e, dev)))

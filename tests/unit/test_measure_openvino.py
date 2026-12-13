@@ -24,6 +24,7 @@ class _Compiled:
 
 @pytest.fixture(scope='module')
 def mod():
+    pytest.importorskip('numpy')                       # the script does real math with NumPy (the CI installs it)
     fake = types.ModuleType('openvino'); fake.opset13 = types.ModuleType('openvino.opset13')
     before = {k: sys.modules.get(k) for k in ('openvino', 'openvino.opset13')}
     sys.modules.update({'openvino': fake, 'openvino.opset13': fake.opset13})
