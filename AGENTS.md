@@ -37,7 +37,7 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
     from the tag: `.github/workflows/publicar.yml` writes it into `VERSAO` before building, so nobody edits the number by hand.
     It publishes only when the repository variable `PUBLICAR_PYPI` is `true` (off until the repository is public) and the suite
     passes.
-  - `testes/guardas/test_adrs.py` checks only what something else relies on (unique numbers, title, status, date, index,
+  - `tests/guards/test_adrs.py` checks only what something else relies on (unique numbers, title, status, date, index,
     references); the sections follow `0000-modelo.md`. The content rules above (no conversation, no personal data) have no
     test: the agent checks them before each commit (see Privacy and safety).
 
@@ -67,7 +67,7 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
 - **Core = Python standard library only** (Python ≥ 3.10). Anything else is optional and discovered at run time: a plugin whose
   tool or module is missing simply does not report, without errors. A backend living in another Python environment is reached
   through the configuration (`backend_python`, `python_search`), never by importing it here.
-- **One responsibility per module** (SOLID): `inventario/` collects devices (one collector per OS, one plugin per backend),
+- **One responsibility per module** (SOLID): `inventory/` collects devices (one collector per OS, one plugin per backend),
   `benchmarks.py` measures memory and disk, `uso.py`/`uso_gpu.py` read live usage, `sentinela.py` watches runs, `medidas.py`
   reads and writes the measurements file, `console.py` is the generic console, `comandos.py` registers the commands. Put new
   code where its responsibility already lives; do not duplicate a reading that another module already does.
@@ -88,19 +88,19 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
   commands, plugins, benchmark formats or compatible additions to the output; major for removing or renaming commands, or for
   breaking the contract after 1.0.0. The output contract (`contrato.json` `version`) goes up whenever a field or type is added,
   removed or renamed, or the score formula or reference changes. Once a version is published, its fingerprint in
-  `testes/guardas/test_contrato.py` is never overwritten: a change adds a new version. `inventory_schema` and
+  `tests/guards/test_contrato.py` is never overwritten: a change adds a new version. `inventory_schema` and
   `measurements_schema` go up only when that file's structure changes, together with the migration of stored files. Until the
   first public release the contract stays at version 1.
 - **TDD, always.** Write the test first, run it alone and see it fail for the right reason (it must catch the known defect),
   then write the code and see it pass. Every test you add must actually run — a test that cannot fail is a defect.
-- **Tests live in three folders:** `testes/guardas/` (guardrails: the package, no network, the output contract, no brand words in
-  the core code, ADR links, the CI and publishing triggers, W^X of the cpuid page; they run first), `testes/unidade/` (fake
-  system data; most tests go here) and `testes/integracao/` (the real machine; check format and self-checks only). A new test
+- **Tests live in three folders:** `tests/guards/` (guardrails: the package, no network, the output contract, no brand words in
+  the core code, ADR links, the CI and publishing triggers, W^X of the cpuid page; they run first), `tests/unit/` (fake
+  system data; most tests go here) and `tests/integration/` (the real machine; check format and self-checks only). A new test
   goes to the folder of its kind.
   A guard protects a promise that a machine can decide, that an innocent change elsewhere can break, and that nothing else
   catches (a behaviour test, the build, a CI job). A test that copies the text of a doc, the YAML or `pyproject.toml` is not a
   guard: wording and headings are reviewed, not tested.
-- **Never commit without reading the test results.** Run the whole suite (`python -m pytest testes -q`) before each commit and
+- **Never commit without reading the test results.** Run the whole suite (`python -m pytest tests -q`) before each commit and
   read the outcome; do not chain a commit after tests blindly.
 - **Every benchmark self-checks.** A result always carries `checked` and `check` (e.g. the sha256 of what was copied or read
   back). There is no "unchecked" measurement: if a result cannot be verified automatically, design a check before shipping it.
@@ -151,12 +151,12 @@ can reuse it); the commands are registered in `hw_ai_probe/comandos.py`.
     option that takes it has the same name (`--folder` → `folder`);
   - the `raw` of a device follows the same rule (no system-specific casing such as `PNPDeviceID`).
   hw-ai-probe keeps these rules in `hw_ai_probe/contrato.json` (every field, type and nullability), checked by
-  `testes/guardas/test_contrato.py`; a change of a field bumps the contract version and migrates stored files.
+  `tests/guards/test_contrato.py`; a change of a field bumps the contract version and migrates stored files.
 - **Paths in output** show the home folder as `~`.
 - **Options are explicit:** nothing writes a file unless told where (`--file`, `--folder`, `--log`); without it, commands only show.
 
 ## Working environment
-- Run the tests from the repository root: `python -m pytest testes -q -p no:cacheprovider` (the guards in `testes/guardas/` run
+- Run the tests from the repository root: `python -m pytest tests -q -p no:cacheprovider` (the guards in `tests/guards/` run
   first).
 - On Windows, write paths inside Python as `C:/...`, never `/c/...`: a Git Bash path inside Python creates a stray `C:\c` folder.
 - Temporary files go to a scratch folder outside the repository and outside the user's home.

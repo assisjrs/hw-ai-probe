@@ -26,4 +26,4 @@ Numa GPU integrada, a matriz de 128 MB deu 45 GB/s e a de 512 MB deu 7 GB/s: o r
 
 ## No código
 - `hw_ai_probe/ia.py` (`TAMANHOS_BANDA_MB`, `tamanhos_banda`)
-- `hw_ai_probe/inventario/backends/_medir_openvino.py` e `_medir_cuda.py` (`_banda`)
+- `hw_ai_probe/inventory/backends/_medir_openvino.py` e `_medir_cuda.py` (`_banda`)

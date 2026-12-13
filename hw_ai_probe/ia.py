@@ -9,7 +9,7 @@ Só hardware: operações sintéticas, nenhum modelo nem tarefa.
 Sem estado: nada é gravado aqui."""
 import math, time
 
-from hw_ai_probe.inventario import backends as _backends
+from hw_ai_probe.inventory import backends as _backends
 from hw_ai_probe import energia
 
 # a referência do score (o chip que vale 1000 pontos); mudar estes números muda todos os scores: é uma nova versão do contrato

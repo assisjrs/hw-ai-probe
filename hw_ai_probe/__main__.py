@@ -3,7 +3,7 @@ import sys
 
 from hw_ai_probe import VERSAO, comandos
 from hw_ai_probe.console import Console
-from hw_ai_probe.inventario import levantar as levantar_padrao
+from hw_ai_probe.inventory import levantar as levantar_padrao
 
 
 def console(levantar=None):

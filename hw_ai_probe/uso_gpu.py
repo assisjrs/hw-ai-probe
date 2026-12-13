@@ -3,7 +3,7 @@ quem compartilha a leitura entre processos (e acusa intrusos) é o programa que 
   ler_agora() → {'processes': [{'pid', 'memory_used_mb' (None quando o driver não mede por processo), 'name'}], 'memory_used_mb', 'memory_mb',
   'utilization_pct'}
 Cada plugin de backend do inventário que sabe ler o uso tem uso(); vale o primeiro que responde. Sem nenhum, a GPU vazia."""
-from hw_ai_probe.inventario import backends
+from hw_ai_probe.inventory import backends
 
 VAZIA = {'processes': [], 'memory_used_mb': 0, 'memory_mb': 0, 'utilization_pct': 0}
 

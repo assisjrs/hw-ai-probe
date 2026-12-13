@@ -6,6 +6,10 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 
 ## [Não lançado]
 
+### Mudado
+- **API Python:** o pacote `hw_ai_probe.inventario` passa a se chamar `hw_ai_probe.inventory` (`from hw_ai_probe.inventory import
+  levantar`), e o parâmetro `inventario=` de `uso.ler` passa a ser `inventory=`.
+
 ### Corrigido
 - **`explain` incompleto:** `explain runs` não explicava `pid`, `pid_started_at` e `heartbeat_max_s` dos eventos; `explain health`,
   os campos das execuções dentro de `problems`; `explain benchmark`, os campos de `result` (memória e disco), da referência e

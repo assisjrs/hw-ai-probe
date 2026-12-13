@@ -5,7 +5,7 @@ Mede, não decide: nada aqui escolhe onde rodar; o disco só roda na pasta que o
 import ctypes, hashlib, mmap, os, sys, tempfile, threading, time
 
 from hw_ai_probe.console import Erro
-from hw_ai_probe.inventario import comum
+from hw_ai_probe.inventory import comum
 
 MB = 1048576
 BLOCO_PADRAO_MB = 128

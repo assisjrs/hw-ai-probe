@@ -34,6 +34,6 @@ Numa GPU integrada, o int4 leu 66–69 GB/s de pesos contra 48 GB/s em fp16; des
 que a memória entrega, então os pesos ficam comprimidos.
 
 ## No código
-- `hw_ai_probe/inventario/backends/_medir_openvino.py` (`_int4`, `_pesos_int4`)
+- `hw_ai_probe/inventory/backends/_medir_openvino.py` (`_int4`, `_pesos_int4`)
 - `hw_ai_probe/ia.py` (`tokens_llm`, `TAMANHOS_LLM_BILHOES`)
-- `testes/unidade/test_ia.py::test_o_chip_usa_a_melhor_banda_conferida_para_a_expectativa`
+- `tests/unit/test_ia.py::test_o_chip_usa_a_melhor_banda_conferida_para_a_expectativa`

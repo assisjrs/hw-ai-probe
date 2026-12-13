@@ -54,7 +54,7 @@ hw-ai-probe get capability                         # os TOPS e a banda que cada 
 hw-ai-probe run benchmark ai                       # mede cada chip (int8, fp16, banda) e dá o score do chip e da máquina (~1 min)
 hw-ai-probe get health --log runs.jsonl            # execuções com erro, travadas ou perdidas (get runs, logs run <nome>)
 ```
-O mesmo pela biblioteca: `from hw_ai_probe.inventario import levantar` (o inventário em dicionário), `from hw_ai_probe import
+O mesmo pela biblioteca: `from hw_ai_probe.inventory import levantar` (o inventário em dicionário), `from hw_ai_probe import
 benchmarks` (`memoria()`, `disco(pasta)`), `uso`, `uso_gpu` (o uso ao vivo), `sentinela` (vigiar um processo), `medidas` (o arquivo
 de medidas). `python -m hw_ai_probe` é o mesmo que `hw-ai-probe`.
 
@@ -77,8 +77,8 @@ O método inteiro está na Parte 2 (O score de IA).
 |---|---|
 | `hw_ai_probe/console.py` | o console genérico (verbo, recurso, formatos, erros com dica); genérico: quem usa a lib pode aproveitá-lo |
 | `hw_ai_probe/comandos.py` | os comandos do `hw-ai-probe` (cada um devolve o dado; o console formata) |
-| `hw_ai_probe/inventario/` | o inventário: `windows.py`, `linux.py`, `macos.py` (um coletor por sistema), `dxgi.py` e `dxcore.py` (Windows), `instrucoes.py` (instruções da CPU), `comum.py` (o que é comum e a configuração) |
-| `hw_ai_probe/inventario/backends/` | um plugin por backend de IA: `cuda`, `openvino`, `directml`, `vulkan`, `rocm`, `metal`; `_medir_cuda.py` e `_medir_openvino.py` são as medições de IA que rodam no Python do runtime |
+| `hw_ai_probe/inventory/` | o inventário: `windows.py`, `linux.py`, `macos.py` (um coletor por sistema), `dxgi.py` e `dxcore.py` (Windows), `instrucoes.py` (instruções da CPU), `comum.py` (o que é comum e a configuração) |
+| `hw_ai_probe/inventory/backends/` | um plugin por backend de IA: `cuda`, `openvino`, `directml`, `vulkan`, `rocm`, `metal`; `_medir_cuda.py` e `_medir_openvino.py` são as medições de IA que rodam no Python do runtime |
 | `hw_ai_probe/benchmarks.py` | os testes rápidos de memória e disco |
 | `hw_ai_probe/ia.py` | a capacidade de IA de cada chip (declarada e medida) e o score |
 | `hw_ai_probe/contrato.json`, `contrato.py` | o contrato das saídas (cada campo, tipo e null) e o validador |
@@ -86,7 +86,7 @@ O método inteiro está na Parte 2 (O score de IA).
 | `hw_ai_probe/sentinela.py` | a vigilância de execuções (log JSONL, batimento, saúde) |
 | `hw_ai_probe/medidas.py` | o arquivo de medidas (`measurements.json`) e as datas em UTC |
 | `hw_ai_probe/processos.py` | a árvore de processos (quem é filho de quem) |
-| `testes/` | os testes (pytest): `guardas/` (rodam primeiro), `unidade/`, `integracao/` |
+| `tests/` | os testes (pytest): `guards/` (rodam primeiro), `unit/`, `integration/` |
 | `SECURITY.md` | como relatar uma vulnerabilidade e o que quem avalia a segurança precisa saber da lib |
 | `CONTRIBUTING.md` | como contribuir: aponta para o `AGENTS.md`, os testes e o processo de commit, CHANGELOG e ADR |
 | `AGENTS.md` | as regras para quem muda o código (pessoa ou agente de IA); `CLAUDE.md`, `GEMINI.md` e `.github/copilot-instructions.md` só apontam para ele |
@@ -96,14 +96,14 @@ O método inteiro está na Parte 2 (O score de IA).
 
 ### Testes
 ```
-python -m pytest testes -q                 # tudo, nesta ordem: guardas, unidade, integração (~20 s)
-python -m pytest testes/guardas -q         # só as guardas (menos de 1 s)
+python -m pytest tests -q                 # tudo, nesta ordem: guardas, unidade, integração (~20 s)
+python -m pytest tests/guards -q         # só as guardas (menos de 1 s)
 ```
 | Pasta | O que tem |
 |---|---|
-| `testes/guardas/` | rodam primeiro: o pacote (versão, comandos, Python mínimo, avisos de terceiros de cada plugin), nada de rede, o contrato das saídas (nomes e tipos de cada campo), nenhuma marca no código do núcleo, os ADRs (números, status, referências), os gatilhos do CI e da publicação, a página do cpuid sem W+X |
-| `testes/unidade/` | a maior parte: cada função com dados falsos (sistema, registro, plugins), rápidos e iguais em qualquer máquina |
-| `testes/integracao/` | leem a máquina de verdade (inventário, contadores, memória, disco, pids); conferem só o formato e a conferência, porque o resultado varia por máquina |
+| `tests/guards/` | rodam primeiro: o pacote (versão, comandos, Python mínimo, avisos de terceiros de cada plugin), nada de rede, o contrato das saídas (nomes e tipos de cada campo), nenhuma marca no código do núcleo, os ADRs (números, status, referências), os gatilhos do CI e da publicação, a página do cpuid sem W+X |
+| `tests/unit/` | a maior parte: cada função com dados falsos (sistema, registro, plugins), rápidos e iguais em qualquer máquina |
+| `tests/integration/` | leem a máquina de verdade (inventário, contadores, memória, disco, pids); conferem só o formato e a conferência, porque o resultado varia por máquina |
 
 No GitHub, o CI (`.github/workflows/testes.yml`) roda a suíte no Windows e no Linux, no Python 3.10 (o mínimo) e no 3.13.
 

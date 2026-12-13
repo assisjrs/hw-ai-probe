@@ -11,7 +11,7 @@ térmica ACPI mais quente, quando existe); a temperatura e o clock das GPUs pelo
 /proc/stat, cpufreq e hwmon; cada GPU/NPU do inventário com o uso dos plugins. O uso por processo de uma GPU com CUDA: uso_gpu.ler_agora()."""
 import ctypes, functools, os, platform, re, time
 
-from hw_ai_probe.inventario import comum, dxcore as _dxcore, dxgi as _dxgi
+from hw_ai_probe.inventory import comum, dxcore as _dxcore, dxgi as _dxgi
 
 MB = 1048576
 INTEGRADA_MB = 512                     # como no inventário: menos memória dedicada que isso (com compartilhada) é integrada
@@ -169,7 +169,7 @@ VAZIO = {'utilization_pct': None, 'memory_used_mb': None, 'shared_memory_used_mb
 def dispositivos(adapt, adaptadores_dxgi, dxcore=None):
     """os adaptadores com o id genérico e o nome: as GPUs pelo DXGI (todas: os ids são os do inventário mesmo sem contador; o de
     software fica fora; integrada pelo DXCore), os NPUs pelo motor neural (o nome pelo DXCore)"""
-    from hw_ai_probe.inventario.windows import integrada
+    from hw_ai_probe.inventory.windows import integrada
     core = {(x.get('luid') or '').lower(): x for x in dxcore or []}
     por_luid = {(a.get('luid') or '').lower(): a for a in adaptadores_dxgi or [] if not a.get('software')}
     def dedicada(a): return 0 if integrada(a, core) else (a.get('dedicated_mb') or 0)
@@ -201,13 +201,13 @@ def _memoria():
     return {'memory_mb': kv.get('MemTotal', 0) // 1024 or None, 'memory_available_mb': kv.get('MemAvailable', 0) // 1024 or None}
 
 
-def _pelos_plugins(inventario, leituras, ler_sys=None):
+def _pelos_plugins(inventory, leituras, ler_sys=None):
     """fora do Windows, cada GPU e NPU do inventário com o uso que o plugin do backend dela leu (casando backend e
     índice); sem leitura, a linha aparece com o uso desconhecido (null): o dispositivo existe, o número é que falta"""
     ler_sys = ler_sys or _ler_do_sistema
     por = {(l['backend'], l['index']): l for l in leituras}
     out = []
-    for d in inventario.get('devices') or []:
+    for d in inventory.get('devices') or []:
         if d['type'] not in ('gpu', 'npu'): continue
         l = next((por[(b['name'], b.get('index'))] for b in d.get('backends') or [] if (b['name'], b.get('index')) in por), {})
         out.append({'device': d['id'], 'name': d['name'], 'utilization_pct': l.get('utilization_pct'), 'memory_used_mb': l.get('memory_used_mb'),
@@ -215,7 +215,7 @@ def _pelos_plugins(inventario, leituras, ler_sys=None):
                     'pcie_generation': None, 'pcie_lane_count': None})
         slot = (d.get('raw') or {}).get('pci_slot')
         if slot:
-            from hw_ai_probe.inventario import linux as _linux
+            from hw_ai_probe.inventory import linux as _linux
             ger, pistas = _linux.link_pcie(ler_sys, [f'sys/bus/pci/devices/{slot}'], 'current')
             out[-1].update(pcie_generation=ger, pcie_lane_count=pistas)
     return out
@@ -254,11 +254,11 @@ def _com_temperatura(linhas, leituras):
 def _inventario_do_processo():
     """fora do Windows o get usage precisa do inventário só para os ids; uma vez por processo (um monitor em laço
     não refaz os plugins a cada leitura; uma placa ligada depois aparece no próximo processo)"""
-    from hw_ai_probe import inventario as _inv
+    from hw_ai_probe import inventory as _inv
     return _inv.levantar()
 
 
-def ler(dxgi=None, sistema=None, dxcore=None, inventario=None, leituras=None, contadores=None, cpu=None, pcie=None, ler_sys=None, avisar=None):
+def ler(dxgi=None, sistema=None, dxcore=None, inventory=None, leituras=None, contadores=None, cpu=None, pcie=None, ler_sys=None, avisar=None):
     sistema = sistema or platform.system()
     from hw_ai_probe import uso_gpu
     m = _memoria(); total, livre = m.get('memory_mb'), m.get('memory_available_mb')
@@ -268,7 +268,7 @@ def ler(dxgi=None, sistema=None, dxcore=None, inventario=None, leituras=None, co
     lts = (leituras or uso_gpu.ler_dispositivos)()
     if sistema != 'Windows':
         c = (cpu or (cpu_linux if sistema == 'Linux' else (lambda: {})))()
-        return out + [_linha_cpu(c)] + _pelos_plugins((inventario or _inventario_do_processo)(), lts, ler_sys)
+        return out + [_linha_cpu(c)] + _pelos_plugins((inventory or _inventario_do_processo)(), lts, ler_sys)
     amostras = (contadores or contadores_pdh)() or []
     if not amostras and avisar:                                     # sem contadores (sandbox, serviço desligado), o uso sai null
         avisar({'source': 'pdh', 'problem': 'the performance counters gave no data: utilization of CPU, GPU and NPU is unknown (null)',
@@ -277,7 +277,7 @@ def ler(dxgi=None, sistema=None, dxcore=None, inventario=None, leituras=None, co
     except Exception: adaptadores_dxgi = []                     # noqa: BLE001
     try: core = (dxcore or _dxcore.listar)()
     except Exception: core = []                                 # noqa: BLE001
-    from hw_ai_probe.inventario import windows as _win
+    from hw_ai_probe.inventory import windows as _win
     try: links = (pcie or _win.links_pcie)() or {}
     except Exception: links = {}                                # noqa: BLE001 — sem o link, os outros números valem
     linhas = _com_link(dispositivos(adaptadores(amostras), adaptadores_dxgi, core), adaptadores_dxgi, links)

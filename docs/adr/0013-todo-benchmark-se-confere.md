@@ -28,6 +28,6 @@ devolve um resultado errado rápido. O número sai bonito e não quer dizer nada
 ## No código
 - `hw_ai_probe/benchmarks.py` (`memoria`, `disco`)
 - `hw_ai_probe/ia.py` (`_do_runtime`: só o que conferiu conta)
-- `testes/unidade/test_benchmarks.py::test_memoria_pega_copia_que_nao_aconteceu`
-- `testes/unidade/test_benchmarks.py::test_disco_pega_leitura_sem_cache_diferente_da_escrita_e_ainda_apaga`
-- `testes/unidade/test_ia.py::test_a_medida_que_nao_conferiu_nao_entra`
+- `tests/unit/test_benchmarks.py::test_memoria_pega_copia_que_nao_aconteceu`
+- `tests/unit/test_benchmarks.py::test_disco_pega_leitura_sem_cache_diferente_da_escrita_e_ainda_apaga`
+- `tests/unit/test_ia.py::test_a_medida_que_nao_conferiu_nao_entra`

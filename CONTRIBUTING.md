@@ -3,7 +3,7 @@
 As regras para mudar o código (para pessoas e para agentes de IA) estão todas no [AGENTS.md](AGENTS.md); leia antes de começar.
 Quando algo não estiver lá, pergunte na issue ou no PR em vez de adivinhar.
 
-**Testes.** Na raiz do repositório, `python -m pytest testes -q -p no:cacheprovider` roda tudo, nesta ordem: guardas, unidade e
+**Testes.** Na raiz do repositório, `python -m pytest tests -q -p no:cacheprovider` roda tudo, nesta ordem: guardas, unidade e
 integração. Todo código novo nasce de um teste que falha primeiro (TDD); leia o resultado antes de abrir o PR.
 
 **Commits.** Mensagens em português, dizendo tecnicamente o que mudou e por quê, depois de ler o resultado dos testes. Uma mudança

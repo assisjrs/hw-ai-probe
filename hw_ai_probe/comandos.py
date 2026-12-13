@@ -4,7 +4,7 @@ import json, os, sys
 
 from hw_ai_probe import benchmarks
 from hw_ai_probe.console import Erro
-from hw_ai_probe.inventario import comum
+from hw_ai_probe.inventory import comum
 
 COLUNAS = ('id', 'type', 'name', 'memory_mb', 'backends')
 CAMPOS_DISPOSITIVO = {
@@ -239,7 +239,7 @@ def registrar_config(con):
 
     @con.comando('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', opcoes=())
     def _backend_python(nomes, opcoes, resto):
-        from hw_ai_probe.inventario import backends
+        from hw_ai_probe.inventory import backends
         com_modulo = ', '.join(n for n, m in backends.descobrir() if getattr(m, 'MODULO', None))
         if len(nomes) != 2: raise Erro('missing backend or python', f'usage: {con.nome} set backend-python <backend> <python>  (backends: {com_modulo})')
         if not os.path.isfile(nomes[1]): raise Erro(f'python not found: {nomes[1]}', 'give the full path of python(.exe) inside the environment')

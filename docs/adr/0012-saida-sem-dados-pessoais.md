@@ -27,7 +27,7 @@ defeito, num log compartilhado ou numa conversa vazaria esses dados sem perceber
 - Os testes usam nomes fictícios e passam a pasta, o usuário e o computador por parâmetro, sem depender da máquina onde rodam.
 
 ## No código
-- `hw_ai_probe/inventario/comum.py` (`sanitizar`)
-- `testes/unidade/test_inv_comum.py::test_sanitizar_tira_pasta_do_usuario_usuario_e_computador`
-- `testes/unidade/test_inv_levantar.py::test_saida_sem_usuario_nem_computador`
-- `testes/unidade/test_regressoes_inventario_console.py::test_erro_do_console_nao_mostra_a_pasta_do_usuario`
+- `hw_ai_probe/inventory/comum.py` (`sanitizar`)
+- `tests/unit/test_inv_comum.py::test_sanitizar_tira_pasta_do_usuario_usuario_e_computador`
+- `tests/unit/test_inv_levantar.py::test_saida_sem_usuario_nem_computador`
+- `tests/unit/test_regressoes_inventario_console.py::test_erro_do_console_nao_mostra_a_pasta_do_usuario`

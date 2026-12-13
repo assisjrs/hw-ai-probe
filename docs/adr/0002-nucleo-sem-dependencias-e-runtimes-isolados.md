@@ -29,6 +29,6 @@ do script nem variáveis do usuário no caminho). Um runtime ausente faz o plugi
 Sem `-I`, a primeira medida pelo OpenVINO falhou: a pasta dos plugins sombreava o pacote `openvino`.
 
 ## No código
-- `hw_ai_probe/inventario/backends/` (um plugin por runtime; `_medir_*.py` são os scripts que rodam no outro Python)
-- `hw_ai_probe/inventario/comum.py` (`python_de`, a sonda com `-I`)
-- `testes/guardas/test_sem_rede.py` (`test_toda_sonda_em_outro_python_roda_isolada`: as sondas e os scripts de medida usam `-I`)
+- `hw_ai_probe/inventory/backends/` (um plugin por runtime; `_medir_*.py` são os scripts que rodam no outro Python)
+- `hw_ai_probe/inventory/comum.py` (`python_de`, a sonda com `-I`)
+- `tests/guards/test_sem_rede.py` (`test_toda_sonda_em_outro_python_roda_isolada`: as sondas e os scripts de medida usam `-I`)

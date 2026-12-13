@@ -34,4 +34,4 @@ memória. Um número que olha só um deles engana: TOPS altos com pouca memória
 
 ## No código
 - `hw_ai_probe/ia.py` (`REFERENCIA`, `eixo_memoria`, `score_chip`, `score_maquina`)
-- `testes/unidade/test_ia.py`
+- `tests/unit/test_ia.py`

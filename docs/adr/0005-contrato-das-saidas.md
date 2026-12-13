@@ -27,4 +27,4 @@ unidades implícitas e datas em fuso local levam a erro de leitura. Uma mudança
 
 ## No código
 - `hw_ai_probe/contrato.json`, `hw_ai_probe/contrato.py`
-- `testes/guardas/test_contrato.py`, `testes/integracao/test_contrato_real.py`
+- `tests/guards/test_contrato.py`, `tests/integration/test_contrato_real.py`

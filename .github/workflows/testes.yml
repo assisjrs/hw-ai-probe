@@ -1,5 +1,5 @@
 # Os testes da hw-ai-probe nos dois sistemas oficiais (Windows primeiro, Linux depois) e no Python mínimo do pyproject e num recente.
-# As guardas rodam primeiro (o conftest ordena: guardas, unidade, integração). Sem GPU nos runners: a integração confere só o formato.
+# As guardas rodam primeiro (o conftest ordena: guards, unit, integration). Sem GPU nos runners: a integração confere só o formato.
 name: testes
 
 on:
@@ -23,7 +23,7 @@ jobs:
       - name: Instalar a lib e o pytest
         run: python -m pip install . pytest
       - name: Guardas, unidade e integração
-        run: python -m pytest testes -q
+        run: python -m pytest tests -q
         env:
           PYTHONUTF8: '1'
 
@@ -61,6 +61,6 @@ jobs:
           assert 'site-packages' in str(raiz), raiz
           assert raiz.joinpath('contrato.json').is_file()
           for nome in ('_medir_openvino.py', '_medir_cuda.py'):
-              assert raiz.joinpath('inventario', 'backends', nome).is_file(), nome
+              assert raiz.joinpath('inventory', 'backends', nome).is_file(), nome
           print('pacote ok:', raiz)
           "

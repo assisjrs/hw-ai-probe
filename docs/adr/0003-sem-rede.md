@@ -26,4 +26,4 @@ A lib não importa módulos de rede nem abre conexões. Arquivos de teste e mode
   Isso se evita na revisão do código.
 
 ## No código
-- `testes/guardas/test_sem_rede.py` (`test_nenhum_modulo_da_lib_importa_rede`, `test_a_guarda_pega_import_de_rede`)
+- `tests/guards/test_sem_rede.py` (`test_nenhum_modulo_da_lib_importa_rede`, `test_a_guarda_pega_import_de_rede`)

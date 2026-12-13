@@ -176,13 +176,13 @@ class Console:
         try:
             dado, fmt, colunas, cabecalho = self._executa(argv)
         except Erro as e:
-            from hw_ai_probe.inventario.comum import sanitizar          # o erro também sem a pasta do usuário
+            from hw_ai_probe.inventory.comum import sanitizar          # o erro também sem a pasta do usuário
             e.mensagem, e.dica = sanitizar(e.mensagem), sanitizar(e.dica)
             if fmt == 'json': print(json.dumps({'error': e.mensagem, 'hint': e.dica}, ensure_ascii=False), file=saida)
             else: print(f'error: {e.mensagem}' + (f'\n  hint: {e.dica}' if e.dica else ''), file=erros)
             return 2
         except Exception as e:                                            # noqa: BLE001 — o console nunca cai sem dizer o quê
-            from hw_ai_probe.inventario.comum import sanitizar
+            from hw_ai_probe.inventory.comum import sanitizar
             msg = sanitizar(f'{type(e).__name__}: {e}')
             if fmt == 'json': print(json.dumps({'error': msg, 'hint': None}, ensure_ascii=False), file=saida)
             else: print(f'error: {msg}', file=erros)
