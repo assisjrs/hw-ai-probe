@@ -6,10 +6,13 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 
 ## [Não lançado]
 
+## [0.3.1] - 2026-12-13
+
 ### Adicionado
 - **Plugin do Claude Code:** o repositório é um marketplace (`.claude-plugin/marketplace.json`); `/plugin marketplace add
   assisjrs/hw-ai-probe` e `/plugin install hw-ai-probe@hw-ai-probe` instalam a skill. Ela passa a morar em
   `plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md`, onde o `gh skill install` e o `npx skills add` também a acham.
+- **README na página do PyPI:** selos do PyPI e do CI e a instalação como plugin do Claude Code (o pacote não muda).
 
 ## [0.3.0] - 2026-12-13
 
