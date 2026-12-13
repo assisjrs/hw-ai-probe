@@ -135,7 +135,8 @@ class Console:
         if target is None: raise Error(f'unknown resource: {resource}', f'list the resources with: {self.name} api-resources')
         cmds = [(v, r) for v, r in self._order if r == target or r.rstrip('s') == target.rstrip('s')]
         fields = {}
-        for v, r in cmds: fields.update(self._cmds[(v, r)]['fields'])
+        for v, r in cmds:                                   # the first command that defines a field keeps its meaning
+            for k, text in self._cmds[(v, r)]['fields'].items(): fields.setdefault(k, text)
         return {'resource': target, 'commands': [f'{v} {r}' for v, r in cmds], 'fields': fields}
 
     def completion(self, shell):

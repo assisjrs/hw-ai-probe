@@ -58,7 +58,7 @@ def test_openvino_from_its_catalog_without_the_zeros():
     raw_data = [{'device': 'GPU.0', 'gops': {'f16': 9216.0, 'f32': 4608.0, 'i8': 18432.0, 'u8': 18432.0}},
            {'device': 'GPU.1', 'gops': {'f16': 0.0, 'i8': 0.0}}, {'device': 'CPU', 'gops': None}]
     r = openvino.capability_of(raw_data)
-    assert r == [{'backend': 'openvino', 'device': 'GPU.0', 'declared_int8_tops': 18.4, 'declared_fp16_tops': 9.2,
+    assert r == [{'backend': 'openvino', 'device': 'GPU.0', 'declared_int8_tops': 18.43, 'declared_fp16_tops': 9.22,
                   'declared_memory_bandwidth_gb_s': None, 'declared_source': 'OpenVINO DEVICE_GOPS'}]
 
 
@@ -66,7 +66,7 @@ def test_declared_merges_the_sources_per_device():
     def plugins():
         return [{'backend': 'cuda', 'index': 0, 'declared_int8_tops': 98.8, 'declared_fp16_tops': 49.4, 'declared_memory_bandwidth_gb_s': 256.0,
                  'declared_source': 'driver'},
-                {'backend': 'openvino', 'device': 'GPU.0', 'declared_int8_tops': 18.4, 'declared_fp16_tops': 9.2,
+                {'backend': 'openvino', 'device': 'GPU.0', 'declared_int8_tops': 18.43, 'declared_fp16_tops': 9.22,
                  'declared_memory_bandwidth_gb_s': None, 'declared_source': 'OpenVINO DEVICE_GOPS'}]
     r = {x['device']: x for x in ai.declared(_inventory(), plugins=plugins)}
     assert r['gpu.0']['declared_int8_tops'] == 98.8 and r['gpu.0']['memory_mb'] == 8188
@@ -626,6 +626,56 @@ def test_the_measurement_scripts_pass_the_same_device_to_every_step(monkeypatch)
         monkeypatch.setattr(ov, step, lambda core, dev, *a, _e=step: calls.append((_e, dev)))
     ov.main('GPU.1', 0.01)
     assert calls == [('_compute', 'GPU.1'), ('_int4', 'GPU.1'), ('_bandwidth', 'GPU.1')]
+
+
+def test_a_chip_whose_runtime_cannot_measure_gets_that_runtime_hint():
+    """a card listed with a backend (cuda:0, from the driver tool) but no Python able to measure it must say what that runtime
+    needs (the measuring module), not a generic 'install an AI runtime'"""
+    inv = _inventory(); inv['devices'][3]['backends'] = [{'name': 'fake', 'index': 0}]
+    r = ai.measure(inv, None, ['npu.0'], meters={'fake': lambda ctx, target, seconds: None}, declared_from=lambda inv: [],
+                   measure_hints={'fake': 'install fakeml, then: hw-ai-probe set backend-python fake <that python>'})
+    assert r['devices'][0]['hint'] == 'install fakeml, then: hw-ai-probe set backend-python fake <that python>'
+
+
+def test_every_measuring_plugin_says_its_module_and_what_to_install():
+    """each plugin that measures declares the module its Python needs (MODULE, used by set backend-python and the search) and the
+    hint for when no Python has it (MEASURE_HINT, naming that backend in set backend-python)"""
+    from hw_ai_probe.inventory import backends
+    for name, mod in backends.discover():
+        if hasattr(mod, 'measure'):
+            assert getattr(mod, 'MODULE', None), name
+            assert f'set backend-python {name}' in getattr(mod, 'MEASURE_HINT', ''), name
+
+
+def test_an_old_nvidia_card_without_fp16_units_counts_its_fp32_rate():
+    """a Maxwell card (GeForce 930M: compute capability 5.0, 3 SMs at 941 MHz, 64-bit bus) has no fp16 or int8 units: fp16 runs at
+    the fp32 rate (128 FMA per SM per cycle), as a CPU without native fp16 does; int8 stays null. Small numbers keep two decimals
+    (one decimal would turn a small chip into 0.0)"""
+    from hw_ai_probe.inventory.backends import cuda
+    r = cuda.capability(None, attributes=lambda: {0: {16: 3, 13: 941000, 36: 900000, 37: 64, 75: 5, 76: 0}})[0]
+    assert r['declared_fp16_tops'] == 0.72 and r['declared_int8_tops'] is None
+    assert r['declared_memory_bandwidth_gb_s'] == pytest.approx(14.4)
+
+
+def test_the_benchmark_can_be_limited_to_one_runtime():
+    """a chip with two runtimes (cuda and openvino) can be measured by one of them only (--backend): a runtime that is unsafe on
+    that chip is never started"""
+    inv = _inventory(); inv['devices'][1]['backends'] = [{'name': 'cuda', 'index': 0}, {'name': 'openvino', 'device': 'GPU.1'}]
+    called = []
+    meter = lambda name: (lambda ctx, target, seconds: called.append(name))
+    ai.measure(inv, None, [inv['devices'][1]['id']], meters={'cuda': meter('cuda'), 'openvino': meter('openvino')},
+               declared_from=lambda inv: [], backends=['cuda'])
+    assert called == ['cuda']
+
+
+def test_a_chip_without_any_of_the_chosen_runtimes_is_left_out():
+    """with --backend cuda, a chip that only has openvino was not measured because it was excluded, not because its runtime is
+    missing: it must not come out as 'no AI runtime' with a hint to install what may already be there"""
+    inv = _inventory(); inv['devices'][1]['backends'] = [{'name': 'cuda', 'index': 0}]
+    inv['devices'][0]['backends'] = [{'name': 'openvino', 'device': 'CPU'}]
+    r = ai.measure(inv, None, [inv['devices'][0]['id'], inv['devices'][1]['id']], meters={'cuda': lambda c, t, s: None,
+                   'openvino': lambda c, t, s: None}, declared_from=lambda inv: [], measure_hints={}, backends=['cuda'])
+    assert [x['device'] for x in r['devices']] == [inv['devices'][1]['id']]
 
 
 def test_a_maxwell_card_has_its_declared_fp16_and_no_int8():

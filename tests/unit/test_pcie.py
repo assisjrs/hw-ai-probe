@@ -62,3 +62,12 @@ def test_get_usage_on_linux_reads_the_current_link_by_address():
     r = {x['device']: x for x in usage.read(system='Linux', inventory=lambda: {'devices': [card]}, readings=lambda: [], cpu=lambda: {},
                                          read_sys=files.get)}
     assert (r['gpu.0']['pcie_generation'], r['gpu.0']['pcie_lane_count']) == (1, 1)        # the card at idle, or in an x1 slot
+
+
+def test_linux_a_chip_without_a_pcie_link_has_no_lanes():
+    """an integrated GPU (Intel HD 520) reports 'Unknown' speed and 255 lanes in sysfs: 255 is the 'no link' value, not a width;
+    the lanes must be null, as the generation already is (a real link has 1, 2, 4, 8, 12, 16 or 32 lanes)"""
+    files = {'d/max_link_speed': 'Unknown\n', 'd/max_link_width': '255\n'}
+    assert linux.pcie_link(files.get, ['d'], 'max') == (None, None)
+    files = {'d/max_link_speed': '8.0 GT/s PCIe\n', 'd/max_link_width': '4\n'}
+    assert linux.pcie_link(files.get, ['d'], 'max') == (3, 4)

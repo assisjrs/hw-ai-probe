@@ -3,6 +3,9 @@ import ntpath, os, subprocess
 
 NAME = 'cuda'
 MEASURED_TYPES = ('gpu',)                 # run benchmark ai: the cards CUDA sees
+MODULE = 'torch'                  # the module that measures (the inventory only needs nvidia-smi)
+MEASURE_HINT = ('install PyTorch with CUDA in a Python environment (a build that still supports the card: e.g. pip install torch '
+                '--index-url https://download.pytorch.org/whl/cu126), then: hw-ai-probe set backend-python cuda <that python>')
 FIELDS = 'index,name,memory.total,driver_version,compute_cap'
 MIN_PRECISION = {'fp16': (5, 3), 'int8': (6, 1), 'bf16': (8, 0), 'fp8': (8, 9)}
 PRECISION_ORDER = ('fp32', 'fp16', 'bf16', 'int8', 'fp8')
@@ -117,6 +120,7 @@ def _driver_attributes():
 
 def capability(ctx, attributes=None):
     """the declared dense TOPS (SMs × clock × the per-SM rate of the architecture) and the bandwidth (2 × memory clock × bus)"""
+    from hw_ai_probe.ai import TOPS_DECIMALS
     out = []
     read_values = (attributes or _driver_attributes)() or {}
     # the driver numbers the fastest card first; nvidia-smi (the inventory index) numbers by PCI order
@@ -126,8 +130,8 @@ def capability(ctx, attributes=None):
         cycles = (a.get(ATTRIBUTES['sm']) or 0) * (a.get(ATTRIBUTES['clock_khz']) or 0) * 1e3 / 1e12
         mem, bus = a.get(ATTRIBUTES['memory_khz']), a.get(ATTRIBUTES['bus_bits'])
         out.append({'backend': NAME, 'index': i,
-                    'declared_int8_tops': round(cycles * rate[0], 1) if rate and rate[0] and cycles else None,
-                    'declared_fp16_tops': round(cycles * rate[1], 1) if rate and cycles else None,
+                    'declared_int8_tops': round(cycles * rate[0], TOPS_DECIMALS) if rate and rate[0] and cycles else None,
+                    'declared_fp16_tops': round(cycles * rate[1], TOPS_DECIMALS) if rate and cycles else None,
                     'declared_memory_bandwidth_gb_s': round(2 * mem * 1e3 * bus / 8 / 1e9, 1) if mem and bus else None,
                     'declared_source': f'driver: SM count × clock × the per-SM dense rate of compute capability {cc[0]}.{cc[1]}'})
     return out
@@ -135,7 +139,7 @@ def capability(ctx, attributes=None):
 
 def measure(ctx, target, seconds):
     """measures the card in the Python that has PyTorch with CUDA (_measure_cuda.py); without it, None (another backend tries, or the row says what to do)"""
-    py = ctx.python_for(NAME, 'torch', accepts=(TORCH_PROBE, lambda d: bool(d.get('cuda'))))
+    py = ctx.python_for(NAME, MODULE, accepts=(TORCH_PROBE, lambda d: bool(d.get('cuda'))))
     if not py: return None
     import json
     script = os.path.join(os.path.dirname(__file__), '_measure_cuda.py')

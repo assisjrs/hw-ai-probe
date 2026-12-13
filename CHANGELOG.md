@@ -6,7 +6,24 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 
 ## [Não lançado]
 
+### Adicionado
+- **`run benchmark ai --backend <runtime[,runtime]>`:** mede só com os runtimes pedidos. Com `run benchmark ai gpu.0 --backend cuda`,
+  uma placa que também aparece no OpenVINO é medida só pelo PyTorch, e o outro runtime nem começa. Um chip sem nenhum dos runtimes
+  pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
+
 ### Corrigido
+- **PCIe de um chip sem link (Linux):** uma GPU integrada que o sysfs descreve com `Unknown` e largura `255` (HD Graphics 520)
+  saía com `max_pcie_lane_count: 255`. Só vale uma largura real (1, 2, 4, 8, 12, 16 ou 32); o resto vira `null`, como a geração.
+- **Dica de um chip cujo runtime não mede:** uma placa que já lista um runtime (`cuda:0`, pelo `nvidia-smi`) mas sem Python que
+  meça recebe a dica desse runtime: instalar o PyTorch com CUDA (um build que ainda suporte a placa) e apontar
+  `set backend-python cuda <python>`. Cada runtime que mede declara o módulo e o que instalar.
+- **`set backend-python` confere o que recebe:** recusa um backend que não existe (antes, `xyz` era gravado e nunca usado) e um
+  Python que não tem o módulo do backend (`openvino`, `torch`, `onnxruntime`), dizendo o que instalar. O `cuda` passa a ser
+  aceito (o PyTorch dele também podia morar noutro ambiente).
+- **`explain runs`:** os campos de `logs run` sobrescreviam os de `get runs`, e saíam `status: end event only` e `error_class:
+  see explain runs`. Um campo mantém o significado do primeiro comando que o define, e o `error_class` dos eventos lista as classes.
+- **TOPS declarados com duas casas decimais:** o driver CUDA e o catálogo do OpenVINO arredondavam para uma casa, e um chip
+  pequeno virava 0,7 ou 0,0; agora todos usam duas, como a CPU (a GeForce 930M sai com 0,72 TOPS fp16).
 - **Banda declarada da RAM no Linux sem root:** os módulos de memória vinham só do `dmidecode`, que pede root, e a banda da
   CPU (e da GPU integrada e da NPU, que usam a RAM) saía `null`. Agora vêm da tabela DMI que o udev do systemd já lê e deixa
   legível para todos (`/run/udev/data/+dmi:id`, senão `udevadm info`); slot vazio fica de fora.

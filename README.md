@@ -319,8 +319,8 @@ Siga na ordem; a instalação precisa de rede (PyPI), a ferramenta depois não u
 | `get usage` | o uso agora (memória; CPU; cada GPU e NPU: motor mais ocupado e memória em uso; temperatura, clock e link PCIe) |
 | `run benchmark memory [--size-mb N] [--file f.json]` / `run benchmark disk --folder <pasta> [--size-mb N] [--file f.json]` | os testes rápidos, sempre conferidos; com `--file`, gravam o resultado; uma opção de outro benchmark é erro |
 | `get capability [id...]` | a capacidade de IA declarada de cada chip (TOPS int8 e fp16, banda, memória para IA; rápido) |
-| `run benchmark ai [id...] [--seconds N] [--file f.json]` | a capacidade medida de cada chip e o score do chip e da máquina (pesado: aquece todos os chips) |
-| `get config` / `set backend-python <backend> <python>` / `set python-search <pasta...> [--add]` | onde mora o Python de cada backend |
+| `run benchmark ai [id...] [--backend <runtime[,runtime]>] [--seconds N] [--file f.json]` | a capacidade medida de cada chip e o score do chip e da máquina (pesado: aquece todos os chips, um de cada vez); `--backend cuda` mede só com esse runtime |
+| `get config` / `set backend-python <backend> <python>` / `set python-search <pasta...> [--add]` | onde mora o Python de cada backend (`set backend-python` só aceita um backend que usa um módulo Python, `cuda`, `directml` ou `openvino`, e um Python que tenha esse módulo) |
 | `get skill [--file <caminho>]` | a skill para agentes (o SKILL.md que vai no pacote); com `--file`, grava onde você mandar |
 | `get runs --log f.jsonl` / `get health --log f.jsonl` / `logs run <nome> --log f.jsonl [--follow]` | as execuções vigiadas |
 
@@ -363,7 +363,7 @@ Um backend aparece em `backends` do dispositivo quando o que ele exige está ins
 
 | Backend | Aparece com | Mede a IA (`run benchmark ai`) com |
 |---|---|---|
-| `cuda` (NVIDIA) | o driver da NVIDIA (traz o `nvidia-smi`); o PyTorch **não** é preciso para aparecer | PyTorch com CUDA |
+| `cuda` (NVIDIA) | o driver da NVIDIA (traz o `nvidia-smi`); o PyTorch **não** é preciso para aparecer | PyTorch com CUDA (uma placa antiga pede um build que ainda a suporte: a Maxwell, `sm_50`, roda no `cu126`) |
 | `openvino` (CPU, GPU e NPU Intel) | o módulo `openvino` | o próprio OpenVINO |
 | `directml` (GPUs no Windows) | `onnxruntime` com o `DmlExecutionProvider` | — (só inventário) |
 | `vulkan` | o `vulkaninfo` (Vulkan SDK ou driver) | — |

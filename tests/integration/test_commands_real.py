@@ -85,7 +85,9 @@ def test_the_builtins_and_explain_of_every_resource(inv, place, capsys):
         assert code == 0 and json.loads(out)['fields'], f'explain {resource}: exit {code}\n{err}'
 
 
-def test_the_settings_are_written_where_the_configuration_points(inv, place, capsys):
+def test_the_settings_are_written_where_the_configuration_points(inv, place, capsys, monkeypatch):
+    from hw_ai_probe.inventory import common          # where it writes, not whether this Python has openvino (a unit test covers that)
+    monkeypatch.setattr(common, 'python_has_module', lambda python, module: True)
     for argv in (['set', 'python-search', place['tmp']], ['set', 'python-search', place['disk'], '--add'],
                  ['set', 'backend-python', 'openvino', sys.executable]):
         code, _, err = _run(inv, capsys, argv)

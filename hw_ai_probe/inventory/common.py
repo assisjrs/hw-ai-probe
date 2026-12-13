@@ -39,6 +39,13 @@ PYTHON_EXECUTABLES = ('Scripts/python.exe', 'bin/python')
 PROBE_TIMEOUT_S = 30
 
 
+def python_has_module(python, module):
+    """True when that Python finds the module (the same probe as the search, run with -I); False when it does not or cannot run"""
+    try: found = json.loads((_default_run_cmd([python, '-I', '-c', PROBE, module], PROBE_TIMEOUT_S) or '').strip().splitlines()[-1])
+    except (ValueError, IndexError): return False
+    return bool(isinstance(found, dict) and found.get(module))
+
+
 def probed_modules():
     """the Python modules the backend plugins use (the MODULE constant of each one): all in a single probe"""
     from hw_ai_probe.inventory import backends
