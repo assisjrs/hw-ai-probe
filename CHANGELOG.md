@@ -6,6 +6,8 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 
 ## [Não lançado]
 
+## [0.3.0] - 2026-12-13
+
 ### Adicionado
 - **`get skill [--file <caminho>]`:** a skill para agentes vai no pacote; o comando mostra o texto (em `-o json`: `name`,
   `description`, `content`) ou grava onde você mandar, sem rede. No repositório, a skill fica em `skills/hw-ai-probe/SKILL.md`,

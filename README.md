@@ -9,9 +9,10 @@
 
 Inventário unificado de **CPU, GPUs, NPUs, memória e discos**, uso ao vivo, expectativa real de **tokens/s para LLMs (3B a 70B)**, benchmarks sintéticos **auto-conferidos** e vigilância de execuções longas — em tabela limpa no terminal, API Python ou JSON contratual.
 
+- **Pronto para trabalhar com agentes de IA:** CLI autodescritiva (`api-resources -o json`, `explain`), saída sanitizada (sem nome de usuário, máquina ou pasta pessoal) e sem precisar subir servidor MCP nem daemon.
+- **Economize Tokens:** Com essa ferramenta seu agente tem todas as informações necessárias e não precisa gastar tokens cruzando os dados e/ou buscando as informações via chamadas externas.
 - **Zero dependências no núcleo e 100% offline:** só biblioteca padrão Python (≥ 3.10); sonda CUDA e OpenVINO nos ambientes Python que você já tem, sem instalar nem baixar nada.
 - **Números que se provam:** toda medida passa por conferência automática (`sha256` ou referência na CPU); avisa se o notebook está na bateria, se a GPU caiu em PCIe lento ou se o sandbox bloqueou leituras do sistema.
-- **Pronto para trabalhar com agentes de IA:** CLI autodescritiva (`api-resources -o json`, `explain`), saída sanitizada (sem nome de usuário, máquina ou pasta pessoal) e sem precisar subir servidor MCP nem daemon.
 
 ![Inventário e uso ao vivo com hw-ai-probe](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/docs/img/overview.png)
 
@@ -41,22 +42,30 @@ Inventário unificado de **CPU, GPUs, NPUs, memória e discos**, uso ao vivo, ex
 
 ### 1. Instalar
 
-Requer **Python 3.10 ou mais novo**. Os comandos `hw-ai-probe` (completo, ideal para scripts e agentes) e `hw` (atalho curto para o terminal) fazem exatamente a mesma coisa.
+Requer **Python 3.10 ou mais novo**. O jeito recomendado é o [uv](https://docs.astral.sh/uv/getting-started/installation/) (ou o [pipx](https://pipx.pypa.io/)): ele instala a ferramenta num ambiente só dela e põe os dois comandos no `PATH` — `hw-ai-probe` (o nome completo, para scripts e agentes) e `hw` (o atalho do dia a dia). Se `hw` já for outro programa na sua máquina, use `hw-ai-probe`.
 
-```bash
-# Do PyPI (após a primeira publicação) — uv/pipx isolam a CLI e colocam 'hw' no PATH
-uv tool install hw-ai-probe                # ou: pipx install hw-ai-probe
-pip install hw-ai-probe                    # ou direto no ambiente Python atual
-
-# Direto do GitHub (sem precisar clonar)
-uv tool install "git+https://github.com/assisjrs/hw-ai-probe.git"
-pip install "git+https://github.com/assisjrs/hw-ai-probe.git"
-
-# De um clone local, em modo editável
-pip install -e <pasta do hw-ai-probe>
-
-hw version
+**Windows (PowerShell):**
+```powershell
+uv tool install hw-ai-probe
+uv tool update-shell          # só na primeira vez: põe a pasta das ferramentas no PATH (abra um terminal novo depois)
+hw-ai-probe version
 ```
+
+**Linux:**
+```bash
+uv tool install hw-ai-probe
+uv tool update-shell          # só na primeira vez: põe ~/.local/bin no PATH (abra um terminal novo depois)
+hw-ai-probe version
+```
+
+| Outra forma | Comando |
+|---|---|
+| Sem o uv | `pipx install hw-ai-probe` e, na primeira vez, `pipx ensurepath` |
+| Dentro de um ambiente Python seu (venv) | `python -m pip install hw-ai-probe` (no Linux, fora de um venv o pip recusa: PEP 668) |
+| A versão em desenvolvimento, do GitHub (precisa do `git`) | `uv tool install "git+https://github.com/assisjrs/hw-ai-probe.git"` |
+| De um clone, editável | `python -m pip install -e <pasta do clone>` |
+| Fixar a série atual (a 0.x pode mudar entre versões menores) | `uv tool install "hw-ai-probe>=0.3,<0.4"` |
+| Atualizar / remover | `uv tool upgrade hw-ai-probe` / `uv tool uninstall hw-ai-probe` |
 
 **Status:** alfa (0.x) — a linha de comando e o contrato JSON ainda podem mudar até a 1.0; toda mudança sai no [CHANGELOG.md](https://github.com/assisjrs/hw-ai-probe/blob/main/CHANGELOG.md).
 
@@ -94,7 +103,9 @@ hw run benchmark disk --folder <pasta>            # MB/s de escrita/leitura sem 
 
 ![Capacidade declarada, TOPS medidos e score de IA](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/docs/img/benchmark-ai.png)
 
-### Autocompletar no terminal (Tab)
+### Autocompletar no terminal (Tab, opcional)
+
+Altera o perfil do seu shell; faça só se quiser.
 
 ```powershell
 # PowerShell (adicione ao $PROFILE para manter sempre ativo)
@@ -249,6 +260,26 @@ python -m pip wheel . --no-deps -w dist      # gera dist/hw_ai_probe-<versão>-p
 ---
 
 ## Parte 2 — para agentes de IA
+
+### Instalar e verificar
+Siga na ordem; a instalação precisa de rede (PyPI), a ferramenta depois não usa.
+
+1. **Já está instalado?** `hw-ai-probe version` respondendo com código 0 e versão 0.3 ou mais nova: pule para o passo 4 (mais antiga: `uv tool upgrade hw-ai-probe`; o `get skill` existe desde a 0.3).
+2. **Pré-requisitos:** Python 3.10 ou mais novo (`python --version`; no Linux, `python3 --version`) e o `uv` (`uv --version`) ou o `pipx` (`pipx --version`). Se não houver nenhum dos dois, ou o Python for mais antigo, pergunte ao usuário antes de instalar qualquer coisa (sem um Python adequado, o `uv` baixa um sozinho: isso também é instalar Python). Nunca use `pip install` no Python do sistema.
+3. **Instalar** (o mesmo comando no Windows e no Linux):
+   ```
+   uv tool install hw-ai-probe
+   ```
+   Sem o uv: `pipx install hw-ai-probe`. Se `hw-ai-probe` não for achado logo depois, chame pelo caminho completo ou, avisando o usuário (muda o PATH dele), rode `uv tool update-shell` (ou `pipx ensurepath`) e abra um terminal novo. Caminho completo: `~/.local/bin/hw-ai-probe` no Linux e `$HOME\.local\bin\hw-ai-probe.exe` no Windows.
+4. **Verificar** (leve, não aquece nada): `hw-ai-probe version` (código 0) e `hw-ai-probe get devices -o json` (JSON válido). `warnings` preenchido não é falha: é retrato parcial (comum em sandbox). Não use `run benchmark ai` como teste de instalação.
+5. **Instalar a skill:** `hw-ai-probe get skill --file "<destino>"` grava a skill da versão instalada; cria as pastas que faltarem e sobrescreve o arquivo (se ele já existir, pergunte antes: pode ter sido editado). Use sempre `hw-ai-probe`, não `hw`, que pode ser outro programa.
+   - Claude Code, para todos os projetos (o padrão, se o usuário não disser): Windows `"$HOME\.claude\skills\hw-ai-probe\SKILL.md"`, Linux `~/.claude/skills/hw-ai-probe/SKILL.md`;
+   - Claude Code, só neste projeto: `.claude/skills/hw-ai-probe/SKILL.md` a partir da raiz do projeto;
+   - outras ferramentas: a pasta de skills de cada uma (`gh skill install assisjrs/hw-ai-probe hw-ai-probe --agent <ferramenta>` já sabe o caminho de muitas).
+
+   Se a ferramenta não enxergar a skill na hora, abra uma sessão nova.
+6. **Pergunte antes de:** editar o perfil do shell (autocompletar), gravar a configuração da lib (`set python-search`, `set backend-python`: `~/.hw-ai-probe/config.json`), rodar `run benchmark ai` (aquece todos os chips por ~1 min) e instalar Python, uv, pipx, PyTorch ou OpenVINO.
+7. **Fora do suporte oficial** (macOS, ARM, 32 bits): avise o usuário antes de seguir.
 
 ### Como falar com a lib
 - Forma: `hw-ai-probe <verbo> <recurso> [nome...] [--opção valor | --flag] [-o table|wide|json] [--no-headers] [-- comando...]`.
