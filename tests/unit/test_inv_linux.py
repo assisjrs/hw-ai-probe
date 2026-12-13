@@ -84,6 +84,7 @@ def test_flag_map_and_precisions():
     assert instructions.from_flags('fpu pni avx2 asimd'.split()) == ['sse3', 'avx2', 'neon']
     assert instructions.cpu_precisions(['avx2']) == ['fp32', 'int8'] and instructions.cpu_precisions([]) == ['fp32']
     assert instructions.cpu_precisions(['amx_bf16', 'amx_int8']) == ['fp32', 'bf16', 'int8']
+    assert instructions.cpu_precisions(['avx512_fp16', 'avx2']) == ['fp32', 'fp16', 'int8']   # fp16 computed natively
 
 
 def test_hybrid_cpu_from_sysfs(tmp_path):
@@ -102,3 +103,50 @@ def test_hybrid_cpu_counts_the_low_power_cores(tmp_path):
     writes(r, 'sys/devices/cpu_core/cpus', '0-1\n'); writes(r, 'sys/devices/cpu_atom/cpus', '2-3\n'); writes(r, 'sys/devices/cpu_lowpower/cpus', '4-5\n')
     raw = linux.collect(build_fake_linux(tmp_path))['devices'][0]['raw']
     assert (raw['performance_core_count'], raw['efficient_core_count']) == (2, 4)
+
+
+# ---------------- a server CPU in a virtual machine (measured on one: 4 vCPUs, AMX, a 504 MB L3, no cpufreq) ----------------
+SERVER_FLAGS = ('fpu sse sse2 pni ssse3 fma sse4_1 sse4_2 avx f16c avx2 bmi2 hypervisor avx512f avx512_vnni avx512_bf16 avx_vnni '
+                'amx_bf16 avx512_fp16 amx_tile amx_int8')
+
+
+def build_fake_vm(tmp_path, name='Fake Server CPU @ 2.30GHz', mhz='2300.000', flags=SERVER_FLAGS):
+    """the tree of a VM: the hypervisor flag, no cpu0/cpufreq (no base_frequency), the host L3 seen whole"""
+    r = str(tmp_path)
+    block = f'model name\t: {name}\nvendor_id\t: FakeVendor\ncpu family\t: 6\nmodel\t\t: 173\nstepping\t: 1\ncpu MHz\t\t: {mhz}\ncpu cores\t: 4\nflags\t\t: {flags}\n'
+    writes(r, 'proc/cpuinfo', '\n'.join(f'processor\t: {i}\n{block}' for i in range(4)))
+    writes(r, 'proc/meminfo', 'MemTotal:       16473228 kB\n')
+    for index, size in (('index0', '48K'), ('index2', '2048K'), ('index3', '516096K')):
+        writes(r, f'sys/devices/system/cpu/cpu0/cache/{index}/size', size + '\n')
+    return common.Ctx(system='Linux', root=r, run_cmd=lambda cmd, timeout=60: None, find=lambda n: None)
+
+
+def test_a_server_cpu_in_a_vm_is_described_whole(tmp_path):
+    """a VM has no cpufreq: the base clock was null, so the declared TOPS too; the CPU computes fp16 natively (avx512_fp16) and the
+    precisions did not say so. The base clock comes from the '@ 2.30GHz' of the name; the huge L3 of the host is kept"""
+    from hw_ai_probe import ai
+    cpu = linux.collect(build_fake_vm(tmp_path))['devices'][0]
+    assert cpu['raw'] == {'core_count': 4, 'thread_count': 4, 'base_clock_mhz': 2300, 'cache_mb': 504.0}
+    assert cpu['precisions'] == ['fp32', 'fp16', 'bf16', 'int8']
+    for i in ('amx_int8', 'amx_bf16', 'amx_tile', 'avx512_fp16', 'avx512_bf16', 'avx512_vnni', 'avx_vnni'): assert i in cpu['instructions']
+    declared = ai.declared_cpu(cpu)                                         # 4 cores x 2.3 GHz x 2048 (amx_int8) and 1024 (amx_bf16) per cycle
+    assert (declared['declared_int8_tops'], declared['declared_fp16_tops']) == (18.84, 9.42)
+
+
+def test_a_vm_without_the_clock_in_the_name_uses_its_fixed_cpu_mhz(tmp_path):
+    """some names carry no clock; inside a hypervisor the 'cpu MHz' of cpuinfo is the fixed nominal clock the host gives"""
+    cpu = linux.collect(build_fake_vm(tmp_path, name='Fake Server CPU 96-Core Processor', mhz='2445.406'))['devices'][0]
+    assert cpu['raw']['base_clock_mhz'] == 2445
+
+
+def test_outside_a_vm_the_current_cpu_mhz_is_not_the_base_clock(tmp_path):
+    """on a real machine 'cpu MHz' is the clock of the moment (turbo or idle): without cpufreq and without the name, null"""
+    flags = SERVER_FLAGS.replace(' hypervisor', '')
+    cpu = linux.collect(build_fake_vm(tmp_path, name='Fake Server CPU 96-Core Processor', mhz='3712.120', flags=flags))['devices'][0]
+    assert cpu['raw']['base_clock_mhz'] is None
+
+
+def test_cpufreq_base_frequency_comes_first(tmp_path):
+    ctx = build_fake_vm(tmp_path)
+    writes(str(tmp_path), 'sys/devices/system/cpu/cpu0/cpufreq/base_frequency', '2100000\n')
+    assert linux.collect(ctx)['devices'][0]['raw']['base_clock_mhz'] == 2100

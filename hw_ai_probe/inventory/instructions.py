@@ -20,6 +20,7 @@ FLAGS_NUMPY = {'MMX': 'mmx', 'SSE': 'sse', 'SSE2': 'sse2', 'SSE3': 'sse3', 'SSSE
                'ASIMD': 'neon', 'ASIMDDP': 'dotprod', 'SVE': 'sve'}
 _INT8 = {'avx2', 'avx_vnni', 'avx512_vnni', 'amx_int8', 'neon', 'dotprod'}
 _BF16 = {'avx512_bf16', 'amx_bf16'}
+_FP16 = {'avx512_fp16'}          # fp16 arithmetic in the vector unit (F16C only converts)
 
 
 def from_flags(flags):
@@ -131,4 +132,4 @@ def from_windows():
 
 def cpu_precisions(instruction_flags):
     s = set(instruction_flags)
-    return ['fp32'] + (['bf16'] if s & _BF16 else []) + (['int8'] if s & _INT8 else [])
+    return ['fp32'] + (['fp16'] if s & _FP16 else []) + (['bf16'] if s & _BF16 else []) + (['int8'] if s & _INT8 else [])
