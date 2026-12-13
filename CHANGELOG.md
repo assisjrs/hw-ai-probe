@@ -6,6 +6,11 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 
 ## [Não lançado]
 
+### Adicionado
+- **Plugin do Claude Code:** o repositório é um marketplace (`.claude-plugin/marketplace.json`); `/plugin marketplace add
+  assisjrs/hw-ai-probe` e `/plugin install hw-ai-probe@hw-ai-probe` instalam a skill. Ela passa a morar em
+  `plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md`, onde o `gh skill install` e o `npx skills add` também a acham.
+
 ## [0.3.0] - 2026-12-13
 
 ### Adicionado

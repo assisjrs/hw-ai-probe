@@ -1,0 +1,17 @@
+{
+  "name": "hw-ai-probe",
+  "description": "hw-ai-probe for Claude Code: the agent skill to read a machine's AI hardware (devices, live usage, declared and measured TOPS, memory bandwidth, tokens/s ceilings) through the hw-ai-probe command line.",
+  "owner": {
+    "name": "assisjrs",
+    "url": "https://github.com/assisjrs"
+  },
+  "plugins": [
+    {
+      "name": "hw-ai-probe",
+      "source": "./plugins/hw-ai-probe",
+      "description": "Agent skill for hw-ai-probe: what a machine has for AI, what is busy now, how much AI each chip really delivers, and whether a long run is stalled. Needs the hw-ai-probe command (uv tool install hw-ai-probe).",
+      "category": "development",
+      "tags": ["hardware", "ai", "gpu", "npu", "benchmark", "inventory"]
+    }
+  ]
+}

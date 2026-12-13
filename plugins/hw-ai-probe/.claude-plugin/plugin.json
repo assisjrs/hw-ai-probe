@@ -1,0 +1,12 @@
+{
+  "name": "hw-ai-probe",
+  "description": "Agent skill for hw-ai-probe: vendor-agnostic AI hardware inventory, live usage, declared and measured AI capability per chip, and run watchdogs, as JSON. Needs the hw-ai-probe command (uv tool install hw-ai-probe).",
+  "author": {
+    "name": "assisjrs",
+    "url": "https://github.com/assisjrs"
+  },
+  "homepage": "https://github.com/assisjrs/hw-ai-probe",
+  "repository": "https://github.com/assisjrs/hw-ai-probe",
+  "license": "MIT",
+  "keywords": ["hardware", "ai", "gpu", "npu", "benchmark", "inventory"]
+}

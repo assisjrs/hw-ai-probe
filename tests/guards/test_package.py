@@ -87,15 +87,43 @@ def test_the_commands_are_the_full_name_and_the_short_alias():
                                                                           'hw': 'hw_ai_probe.__main__:main'}
 
 
+SKILL_PATH = 'plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md'
+
+
 def test_the_published_skill_is_the_packaged_one():
-    """the package ships hw_ai_probe/agent_skill.md (get skill reads it); tools that install skills from GitHub (gh skill, npx skills)
-    read skills/<name>/SKILL.md, the Agent Skills layout, and copy only that folder: the two must be the same file, so an edit to
-    only one of them breaks here. A SKILL.md at the root would make those tools copy the whole repository as the skill"""
-    published = _text('skills/hw-ai-probe/SKILL.md'); packaged = _text('hw_ai_probe/agent_skill.md')
-    assert published == packaged, 'skills/hw-ai-probe/SKILL.md and hw_ai_probe/agent_skill.md differ: copy the edited one over the other'
+    """the package ships hw_ai_probe/agent_skill.md (get skill reads it); the repository publishes the same skill inside the Claude
+    Code plugin, at plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md, which gh skill and npx skills also find (the Agent Skills layout,
+    nested under a prefix). The two must be the same file. Only one discoverable SKILL.md, or the tools copy the wrong folder"""
+    assert _text(SKILL_PATH) == _text('hw_ai_probe/agent_skill.md'), f'{SKILL_PATH} and hw_ai_probe/agent_skill.md differ: copy the edited one over the other'
     import subprocess
     files = subprocess.run(['git', '-C', ROOT, 'ls-files', '-co', '--exclude-standard'], capture_output=True, text=True).stdout.split('\n')
     skills = sorted(f for f in files if os.path.basename(f).lower() == 'skill.md')
-    assert skills in ([], ['skills/hw-ai-probe/SKILL.md']), f'one discoverable SKILL.md only, or the tools copy the wrong folder: {skills}'
+    assert skills in ([], [SKILL_PATH]), f'one discoverable SKILL.md only, or the tools copy the wrong folder: {skills}'
     data = re.search(r'^\[tool\.setuptools\.package-data\]\s*$(.*?)(?=^\[|\Z)', _text('pyproject.toml'), re.M | re.S).group(1)
     assert '"agent_skill.md"' in data, 'pyproject package-data must ship hw_ai_probe/agent_skill.md'
+
+
+def test_the_claude_code_marketplace_installs_only_the_plugin_folder():
+    """/plugin marketplace add assisjrs/hw-ai-probe and /plugin install hw-ai-probe@hw-ai-probe: the marketplace and the plugin
+    names match (a mismatch fails as 'Plugin not found'), the source is the plugin folder (a source at the root would copy the
+    whole repository into the plugin cache) and the skill sits where Claude Code scans (<plugin>/skills/<name>/SKILL.md)"""
+    import json
+    market = json.loads(_text('.claude-plugin/marketplace.json'))
+    assert market['name'] == 'hw-ai-probe' and market['owner'].get('name') and market.get('description')
+    [entry] = market['plugins']
+    assert entry['name'] == 'hw-ai-probe' and entry['source'] == './plugins/hw-ai-probe'
+    plugin = json.loads(_text('plugins/hw-ai-probe/.claude-plugin/plugin.json'))
+    assert plugin['name'] == entry['name'] and plugin.get('description') and 'version' not in plugin   # no version: tracks the commit
+    assert os.path.exists(os.path.join(ROOT, *SKILL_PATH.split('/')))
+    front = dict(re.findall(r'^(name|description):\s*(.+)$', _text(SKILL_PATH).split('---')[1], re.M))
+    assert front['name'] == 'hw-ai-probe' and len(front['description']) <= 1024
+
+
+def test_npx_skills_is_pointed_at_the_plugin_skills():
+    """npx skills add looks in skills/ and in tool folders, and in a marketplace only at skills declared there; skills.sh.json
+    points it at the plugin's skills folder, so it does not depend on its fallback recursive search (Claude Code ignores the file)"""
+    import json
+    paths = json.loads(_text('skills.sh.json'))['paths']
+    assert './plugins/hw-ai-probe/skills' in paths
+    assert os.path.exists(os.path.join(ROOT, 'plugins', 'hw-ai-probe', 'skills', 'hw-ai-probe', 'SKILL.md'))
+
