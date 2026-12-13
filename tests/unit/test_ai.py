@@ -387,6 +387,19 @@ def test_the_machine_has_the_measured_and_declared_tops_summed():
     assert (m['declared_total_int8_tops'], m['declared_total_fp16_tops']) == (113.3, 50.9)
 
 
+def test_a_chip_without_a_runtime_says_why_in_the_table_and_what_to_install():
+    """a CPU without any AI runtime came out of 'run benchmark ai' as a row of '-' with checked False: the reason was only in -o json,
+    and its hint sent the reader to the hint of 'get devices', which is empty for a CPU. The table shows problem and hint, and the hint
+    names the runtimes that measure that type of chip and how to point the library to one"""
+    from hw_ai_probe import commands, console
+    cpu = common.new_device('cpu', id='cpu.0', name='Fake CPU')
+    r = ai.measure({'devices': [cpu], 'memory': {'memory_mb': 16000}}, None, meters={}, declared_from=lambda inv: [], power_source_fn=lambda: None)
+    hint = r['devices'][0]['hint']
+    assert 'openvino' in hint and 'cuda' not in hint and 'set backend-python' in hint     # CUDA does not measure a CPU
+    shown = console.key_value(r, columns=commands.AI_COLUMNS)
+    assert 'no AI runtime that can measure this device' in shown and 'set backend-python' in shown
+
+
 # ---------------- bandwidth at several sizes, above the cache ----------------
 def test_the_bandwidth_sizes_stay_above_the_cache():
     """depending on the card, 512 MB can be too much or too little, or there may be some cache: several sizes, all of them at least

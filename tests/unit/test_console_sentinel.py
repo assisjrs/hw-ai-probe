@@ -61,3 +61,11 @@ def test_logs_run_follow_also_removes_the_user_folder(capsys, tmp_path):
     except FileNotFoundError: pass
     exit_code = console(collect=lambda: {}).run(['logs', 'run', 'b', '--log', path, '--follow']); out = capsys.readouterr().out
     assert exit_code == 0 and 'secret' in out and home_dir.lower() not in out.lower() and home_dir.replace('\\', '\\\\').lower() not in out.lower()
+
+
+@pytest.mark.parametrize('argv', [('get', 'runs'), ('get', 'health'), ('logs', 'run', 'job-1')])
+def test_a_log_that_does_not_exist_is_an_error(tmp_path, capsys, argv):
+    """a wrong --log path answered 'healthy: True' with zero runs: it looked fine. It is an error that says what to check"""
+    missing = str(tmp_path / 'nothing.jsonl')
+    e = _json(capsys, *argv, '--log', missing, code=2)
+    assert e['error'].startswith('log not found') and '--log' in e['hint']

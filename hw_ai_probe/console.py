@@ -34,11 +34,17 @@ def _item(x):
     return _text(x)
 
 
+def _cell(v):
+    """a table cell is one line: the lines of a value with several (a traceback) join with ' | ' (-o json keeps the text as it is)"""
+    t = _text(v)
+    return ' | '.join(l.strip() for l in t.splitlines() if l.strip()) if '\n' in t else t
+
+
 def table(rows, columns=None, header_row=True):
     """columns: the ones the table shows (None = all, as in -o wide); header_row=False for scripts (--no-headers)"""
     if not rows: return '(nothing)'
     cols = [c for c in (columns or list(dict.fromkeys(k for l in rows for k in l)))]
-    cells = ([[c.upper() for c in cols]] if header_row else []) + [[_text(l.get(c)) for c in cols] for l in rows]
+    cells = ([[c.upper() for c in cols]] if header_row else []) + [[_cell(l.get(c)) for c in cols] for l in rows]
     widths = [max(len(r[i]) for r in cells) for i in range(len(cols))]
     return '\n'.join('   '.join(r[i].ljust(widths[i]) for i in range(len(cols))).rstrip() for r in cells)
 
