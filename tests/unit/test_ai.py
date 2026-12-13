@@ -626,3 +626,14 @@ def test_the_measurement_scripts_pass_the_same_device_to_every_step(monkeypatch)
         monkeypatch.setattr(ov, step, lambda core, dev, *a, _e=step: calls.append((_e, dev)))
     ov.main('GPU.1', 0.01)
     assert calls == [('_compute', 'GPU.1'), ('_int4', 'GPU.1'), ('_bandwidth', 'GPU.1')]
+
+
+def test_a_maxwell_card_has_its_declared_fp16_and_no_int8():
+    """the GeForce 930M (compute capability 5.0, 3 SMs) came out with no declared TOPS: Maxwell has no fast fp16 nor int8 dot
+    product, so its fp16 runs as fp32 (the core rate) and the int8 stays unknown"""
+    from hw_ai_probe.inventory.backends import cuda
+    m930 = cuda.capability(None, attributes=lambda: {0: {16: 3, 13: 941000, 36: 900000, 37: 64, 75: 5, 76: 0}})[0]
+    assert m930['declared_fp16_tops'] == pytest.approx(3 * 0.941e9 * 256 / 1e12, abs=0.05)
+    assert m930['declared_int8_tops'] is None and m930['declared_memory_bandwidth_gb_s'] == 14.4
+    tegra = cuda.capability(None, attributes=lambda: {0: {16: 2, 13: 1000000, 36: 1600000, 37: 64, 75: 5, 76: 3}})[0]
+    assert tegra['declared_fp16_tops'] == pytest.approx(2 * 1e9 * 512 / 1e12, abs=0.05)          # 5.3 does native fp16 at twice fp32

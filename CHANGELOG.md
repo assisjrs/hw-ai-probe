@@ -7,6 +7,12 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 ## [Não lançado]
 
 ### Corrigido
+- **Banda declarada da RAM no Linux sem root:** os módulos de memória vinham só do `dmidecode`, que pede root, e a banda da
+  CPU (e da GPU integrada e da NPU, que usam a RAM) saía `null`. Agora vêm da tabela DMI que o udev do systemd já lê e deixa
+  legível para todos (`/run/udev/data/+dmi:id`, senão `udevadm info`); slot vazio fica de fora.
+- **GPU NVIDIA Maxwell (5.x) sem TOPS declarado:** a GeForce 930M (5.0) saía com `-`, porque a tabela por arquitetura
+  começava na 6.0. A 5.0 e a 5.2 não têm fp16 rápido nem produto escalar int8: o fp16 roda como fp32 (128 núcleos × 2 por SM)
+  e o int8 fica `null`; a 5.3 (Tegra X1) faz fp16 no dobro do fp32.
 - **`run benchmark ai` com OpenVINO não estoura mais a memória:** numa CPU com cache grande (504 MB de L3, matriz de 1024 MB),
   a medida passava de 13 GB de RAM e o sistema a matava, e a linha do chip dizia só "timeout or crash". O teste int4 e a matriz
   da banda deixaram de fazer cópias inteiras (1024 MB: de mais de 13,6 GB para 9,4 GB), e só entram os tamanhos cuja medida
