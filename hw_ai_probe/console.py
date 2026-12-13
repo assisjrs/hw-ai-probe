@@ -13,7 +13,6 @@ and machines deal with)."""
 import json, sys
 
 FORMATS = ('table', 'wide', 'json')
-LINE_BREAK_IN_CELL = ' / '          # a value with several lines stays on its row of the table
 
 
 class Error(Exception):
@@ -36,8 +35,9 @@ def _item(x):
 
 
 def _cell(v):
-    """a table cell: the value as text, its lines joined (a break would split the row)"""
-    return LINE_BREAK_IN_CELL.join(x.strip() for x in _text(v).splitlines() if x.strip()) or '-'
+    """a table cell is one line: the lines of a value with several (a traceback) join with ' | ' (-o json keeps the text as it is)"""
+    t = _text(v)
+    return ' | '.join(l.strip() for l in t.splitlines() if l.strip()) if '\n' in t else t
 
 
 def table(rows, columns=None, header_row=True):

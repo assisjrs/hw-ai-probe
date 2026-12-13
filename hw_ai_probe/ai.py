@@ -181,19 +181,25 @@ def plugin_meters():
     return {name: mod.measure for name, mod in _backends.discover() if hasattr(mod, 'measure')}
 
 
+def measuring_backends(kind):
+    """the backends whose plugin measures this type of chip (MEASURED_TYPES of the plugin; without it, every AI type)"""
+    return [name for name, mod in _backends.discover() if hasattr(mod, 'measure') and kind in getattr(mod, 'MEASURED_TYPES', AI_TYPES)]
+
+
 def plugin_measure_hints():
     """{backend: what to install so that backend can measure} (MEASURE_HINT of each plugin that measures)"""
     return {name: mod.MEASURE_HINT for name, mod in _backends.discover() if hasattr(mod, 'measure') and getattr(mod, 'MEASURE_HINT', None)}
 
 
-NO_RUNTIME_HINT = 'install an AI runtime for this device and point the library to its Python (see the hint of: hw-ai-probe get devices)'
-
-
 def _no_runtime_hint(d, hints):
-    """the device's own hint (nothing installed), else what its listed runtimes need to measure, else the generic one"""
+    """what to do when no runtime measures the chip: the device hint (what to install for it); else what the runtimes it already
+    lists need in order to measure (hints: {backend: MEASURE_HINT}); else the runtimes that measure its type"""
     if d.get('hint'): return d['hint']
-    found = list(dict.fromkeys(hints[b['name']] for b in d.get('backends') or [] if b['name'] in hints))
-    return '; or '.join(found) or NO_RUNTIME_HINT
+    listed = list(dict.fromkeys(hints[b['name']] for b in d.get('backends') or [] if b['name'] in hints))
+    if listed: return '; or '.join(listed)
+    found = measuring_backends(d['type']); backend = found[0] if len(found) == 1 else '<backend>'
+    return (f"install {' or '.join(found) or 'an AI runtime'} in a Python environment and point the library to it: "
+            f'hw-ai-probe set backend-python {backend} <python> (or set python-search <folder>)')
 
 
 MEASURES = ('int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s')

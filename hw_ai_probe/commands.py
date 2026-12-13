@@ -40,8 +40,9 @@ MEASURE_FIELDS = {'benchmark': 'memory, disk or ai', 'device': 'what was measure
                  'parallel, not one model split across chips)', 'total_int8_tops': 'ai, machine: measured int8 TOPS summed over the chips',
                  'total_fp16_tops': 'ai, machine: measured fp16 TOPS summed over the chips', 'declared_total_int8_tops': 'ai, machine: '
                  'declared int8 TOPS summed over the chips', 'declared_total_fp16_tops': 'ai, machine: declared fp16 TOPS summed over the chips'}
-BENCHMARK_OPTIONS = {'ai': ('seconds', 'file', 'backend'), 'disk': ('folder', 'size_mb'), 'memory': ('size_mb',)}   # what each one uses
-BENCHMARKS = tuple(BENCHMARK_OPTIONS)
+BENCHMARKS = ('ai', 'disk', 'memory')
+BENCHMARK_OPTIONS = {'ai': ('seconds', 'file', 'backend'), 'disk': ('folder', 'size_mb', 'file'), 'memory': ('size_mb', 'file')}   # each one's own
+OPTIONS_OF_ALL_BENCHMARKS = {o for opts in BENCHMARK_OPTIONS.values() for o in opts}
 CAPABILITY_FIELDS = {
     'device': 'the generic id (cpu.0, gpu.0, npu.0)', 'name': 'commercial name',
     'declared_int8_tops': 'int8 tera-operations per second the chip promises (dense, no sparsity): the runtime catalogue, the driver '
@@ -86,7 +87,7 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
                'parallel; integrated GPU, NPU and CPU share the system RAM), total_int8_tops and total_fp16_tops (the measured TOPS of '
                'the chips added up) and declared_total_int8_tops / declared_total_fp16_tops (the same for the declared)'}
 AI_COLUMNS = {'devices': ('device', 'name', 'backend', 'int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s', 'memory_mb', 'llm_7b_int4_tok_s',
-                          'score', 'checked'),
+                          'score', 'checked', 'problem', 'hint'),
               'tests': ('device', 'backend', 'test', 'precision', 'runs_as', 'throughput_tops', 'bandwidth_gb_s', 'latency_ms', 'error_pct',
                         'checked')}
 
@@ -97,9 +98,6 @@ def _size(options):
     if v is True or not str(v).isdigit() or int(v) < 1:
         raise Error(f'invalid --size-mb: {v}', 'use a whole number of megabytes, e.g. --size-mb 128')
     return int(v)
-
-
-RUN_OPTIONS = tuple(dict.fromkeys(o for opts in BENCHMARK_OPTIONS.values() for o in opts))
 
 
 def register(con, collect):
@@ -148,20 +146,24 @@ def register(con, collect):
         return [x for x in ai.declared(inv, ctx=common.Ctx()) if x['device'] in ids]
 
     @con.command('run', 'benchmark', 'quick benchmark: memory | disk --folder <folder> (optional --size-mb N) | ai [device...] '
-                 '(--backend <runtime[,runtime]> to measure with those only, --seconds N per test, --file <f.json>; TOPS, bandwidth and the AI score of each chip and the machine; heavy: '
-                 'it warms every chip, so run it when the GPU is idle); always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **AI_FIELDS}, options=RUN_OPTIONS)
+                 '(--backend <runtime[,runtime]> to measure with those only, --seconds N per test; TOPS, bandwidth and the AI score of each '
+                 'chip and the machine; heavy: it warms every chip, so run it when the GPU is idle); --file <f.json> writes the result; '
+                 'always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **AI_FIELDS}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)))
     def _run(names, options, rest):
         if not names or names[0] not in BENCHMARKS:
             raise Error(f'unknown benchmark: {names[0]}' if names else 'missing benchmark name', f'available: {", ".join(BENCHMARKS)}')
-        outside = [o for o in options if o not in BENCHMARK_OPTIONS[names[0]] and o in RUN_OPTIONS]
-        if outside:
-            takes = ', '.join(f'--{o.replace("_", "-")}' for o in BENCHMARK_OPTIONS[names[0]])
-            raise Error(f'the {names[0]} benchmark does not take --{outside[0].replace("_", "-")}', f'it takes: {takes}')
+        other = [o for o in options if o in OPTIONS_OF_ALL_BENCHMARKS and o not in BENCHMARK_OPTIONS[names[0]]]
+        if other:                                                       # an option of another benchmark is not ignored in silence
+            raise Error(f'--{other[0].replace("_", "-")} does not apply to run benchmark {names[0]}',
+                        f'run benchmark {names[0]} accepts: ' + ', '.join(f'--{o.replace("_", "-")}' for o in BENCHMARK_OPTIONS[names[0]]))
         if names[0] == 'ai': return _ai(names[1:], options)
-        size_mb = _size(options)
-        if names[0] == 'memory': return benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
-        folder = options.get('folder'); folder = None if folder is True else folder
-        return benchmarks.disk(folder, **({'size_mb': size_mb} if size_mb else {}))
+        size_mb = _size(options); target = _file(options)
+        if names[0] == 'memory': r = benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
+        else:
+            folder = options.get('folder'); folder = None if folder is True else folder
+            r = benchmarks.disk(folder, **({'size_mb': size_mb} if size_mb else {}))
+        if target: _write_json(target, r)
+        return r
 
 
 def _warn(w):
@@ -227,11 +229,11 @@ EVENT_FIELDS = {'event_at': 'time of the event (ISO 8601 UTC)', 'run': 'the run'
 
 
 def _log(options, must_exist=True):
-    """the --log path; must_exist=False only to wait for a log that a run has not created yet (logs run --follow)"""
+    """the --log path; it must exist unless the command waits for it (logs run --follow)"""
     v = options.get('log')
     if not v or v is True: raise Error('missing --log', 'point to the JSONL log of the runs: --log <file.jsonl> (the program that uses the library knows where its own is)')
     if must_exist and not os.path.isfile(str(v)):
-        raise Error(f'log not found: {v}', 'check the path given to --log (the log is created by the first run written to it)')
+        raise Error(f'log not found: {v}', 'check the path given to --log: the log is the file the runs write (sentinel.Run or watch_process)')
     return str(v)
 
 
@@ -256,12 +258,15 @@ def register_usage(con):
         return [x for x in usage.read(warn=_warn) if not names or x['device'] in names]   # a source that fails warns on stderr
 
 
+CONFIG_FIELDS = {'file': 'the configuration file', 'backend_python': 'backend → the Python that has its module',
+                 'python_search': 'folders whose environments are tested for each backend module'}   # get config and both set commands
+
+
 def register_config(con):
     """the library configuration (~/.hw-ai-probe/config.json, or HW_AI_PROBE_CONFIG): the Python of each backend that lives in
     another environment (backend_python) and the folders where to look for Python environments (python_search)"""
     @con.command('get', 'config', 'the library configuration: the Python of each backend and the folders searched for Python environments',
-                 fields={'file': 'the configuration file', 'backend_python': 'backend → the Python that has its module',
-                         'python_search': 'folders whose environments are tested for each backend module'}, options=())
+                 fields=CONFIG_FIELDS, options=())
     def _config(names, options, rest):
         return common.sanitize({'file': common.config_path(), 'backend_python': {}, 'python_search': [], **common.read_config()})
 
@@ -281,7 +286,7 @@ def register_config(con):
         except OSError as e: raise Error(f'could not write the file: {e.strerror or e}', 'choose a writable path for --file') from None
         return {'file': common.sanitize(os.path.abspath(target)), **head}
 
-    @con.command('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', options=())
+    @con.command('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', fields=CONFIG_FIELDS, options=())
     def _backend_python(names, options, rest):
         from hw_ai_probe.inventory import backends
         plugins = {n: m for n, m in backends.discover() if getattr(m, 'MODULE', None)}
@@ -297,7 +302,7 @@ def register_config(con):
         return common.sanitize({'file': common.write_config(d), **d})
 
     @con.command('set', 'python-search', 'folders whose Python environments are tested for each backend module: set python-search <folder> [folder...] '
-                 '[--add: keep the ones already there]', options=('add',))
+                 '[--add: keep the ones already there]', fields=CONFIG_FIELDS, options=('add',))
     def _python_search(names, options, rest):
         if not names: raise Error('missing folder', f'usage: {con.name} set python-search <folder> [folder...]')
         missing = [n for n in names if not os.path.isdir(n)]

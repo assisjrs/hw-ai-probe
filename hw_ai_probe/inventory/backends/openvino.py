@@ -4,6 +4,7 @@ there, in a separate process. With neither, the plugin disappears."""
 import inspect, json, os, re
 
 NAME = 'openvino'
+MEASURED_TYPES = ('cpu', 'gpu', 'npu')     # run benchmark ai: its CPU, GPU and NPU devices
 MODULE = 'openvino'
 MEASURE_HINT = ('install OpenVINO and NumPy in a Python environment (pip install openvino numpy), then: '
                 'hw-ai-probe set backend-python openvino <that python>')

@@ -12,27 +12,24 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
-- **Tabela com texto de várias linhas:** um `problem` com quebras de linha (o fim da saída de um comando, em `get runs`,
-  `get health` e `logs run`) quebrava a linha da tabela. Agora cada linha de dados é uma linha da tabela, com as quebras
-  mostradas como ` / `.
 - **PCIe de um chip sem link (Linux):** uma GPU integrada que o sysfs descreve com `Unknown` e largura `255` (HD Graphics 520)
   saía com `max_pcie_lane_count: 255`. Só vale uma largura real (1, 2, 4, 8, 12, 16 ou 32); o resto vira `null`, como a geração.
-- **Dica de um chip cujo runtime não mede:** uma placa com `cuda:0` (pelo `nvidia-smi`) e sem PyTorch saía do `run benchmark ai`
-  com uma dica genérica. Cada runtime que mede declara o que instalar, e a linha do chip passa a dizer, por exemplo, para
-  instalar o PyTorch com CUDA e apontar `set backend-python cuda <python>`.
+- **Dica de um chip cujo runtime não mede:** uma placa que já lista um runtime (`cuda:0`, pelo `nvidia-smi`) mas sem Python que
+  meça recebe a dica desse runtime: instalar o PyTorch com CUDA (um build que ainda suporte a placa) e apontar
+  `set backend-python cuda <python>`. Cada runtime que mede declara o módulo e o que instalar.
 - **`set backend-python` confere o que recebe:** recusa um backend que não existe (antes, `xyz` era gravado e nunca usado) e um
   Python que não tem o módulo do backend (`openvino`, `torch`, `onnxruntime`), dizendo o que instalar. O `cuda` passa a ser
   aceito (o PyTorch dele também podia morar noutro ambiente).
-- **Log inexistente:** `get runs`, `get health` e `logs run` com um `--log` que não existe davam "(nothing)" com código 0, e um
-  erro de digitação passava por "nenhuma execução". Agora é erro (`log not found`). `logs run --follow` continua esperando o
-  log ser criado. Quem consultava `get health` antes da primeira execução deve esperar o log existir.
 - **`explain runs`:** os campos de `logs run` sobrescreviam os de `get runs`, e saíam `status: end event only` e `error_class:
   see explain runs`. Um campo mantém o significado do primeiro comando que o define, e o `error_class` dos eventos lista as classes.
-- **Opção ignorada no benchmark:** `run benchmark memory --seconds 2` aceitava a opção e a ignorava. Cada benchmark recusa as
-  opções que não usa e diz quais aceita.
-- **TOPS declarados de placa NVIDIA antiga:** uma Maxwell (GeForce 930M, 5.0) saía sem TOPS. Sem unidades de fp16 e int8, o fp16
-  conta a taxa de fp32 (como numa CPU sem fp16) e o int8 fica `null`. Os TOPS declarados pelo driver passam a ter duas casas
-  decimais, como os da CPU e agora também os do OpenVINO: um chip pequeno (0,72 TOPS) não vira mais 0,7 nem 0,0.
+- **TOPS declarados com duas casas decimais:** o driver CUDA e o catálogo do OpenVINO arredondavam para uma casa, e um chip
+  pequeno virava 0,7 ou 0,0; agora todos usam duas, como a CPU (a GeForce 930M sai com 0,72 TOPS fp16).
+- **Banda declarada da RAM no Linux sem root:** os módulos de memória vinham só do `dmidecode`, que pede root, e a banda da
+  CPU (e da GPU integrada e da NPU, que usam a RAM) saía `null`. Agora vêm da tabela DMI que o udev do systemd já lê e deixa
+  legível para todos (`/run/udev/data/+dmi:id`, senão `udevadm info`); slot vazio fica de fora.
+- **GPU NVIDIA Maxwell (5.x) sem TOPS declarado:** a GeForce 930M (5.0) saía com `-`, porque a tabela por arquitetura
+  começava na 6.0. A 5.0 e a 5.2 não têm fp16 rápido nem produto escalar int8: o fp16 roda como fp32 (128 núcleos × 2 por SM)
+  e o int8 fica `null`; a 5.3 (Tegra X1) faz fp16 no dobro do fp32.
 - **`run benchmark ai` com OpenVINO não estoura mais a memória:** numa CPU com cache grande (504 MB de L3, matriz de 1024 MB),
   a medida passava de 13 GB de RAM e o sistema a matava, e a linha do chip dizia só "timeout or crash". O teste int4 e a matriz
   da banda deixaram de fazer cópias inteiras (1024 MB: de mais de 13,6 GB para 9,4 GB), e só entram os tamanhos cuja medida
@@ -42,6 +39,38 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   o TOPS declarado da CPU. Agora vem do `cpufreq`, senão do `@ N GHz` do nome, senão (só dentro de um hipervisor) do `cpu MHz`
   fixo do `/proc/cpuinfo`; numa máquina física esse último continua fora, porque é o clock do momento.
 - **`precisions` com `fp16`:** uma CPU com `avx512_fp16` calcula fp16 nativamente e passa a listar `fp16`.
+- **`run benchmark ai` sem runtime diz o motivo na tabela:** a linha do chip saía só com `-` e `checked: False`; o motivo
+  estava só no `-o json`, e a dica mandava olhar o `hint` do `get devices`, vazio para a CPU. A tabela ganha as colunas
+  `problem` e `hint`, e a dica diz qual runtime mede aquele tipo de chip e como apontar para ele (`set backend-python`).
+- **`get runs`, `get health` e `logs run` com um `--log` que não existe são erro:** antes respondiam `healthy: True` com zero
+  execuções, como se estivesse tudo bem. Agora saem com código 2, `error: log not found` e a dica para conferir o caminho;
+  `logs run --follow` continua podendo esperar o log nascer.
+- **Valores de várias linhas não quebram mais as tabelas:** um traceback em `problem` espalhava as linhas por baixo das outras
+  colunas. Na tabela, as linhas se juntam com ` | ` na mesma linha; o `-o json` mantém o texto como está.
+- **`run benchmark memory` e `disk` gravam com `--file`:** aceitavam a opção e não gravavam nada. Agora gravam o resultado,
+  como o `ai`, e uma opção de outro benchmark (`--seconds` no `memory`, `--size-mb` ou `--folder` no `ai`) é erro com a lista
+  das opções que aquele benchmark aceita, em vez de ser ignorada em silêncio.
+- **`explain backend-python` e `explain python-search` descrevem os campos:** os dois `set` devolvem a configuração
+  (`file`, `backend_python`, `python_search`), mas o `explain` deles saía sem nenhum campo.
+
+### Testado neste hardware
+VM Linux x86-64 de nuvem: Xeon Family 6 Model 173 (4 vCPUs, AMX int8/bf16, AVX-512 com FP16, VNNI), 504 MB de L3 do
+host, 16 GB de RAM, sem swap, sem GPU nem NPU, sem `cpufreq` e sem DMI (sem módulos de RAM); Python 3.13, OpenVINO 2026.5 num
+venv separado (`set backend-python openvino`).
+- **Suíte:** 375 testes passaram, 17 pulados (os de Windows e os que pedem PyTorch). A varredura de todos os comandos
+  na máquina real virou teste de integração e roda no CI (Windows e Linux); contra o código anterior a estas correções, ela
+  acusa 6 falhas.
+- **Todos os comandos:** 95 verificações, nenhuma falha. São os 13 comandos de `api-resources` mais `version`, `help`,
+  `completion` e `explain` de cada recurso, em `table`, `wide` e `json`; cada JSON e cada arquivo gravado (`scan devices`,
+  benchmarks) foram conferidos contra `contract.json`, e os caminhos de erro (comando, dispositivo, opção e formato
+  desconhecidos, `--log` ausente) saíram com código 2 e `{error, hint}`.
+- **Inventário:** `cpu.0` com `base_clock_mhz` 2300, `cache_mb` 504.0, `precisions` fp32, fp16, bf16, int8; backend `openvino`.
+- **Capacidade declarada:** 18,84 TOPS int8 e 9,42 TOPS fp16 (4 núcleos × 2,3 GHz × AMX).
+- **`run benchmark memory`:** 23,6 GB/s de cópia (47,2 GB/s de leitura + escrita), 4 threads, conferido por sha256.
+- **`run benchmark disk`:** 863 MB/s de escrita e 1495 MB/s de leitura sem cache do SO, conferido por sha256.
+- **`run benchmark ai` (OpenVINO na CPU, matriz de 1024 MB):** int8 5,32 TOPS, fp16 3,71 TOPS, banda 48,9 GB/s, int4 9,6 GB/s
+  de pesos; teto de 29,6 tokens/s para 3B, 12,7 para 7B e 6,4 para 14B em int4; score 754, tudo conferido. Entre rodadas o
+  int8 variou de 5,3 a 5,8 TOPS e a banda de 38 a 49 GB/s (VM compartilhada).
 
 ## [0.3.1] - 2026-12-13
 

@@ -136,20 +136,6 @@ def test_set_backend_python_refuses_a_python_without_the_backend_module(capsys, 
     assert exit_code == 0 and json.loads(out)['backend_python'] == {'cuda': common.sanitize(str(py))}
 
 
-def test_each_benchmark_refuses_the_options_it_does_not_use(capsys, monkeypatch):
-    """an option that a benchmark ignores (--seconds on memory or disk, --folder on ai) must not be dropped in silence: the
-    reader thinks it took effect. The error names the options that benchmark takes"""
-    from hw_ai_probe import ai, benchmarks
-    monkeypatch.setattr(benchmarks, 'memory', lambda **k: {'benchmark': 'memory'})
-    monkeypatch.setattr(ai, 'measure', lambda *a, **k: pytest.fail('the AI benchmark must not start'))
-    exit_code, _, err = run_cmd(capsys, 'run', 'benchmark', 'memory', '--seconds', '2')
-    assert exit_code == 2 and 'memory benchmark does not take --seconds' in err and '--size-mb' in err
-    exit_code, _, err = run_cmd(capsys, 'run', 'benchmark', 'ai', '--folder', '.')
-    assert exit_code == 2 and 'ai benchmark does not take --folder' in err and '--seconds' in err
-    exit_code, _, _ = run_cmd(capsys, 'run', 'benchmark', 'memory', '--size-mb', '16')
-    assert exit_code == 0
-
-
 def test_run_benchmark_ai_backend_must_be_a_runtime_that_measures(capsys, monkeypatch):
     """--backend takes the name of a runtime that measures (cuda, openvino…); a typo or an empty value is an error that lists them"""
     from hw_ai_probe import ai
@@ -158,3 +144,29 @@ def test_run_benchmark_ai_backend_must_be_a_runtime_that_measures(capsys, monkey
     assert exit_code == 2 and 'missing value for --backend' in err
     exit_code, _, err = run_cmd(capsys, 'run', 'benchmark', 'ai', '--backend', 'cudda')
     assert exit_code == 2 and 'unknown backend: cudda' in err and 'cuda' in err and 'openvino' in err
+
+
+def test_memory_and_disk_write_their_result_with_file(tmp_path, capsys):
+    """'run benchmark memory --file f.json' answered 0 and wrote nothing (only ai used --file); now every benchmark writes what it shows"""
+    for name, extra in (('memory', []), ('disk', ['--folder', str(tmp_path)])):
+        target = tmp_path / 'out' / f'{name}.json'
+        exit_code, out, _ = run_cmd(capsys, 'run', 'benchmark', name, *extra, '--size-mb', '2', '--file', str(target), '-o', 'json')
+        assert exit_code == 0 and target.exists()
+        assert json.loads(target.read_text(encoding='utf-8'))['benchmark'] == name == json.loads(out)['benchmark']
+
+
+def test_an_option_of_another_benchmark_is_an_error(tmp_path, capsys):
+    """--seconds on memory, --folder on ai, --size-mb on ai were accepted and ignored in silence: the reader thought they counted"""
+    for argv in (('memory', '--seconds', '9'), ('memory', '--folder', str(tmp_path)), ('ai', '--size-mb', '64'), ('ai', '--folder', str(tmp_path)),
+                 ('disk', '--folder', str(tmp_path), '--seconds', '1')):
+        exit_code, out, _ = run_cmd(capsys, 'run', 'benchmark', *argv, '-o', 'json')
+        e = json.loads(out)
+        assert exit_code == 2 and 'does not apply' in e['error'] and 'accepts' in e['hint'], argv
+
+
+def test_explain_of_the_set_commands_describes_what_they_return(capsys):
+    """set backend-python and set python-search return the configuration (file, backend_python, python_search), but their explain
+    came out with no field at all"""
+    for resource in ('backend-python', 'python-search'):
+        exit_code, out, _ = run_cmd(capsys, 'explain', resource, '-o', 'json')
+        assert exit_code == 0 and set(json.loads(out)['fields']) == {'file', 'backend_python', 'python_search'}, resource

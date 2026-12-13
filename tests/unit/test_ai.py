@@ -387,6 +387,19 @@ def test_the_machine_has_the_measured_and_declared_tops_summed():
     assert (m['declared_total_int8_tops'], m['declared_total_fp16_tops']) == (113.3, 50.9)
 
 
+def test_a_chip_without_a_runtime_says_why_in_the_table_and_what_to_install():
+    """a CPU without any AI runtime came out of 'run benchmark ai' as a row of '-' with checked False: the reason was only in -o json,
+    and its hint sent the reader to the hint of 'get devices', which is empty for a CPU. The table shows problem and hint, and the hint
+    names the runtimes that measure that type of chip and how to point the library to one"""
+    from hw_ai_probe import commands, console
+    cpu = common.new_device('cpu', id='cpu.0', name='Fake CPU')
+    r = ai.measure({'devices': [cpu], 'memory': {'memory_mb': 16000}}, None, meters={}, declared_from=lambda inv: [], power_source_fn=lambda: None)
+    hint = r['devices'][0]['hint']
+    assert 'openvino' in hint and 'cuda' not in hint and 'set backend-python' in hint     # CUDA does not measure a CPU
+    shown = console.key_value(r, columns=commands.AI_COLUMNS)
+    assert 'no AI runtime that can measure this device' in shown and 'set backend-python' in shown
+
+
 # ---------------- bandwidth at several sizes, above the cache ----------------
 def test_the_bandwidth_sizes_stay_above_the_cache():
     """depending on the card, 512 MB can be too much or too little, or there may be some cache: several sizes, all of them at least
@@ -663,3 +676,14 @@ def test_a_chip_without_any_of_the_chosen_runtimes_is_left_out():
     r = ai.measure(inv, None, [inv['devices'][0]['id'], inv['devices'][1]['id']], meters={'cuda': lambda c, t, s: None,
                    'openvino': lambda c, t, s: None}, declared_from=lambda inv: [], measure_hints={}, backends=['cuda'])
     assert [x['device'] for x in r['devices']] == [inv['devices'][1]['id']]
+
+
+def test_a_maxwell_card_has_its_declared_fp16_and_no_int8():
+    """the GeForce 930M (compute capability 5.0, 3 SMs) came out with no declared TOPS: Maxwell has no fast fp16 nor int8 dot
+    product, so its fp16 runs as fp32 (the core rate) and the int8 stays unknown"""
+    from hw_ai_probe.inventory.backends import cuda
+    m930 = cuda.capability(None, attributes=lambda: {0: {16: 3, 13: 941000, 36: 900000, 37: 64, 75: 5, 76: 0}})[0]
+    assert m930['declared_fp16_tops'] == pytest.approx(3 * 0.941e9 * 256 / 1e12, abs=0.05)
+    assert m930['declared_int8_tops'] is None and m930['declared_memory_bandwidth_gb_s'] == 14.4
+    tegra = cuda.capability(None, attributes=lambda: {0: {16: 2, 13: 1000000, 36: 1600000, 37: 64, 75: 5, 76: 3}})[0]
+    assert tegra['declared_fp16_tops'] == pytest.approx(2 * 1e9 * 512 / 1e12, abs=0.05)          # 5.3 does native fp16 at twice fp32

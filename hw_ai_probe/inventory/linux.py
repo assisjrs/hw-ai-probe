@@ -1,6 +1,7 @@
 """Linux: /proc/cpuinfo (the flags are the instructions), /proc/meminfo, /sys/class/drm, /sys/class/accel, /sys/block,
-/proc/asound/cards and, if present, lspci (names and vendors; accelerators and audio without a driver). Limits with no dependency: without root there
-are no memory modules (dmidecode), so 'modules' stays empty; without lspci, GPU/NPU come in with the PCI ids in place of the name.
+/proc/asound/cards and, if present, lspci (names and vendors; accelerators and audio without a driver). The memory modules come from the DMI table
+that systemd's udev reads and leaves readable by everyone (no root, no dmidecode); without udev, 'modules' stays empty; without lspci, GPU/NPU
+come in with the PCI ids in place of the name.
 Paths are read starting from ctx.root, so tests can use a fake tree."""
 import os, re
 
@@ -79,9 +80,32 @@ def _base_clock(ctx, cpuinfo, flags):
     except (KeyError, ValueError): return None
 
 
+UDEV_DMI = 'run/udev/data/+dmi:id'                                   # the udev database entry of /sys/class/dmi/id
+UDEVADM_DMI = ['udevadm', 'info', '--query=property', '--path=/devices/virtual/dmi/id']
+
+
+def _dmi_properties(ctx):
+    """the udev properties of the DMI table: its database file ('E:KEY=VALUE'); without it, udevadm ('KEY=VALUE'); else {}"""
+    text = ctx.read(UDEV_DMI)
+    if text: return _key_value('\n'.join(r[2:] for r in text.splitlines() if r.startswith('E:')), '=')
+    return _key_value(ctx.run_cmd(UDEVADM_DMI) or '', '=') if ctx.find('udevadm') else {}
+
+
+def _modules(ctx):
+    """the installed memory modules (MEMORY_DEVICE_<n>_*, from systemd's dmi_memory_id); an empty slot (PRESENT=0, no size) is left out"""
+    props, out = _dmi_properties(ctx), []
+    for n in sorted({int(k.split('_')[2]) for k in props if re.match(r'MEMORY_DEVICE_\d+_', k)}):
+        get = lambda field: props.get(f'MEMORY_DEVICE_{n}_{field}')
+        size, speed = get('SIZE'), get('SPEED_MTS') or get('CONFIGURED_SPEED_MTS')
+        if get('PRESENT') == '0' or not (size or '').isdigit() or not int(size): continue
+        out.append({'memory_mb': int(size) // MB, 'speed_mhz': int(speed) if (speed or '').isdigit() else None,
+                    'type': get('TYPE') or 'unknown'})
+    return out
+
+
 def _memory(ctx):
     m = re.search(r'^MemTotal:\s+(\d+)\s*kB', ctx.read('proc/meminfo') or '', re.M)
-    return {'memory_mb': int(m.group(1)) // 1024 if m else None, 'modules': []}
+    return {'memory_mb': int(m.group(1)) // 1024 if m else None, 'modules': _modules(ctx)}
 
 
 # ---------------- lspci -mm -D -nn ----------------

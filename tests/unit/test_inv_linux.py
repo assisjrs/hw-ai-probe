@@ -150,3 +150,23 @@ def test_cpufreq_base_frequency_comes_first(tmp_path):
     ctx = build_fake_vm(tmp_path)
     writes(str(tmp_path), 'sys/devices/system/cpu/cpu0/cpufreq/base_frequency', '2100000\n')
     assert linux.collect(ctx)['devices'][0]['raw']['base_clock_mhz'] == 2100
+
+
+UDEV_DMI = ('S:dmi/id\nE:ID_VENDOR=Fake\nE:MEMORY_ARRAY_NUM_DEVICES=2\nE:MEMORY_DEVICE_0_SIZE=8589934592\nE:MEMORY_DEVICE_0_TYPE=DDR4\n'
+            'E:MEMORY_DEVICE_0_SPEED_MTS=2133\nE:MEMORY_DEVICE_0_CONFIGURED_SPEED_MTS=1866\nE:MEMORY_DEVICE_0_LOCATOR=DIMM A\n'
+            'E:MEMORY_DEVICE_1_PRESENT=0\nE:MEMORY_DEVICE_1_LOCATOR=DIMM B\n')
+
+
+def test_the_memory_modules_come_from_udev_without_root(tmp_path):
+    """without root there is no dmidecode, so the RAM bandwidth came out empty; systemd's udev already reads the memory devices
+    of the DMI table and leaves them readable by everyone (an empty slot is PRESENT=0)"""
+    ctx = build_fake_linux(tmp_path); writes(str(tmp_path), 'run/udev/data/+dmi:id', UDEV_DMI)
+    assert linux.collect(ctx)['memory'] == {'memory_mb': 16000, 'modules': [{'memory_mb': 8192, 'speed_mhz': 2133, 'type': 'DDR4'}]}
+
+
+def test_without_the_udev_file_the_modules_come_from_udevadm(tmp_path):
+    ctx = build_fake_linux(tmp_path)
+    props = '\n'.join(x[2:] for x in UDEV_DMI.splitlines() if x.startswith('E:'))
+    ctx.run_cmd = lambda cmd, timeout=60: props if cmd[0] == 'udevadm' else None
+    ctx.find = lambda n: '/usr/bin/udevadm' if n == 'udevadm' else None
+    assert linux.collect(ctx)['memory']['modules'] == [{'memory_mb': 8192, 'speed_mhz': 2133, 'type': 'DDR4'}]
