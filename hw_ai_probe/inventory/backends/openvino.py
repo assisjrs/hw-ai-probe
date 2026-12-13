@@ -105,8 +105,15 @@ def measure(ctx, target, seconds):
     if not py: return None
     script = os.path.join(os.path.dirname(__file__), '_measure_openvino.py')
     from hw_ai_probe import ai
-    sizes = ','.join(str(t) for t in ai.bandwidth_sizes(getattr(ctx, 'cache_mb', lambda: None)()))   # the bandwidth sizes
-    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), sizes], MEASURE_TIME_S)   # -I: no plugins folder on the path
+    cache_mb = getattr(ctx, 'cache_mb', lambda: None)()
+    available_mb = (getattr(ctx, 'memory', lambda: None)() or {}).get('memory_available_mb')
+    sizes = ai.bandwidth_sizes(cache_mb, available_mb)                       # the bandwidth sizes that fit in the free RAM (ADR-0014)
+    if not sizes:
+        smallest = min(ai.bandwidth_sizes(cache_mb))
+        return {'problem': f'not enough free memory to measure on {target}: the smallest matrix above the processor cache is {smallest} MB '
+                           f'and needs about {smallest * ai.MEASURE_RAM_PER_MB} MB of RAM; {available_mb} MB free',
+                'hint': 'close programs to free memory and run it again'}
+    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), ','.join(str(t) for t in sizes)], MEASURE_TIME_S)   # -I: no plugins folder on the path
     try: return json.loads((output or '').strip().splitlines()[-1])
     except (ValueError, IndexError): return {'problem': f'the OpenVINO measurement on {target} gave no answer (timeout or crash)',
                                              'hint': 'run it again; if it repeats, update the device driver and OpenVINO'}

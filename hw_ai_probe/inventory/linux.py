@@ -33,7 +33,7 @@ def _cpu(ctx):
     return new_device('cpu', name=d.get('model name') or d.get('Hardware') or d.get('Processor'), vendor=d.get('vendor_id') or d.get('CPU implementer'),
                        model=model, instructions=instruction_set, precisions=instructions.cpu_precisions(instruction_set),
                        raw={'core_count': int(d['cpu cores']) if d.get('cpu cores', '').isdigit() else None, 'thread_count': threads,
-                            'base_clock_mhz': _base_clock(ctx), 'cache_mb': largest_cache_mb(ctx.read, ctx.list_all), **_hybrid(ctx)})
+                            'base_clock_mhz': _base_clock(ctx, d, flags), 'cache_mb': largest_cache_mb(ctx.read, ctx.list_all), **_hybrid(ctx)})
 
 
 def _range(text):
@@ -64,10 +64,19 @@ def largest_cache_mb(read, list_all):
     return round(max(sizes), 1) if sizes else None
 
 
-def _base_clock(ctx):
-    """the CPU base clock (intel_pstate cpufreq gives base_frequency, in kHz); the maximum (turbo) will not do: None"""
+CLOCK_IN_NAME = re.compile(r'@\s*(\d+(?:\.\d+)?)\s*GHz', re.I)   # 'Processor @ 2.30GHz': the nominal clock the name declares
+
+
+def _base_clock(ctx, cpuinfo, flags):
+    """the CPU base clock in MHz: cpufreq base_frequency (intel_pstate, in kHz); else the '@ N GHz' of the name; else, inside a
+    hypervisor (a VM has no cpufreq), the 'cpu MHz' of cpuinfo, which the host keeps fixed. On a real machine 'cpu MHz' is the clock
+    of the moment and the maximum is the turbo: neither will do, None"""
     v = (ctx.read('sys/devices/system/cpu/cpu0/cpufreq/base_frequency') or '').strip()
-    return int(v) // 1000 if v.isdigit() else None
+    if v.isdigit(): return int(v) // 1000
+    m = CLOCK_IN_NAME.search(cpuinfo.get('model name') or '')
+    if m: return round(float(m.group(1)) * 1000)
+    try: return int(float(cpuinfo['cpu MHz'])) if 'hypervisor' in flags else None
+    except (KeyError, ValueError): return None
 
 
 def _memory(ctx):

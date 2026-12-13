@@ -67,6 +67,7 @@ def _ai_memory(d, ram_mb):
 
 
 BANDWIDTH_SIZES_MB = (64, 128, 256, 512)   # ADR-0007
+MEASURE_RAM_PER_MB = 10              # the RAM a measurement in the host needs per MB of matrix (OpenVINO 2026.5 on a CPU, 1024 MB: 9.3 GB; ADR-0014)
 # the expected tokens/s of an LLM: generating each token reads all the weights once — tokens/s ≈ bandwidth ÷ weights.
 # Sizes by parameter count (billions), with no model name; int4 = half a byte per parameter, plus 10% (scales, embeddings)
 LLM_SIZES_BILLIONS = (3, 7, 14, 32, 70)   # ADR-0010
@@ -87,12 +88,13 @@ def llm_tokens(bw_gb_s, memory_size_mb):
     return out
 
 
-def bandwidth_sizes(cache_mb):
+def bandwidth_sizes(cache_mb, available_mb=None):
     """the sizes (MB) of the bandwidth matrix (several sizes, the best counts): only those at least twice the largest known
-    cache (otherwise the best case would measure the cache, not the memory); if the cache exceeds all of them, a power of 2 above it"""
+    cache (otherwise the best case would measure the cache, not the memory); if the cache exceeds all of them, a power of 2 above it.
+    With the free RAM known, only the sizes whose measurement fits in it (MEASURE_RAM_PER_MB); none fits: [] (ADR-0014)"""
     floor = 2 * cache_mb if cache_mb else 0
-    above = [t for t in BANDWIDTH_SIZES_MB if t >= floor]
-    return above or [2 ** math.ceil(math.log2(floor))]
+    sizes = [t for t in BANDWIDTH_SIZES_MB if t >= floor] or [2 ** math.ceil(math.log2(floor))]
+    return [t for t in sizes if available_mb is None or t * MEASURE_RAM_PER_MB <= available_mb]
 
 
 def _target(b): return b.get('index') if 'index' in b else b.get('device')

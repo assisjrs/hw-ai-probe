@@ -406,6 +406,31 @@ def test_the_plugin_passes_the_sizes_to_the_script():
     assert calls[0][-1] == '64,128,256,512'
 
 
+def test_the_bandwidth_sizes_fit_in_the_free_memory():
+    """a CPU with a 504 MB L3 asks for a 1024 MB matrix; the OpenVINO measurement needs about MEASURE_RAM_PER_MB times the size in
+    RAM, and with less free memory the system killed it (and could have killed another program). A size that does not fit is not
+    measured; with the memory unknown, nothing is dropped"""
+    assert ai.bandwidth_sizes(24, available_mb=3000) == [64, 128, 256]       # 512 MB would need ~5 GB
+    assert ai.bandwidth_sizes(504, available_mb=15000) == [1024]
+    assert ai.bandwidth_sizes(504, available_mb=8000) == []                   # none above the cache fits
+    assert ai.bandwidth_sizes(24, available_mb=None) == [64, 128, 256, 512]
+
+
+def test_the_plugin_does_not_start_a_measurement_that_does_not_fit_in_ram():
+    """without a size that fits, the script is not started: the row says why and what to do, instead of 'timeout or crash'"""
+    from hw_ai_probe.inventory.backends import openvino
+    calls = []
+    ctx = types.SimpleNamespace(python_for=lambda *a, **k: 'py', import_module=lambda n: None, cache_mb=lambda: 504.0,
+                                memory=lambda: {'memory_mb': 16087, 'memory_available_mb': 8000},
+                                run_cmd=lambda cmd, t: calls.append(cmd) or '{}')
+    r = openvino.measure(ctx, 'CPU', 1)
+    assert calls == []
+    assert '1024 MB' in r['problem'] and '8000 MB' in r['problem'] and 'free' in r['hint']
+    ctx.memory = lambda: {'memory_mb': 16087, 'memory_available_mb': 15000}
+    openvino.measure(ctx, 'CPU', 1)
+    assert calls[0][-1] == '1024'
+
+
 def test_each_bandwidth_size_appears_in_the_tests():
     t = [{'test': 'matrix x vector 64 MB', 'precision': 'fp16', 'runs_as': 'fp16', 'throughput_tops': None, 'bandwidth_gb_s': 44.0,
           'latency_ms': None, 'error_pct': 0.3, 'checked': True}]

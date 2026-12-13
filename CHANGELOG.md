@@ -6,6 +6,17 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 
 ## [Não lançado]
 
+### Corrigido
+- **`run benchmark ai` com OpenVINO não estoura mais a memória:** numa CPU com cache grande (504 MB de L3, matriz de 1024 MB),
+  a medida passava de 13 GB de RAM e o sistema a matava, e a linha do chip dizia só "timeout or crash". O teste int4 e a matriz
+  da banda deixaram de fazer cópias inteiras (1024 MB: de mais de 13,6 GB para 9,4 GB), e só entram os tamanhos cuja medida
+  cabe na RAM livre; se nenhum couber, a medida não começa e o chip traz `problem` e `hint` dizendo quanto falta
+  ([ADR-0014](docs/adr/0014-medida-cabe-na-ram-livre.md)).
+- **CPU de servidor em máquina virtual (Linux):** sem `cpufreq` (comum em VM), o `base_clock_mhz` saía `null` e, com ele,
+  o TOPS declarado da CPU. Agora vem do `cpufreq`, senão do `@ N GHz` do nome, senão (só dentro de um hipervisor) do `cpu MHz`
+  fixo do `/proc/cpuinfo`; numa máquina física esse último continua fora, porque é o clock do momento.
+- **`precisions` com `fp16`:** uma CPU com `avx512_fp16` calcula fp16 nativamente e passa a listar `fp16`.
+
 ## [0.3.1] - 2026-12-13
 
 ### Adicionado
