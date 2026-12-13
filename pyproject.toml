@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hw-ai-probe"
+dynamic = ["version"]
+description = "Vendor-agnostic AI hardware inventory and benchmarks: what the machine has, what runs, how fast and with how much memory (JSON output). No dependencies in the core."
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+readme = "README.md"
+authors = [{name = "Assis Júnior"}]
+maintainers = [{name = "Assis Júnior"}]
+keywords = ["hardware", "inventory", "benchmark", "ai", "gpu", "npu", "tops", "cuda", "openvino", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: System :: Benchmark",
+    "Topic :: System :: Hardware",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/assisjrs/hw-ai-probe"
+Repository = "https://github.com/assisjrs/hw-ai-probe"
+Issues = "https://github.com/assisjrs/hw-ai-probe/issues"
+Changelog = "https://github.com/assisjrs/hw-ai-probe/blob/main/CHANGELOG.md"
+
+[project.scripts]
+hw-ai-probe = "hw_ai_probe.__main__:main"
+hw = "hw_ai_probe.__main__:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "hw_ai_probe.VERSAO"}
+
+[tool.setuptools.packages.find]
+include = ["hw_ai_probe*"]
+
+[tool.setuptools.package-data]
+hw_ai_probe = ["contrato.json"]

@@ -1,0 +1,3 @@
+# todo texto fica com fim de linha LF no repositório e em qualquer clone (no Windows o git
+# trocaria por CRLF ao clonar); o binário (mídia) fica como está.
+* text=auto eol=lf

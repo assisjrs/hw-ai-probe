@@ -1,0 +1,22 @@
+# Decisões de arquitetura (ADRs)
+
+Cada arquivo guarda uma decisão: o contexto, o que foi decidido, as alternativas, as consequências e a evidência medida, com a
+data. Um ADR aceito não é reescrito: se a decisão muda, um ADR novo a substitui e o antigo passa a "Substituído por ADR-NNNN".
+O modelo está em [0000-modelo.md](0000-modelo.md). No código, um comentário pode apontar o ADR (`ADR-0007`) quando a decisão
+não é óbvia pela leitura.
+
+| ADR | Decisão | Status |
+|---|---|---|
+| [0001](0001-a-lib-mede-e-nao-decide.md) | A lib mede e não decide | Aceito |
+| [0002](0002-nucleo-sem-dependencias-e-runtimes-isolados.md) | Núcleo sem dependências e runtimes de IA em processo isolado | Aceito |
+| [0003](0003-sem-rede.md) | A lib não usa a rede | Aceito |
+| [0004](0004-dispositivos-sem-marca.md) | Dispositivos por tipo e número, sem marca | Aceito |
+| [0005](0005-contrato-das-saidas.md) | Um contrato para todas as saídas | Aceito |
+| [0006](0006-capacidade-de-ia-sintetica-e-conferida.md) | Capacidade de IA sintética, conferida e pela precisão real | Aceito |
+| [0007](0007-banda-em-varios-tamanhos.md) | Banda de memória em vários tamanhos, acima do cache | Aceito |
+| [0008](0008-score-de-ia.md) | Score de IA do chip e da máquina | Aceito |
+| [0009](0009-instrucoes-da-cpu.md) | Instruções da CPU pelo cpuid, habilitadas pelo sistema | Aceito |
+| [0010](0010-int4-e-tokens-por-segundo.md) | Geração de LLM em int4 e o teto de tokens por segundo | Aceito |
+| [0011](0011-suporte-oficial.md) | Suporte oficial: Windows primeiro, Linux depois | Aceito |
+| [0012](0012-saida-sem-dados-pessoais.md) | A saída não mostra a pasta do usuário nem os nomes de usuário e de máquina | Aceito |
+| [0013](0013-todo-benchmark-se-confere.md) | Todo benchmark se confere: sem medida não conferida | Aceito |

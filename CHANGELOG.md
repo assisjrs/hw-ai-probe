@@ -1,0 +1,86 @@
+# Changelog
+
+Todas as mudanças relevantes da hw-ai-probe ficam aqui. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
+e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). O porquê das decisões de arquitetura está nos
+[ADRs](docs/adr/README.md).
+
+## [Não lançado]
+
+## [0.2.0] - 2026-12-13
+
+Esta versão aprofunda a capacidade de IA: novos formatos de teste, medidas mais estáveis, a expectativa de tokens por segundo de
+um LLM e um retrato mais fiel da CPU. A fórmula do score mudou: os scores de chips com mais de 8 GB não se comparam com os da
+0.1.0.
+
+### Adicionado
+- **Atenção de transformer no benchmark de IA:** mede a atenção (32 cabeças, 512 tokens) em fp16, a peça central dos LLMs.
+- **Geração de LLM com pesos int4:** mede quantos GB/s de pesos comprimidos cada chip lê, fora do score; só conta quando o
+  modelo compilado mostra os pesos em int4 (ADR-0010).
+- **fp16 com acumulação em fp16 pela CUDA:** a matmul em fp16 é medida também acumulando em fp16, o modo que o declarado das
+  placas de consumo supõe; aparece nos testes, fora do número do chip, que é o da acumulação em fp32 (ADR-0006).
+- **Opções da linha de comando:** `--version`, `--help` depois de qualquer comando, `--opcao=valor`, e uma opção desconhecida
+  passa a ser erro (código 2) com a lista das aceitas.
+- **Autocompletar** para os dois nomes, `hw-ai-probe` e `hw`; `__version__` no pacote.
+- **Autoria:** nome no LICENSE e em `authors`/`maintainers` do `pyproject.toml` (sem e-mail), como nos projetos abertos.
+- **Publicação pela Release do GitHub:** a versão do pacote vem da etiqueta da release; pré-lançamento vai para o TestPyPI
+  (desligada até o repositório ser público).
+- **Fonte de energia na medida de IA:** `power_source` diz se a máquina estava na tomada ou na bateria; na bateria, o comando
+  avisa que os números podem sair 30–60% menores.
+- **Teto de tokens por segundo:** `llm_3b_int4_tok_s` a `llm_70b_int4_tok_s` por chip, pela banda medida; `null` quando o
+  modelo não cabe na memória do chip (com 1 GB de folga para o contexto, as ativações e o runtime).
+- **TOPS somados da máquina:** `total_int8_tops`, `total_fp16_tops` e os declarados.
+- **CPU híbrida:** núcleos de desempenho e eficientes no inventário; o maior cache do processador (`cache_mb`).
+- **Instruções da CPU pelo `cpuid`:** o AVX-VNNI aparece no Windows; AVX-512 e AMX só contam se o sistema os habilitou, o
+  que a lib lê pela API do Windows (ADR-0009).
+- **Aviso no `get usage`:** quando os contadores do Windows não respondem, a saída de erro diz por quê.
+- **Suporte oficial escrito:** Windows x64 primeiro, Linux depois, Python 3.10 ou mais novo (ADR-0011).
+
+### Mudado
+- **Nome:** a lib se chamava elo-hardware e passa a ser **hw-ai-probe**: o pacote, o import (`hw_ai_probe`), os comandos
+  (`hw-ai-probe` e o apelido `hw`), a pasta de configuração (`~/.hw-ai-probe`), as variáveis (`HW_AI_PROBE_*`) e os esquemas
+  (`hw-ai-probe/inventory/v3`, `hw-ai-probe/measurements/v2`).
+- **Score de IA:** a memória soma um ponto a cada vez que dobra acima de 8 GB, no lugar do teto de 32 GB (ADR-0008). Todos os
+  scores de chips com mais de 8 GB mudam.
+- **Soma da máquina por domínio de memória:** CPU, GPU integrada e NPU dividem a RAM, então da soma entra o melhor deles,
+  mais cada placa dedicada (ADR-0008).
+- **Banda de memória:** medida em vários tamanhos acima do dobro do cache; vale o melhor (ADR-0007).
+- **Vazão de cada teste:** a mediana de três janelas no mesmo tempo total (ADR-0006).
+- **Página do `cpuid`:** nasce gravável e vira só leitura e execução antes de rodar (W^X), o que evita alarme de antivírus e
+  de políticas corporativas.
+
+### Corrigido
+- **Fonte de energia no Linux:** reconhece também as fontes USB_DCP, USB_CDP, USB_ACA e USB_PD_PPS, ignora entradas de periféricos
+  (`scope` igual a `Device`: mouse, base, controle) e, numa máquina sem bateria própria (um desktop), diz `ac` em vez de `battery`.
+- **Árvore de processos sem `/proc`** (macOS): devolve vazio em vez de falhar.
+- **`logs run`** de uma execução que terminou bem violava o contrato (o campo `status` do evento de fim).
+- **PyTorch no mesmo ambiente da lib** não era achado, e a busca nos ambientes esquecia o `torch` quando o OpenVINO era
+  procurado antes: a CUDA ficava sem medida.
+- **Inventário coletado duas vezes** no `get capability` e no `run benchmark ai <id>`.
+- **Atenção na NPU:** era reprovada por uma soma da conferência que dava infinito; a conferência soma um eixo por vez e a atenção
+  passa a contar (ADR-0006).
+- **int8 pela CUDA:** a matriz B ia em ordem de linha e a medida caía num caminho lento da biblioteca de matrizes; com o
+  layout certo, uma RTX de notebook passa de ~22 para ~80 TOPS (ADR-0006).
+- **Cache do processador:** a estrutura do Windows era lida com o alinhamento errado e dava 4 MB no lugar de 24.
+- **Medida pela CUDA:** o resultado se perdia no fim da medida.
+- **Banda da placa pela CUDA:** os tamanhos não dependem mais do cache da CPU.
+- **Liberação de memória:** os testes de banda e de int4 liberam o modelo também quando falham no meio.
+- **Núcleos de baixo consumo no Linux:** passam a contar como eficientes.
+
+## [0.1.0] - 2026-12-12
+
+Primeira versão: inventário, uso ao vivo, benchmarks conferidos e capacidade de IA, com console em inglês e saída em JSON
+validada por contrato.
+
+### Adicionado
+- **Inventário agnóstico de marca:** CPU, memória, discos, GPUs e NPUs como `tipo.número`, com os runtimes de IA que podem usar
+  cada dispositivo e o que instalar quando nenhum pode (ADR-0004); no Windows pelo CIM, pelo registro, pelo DXGI e pelo DXCore,
+  no Linux por `/proc` e `/sys`; avisos quando uma fonte falha.
+- **Uso ao vivo (`get usage`):** memória, CPU, cada GPU e NPU, temperatura, clock e o link PCIe atual.
+- **Benchmarks de memória e disco** só com a biblioteca padrão, conferidos por sha256.
+- **Capacidade de IA (`get capability`, `run benchmark ai`):** TOPS declarados e medidos em int8 e fp16 por todos os runtimes
+  de cada chip, banda de memória, latência e o score do chip e da máquina (ADR-0006).
+- **Sentinela de execuções:** início, sinais de vida, fim e erro em JSONL; execuções travadas e perdidas.
+- **Plugins de runtime** (CUDA, OpenVINO, DirectML, Vulkan, ROCm, Metal) em processo isolado (ADR-0002).
+- **Contrato das saídas** com nomes e unidades iguais em todos os comandos (ADR-0005).
+- **Console `<verbo> <recurso>`** com `api-resources`, `explain`, `completion` e saída em tabela ou JSON.
+
