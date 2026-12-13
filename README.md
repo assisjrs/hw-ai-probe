@@ -317,7 +317,7 @@ Siga na ordem; a instalação precisa de rede (PyPI), a ferramenta depois não u
 | `get devices` / `describe device <id>` | os dispositivos e os backends de cada um |
 | `scan devices [--file f.json]` | o inventário completo (esquema `hw-ai-probe/inventory/v3`) |
 | `get usage` | o uso agora (memória; CPU; cada GPU e NPU: motor mais ocupado e memória em uso; temperatura, clock e link PCIe) |
-| `run benchmark memory [--size-mb N]` / `run benchmark disk --folder <pasta> [--size-mb N]` | os testes rápidos, sempre conferidos |
+| `run benchmark memory [--size-mb N] [--file f.json]` / `run benchmark disk --folder <pasta> [--size-mb N] [--file f.json]` | os testes rápidos, sempre conferidos; com `--file`, gravam o resultado; uma opção de outro benchmark é erro |
 | `get capability [id...]` | a capacidade de IA declarada de cada chip (TOPS int8 e fp16, banda, memória para IA; rápido) |
 | `run benchmark ai [id...] [--seconds N] [--file f.json]` | a capacidade medida de cada chip e o score do chip e da máquina (pesado: aquece todos os chips) |
 | `get config` / `set backend-python <backend> <python>` / `set python-search <pasta...> [--add]` | onde mora o Python de cada backend |

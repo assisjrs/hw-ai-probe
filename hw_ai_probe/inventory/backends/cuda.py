@@ -2,6 +2,7 @@
 import ntpath, os, subprocess
 
 NAME = 'cuda'
+MEASURED_TYPES = ('gpu',)                 # run benchmark ai: the cards CUDA sees
 FIELDS = 'index,name,memory.total,driver_version,compute_cap'
 MIN_PRECISION = {'fp16': (5, 3), 'int8': (6, 1), 'bf16': (8, 0), 'fp8': (8, 9)}
 PRECISION_ORDER = ('fp32', 'fp16', 'bf16', 'int8', 'fp8')

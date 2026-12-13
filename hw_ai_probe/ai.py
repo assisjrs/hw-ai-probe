@@ -177,6 +177,19 @@ def plugin_meters():
     return {name: mod.measure for name, mod in _backends.discover() if hasattr(mod, 'measure')}
 
 
+def measuring_backends(kind):
+    """the backends whose plugin measures this type of chip (MEASURED_TYPES of the plugin; without it, every AI type)"""
+    return [name for name, mod in _backends.discover() if hasattr(mod, 'measure') and kind in getattr(mod, 'MEASURED_TYPES', AI_TYPES)]
+
+
+def _no_runtime_hint(d):
+    """what to do when no runtime measures the chip: the device hint (what to install for it) or the runtimes that measure its type"""
+    if d.get('hint'): return d['hint']
+    found = measuring_backends(d['type']); backend = found[0] if len(found) == 1 else '<backend>'
+    return (f"install {' or '.join(found) or 'an AI runtime'} in a Python environment and point the library to it: "
+            f'hw-ai-probe set backend-python {backend} <python> (or set python-search <folder>)')
+
+
 MEASURES = ('int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s')
 CHECK_BY_TEST = {'int8_tops': 'int8', 'fp16_tops': 'fp16', 'memory_bandwidth_gb_s': 'bandwidth'}
 EXTRAS = ('transfer_gb_s', 'compile_s', 'startup_s', 'release_s', 'memory_released', 'fp16_runs_as', 'int8_runs_as')
@@ -228,8 +241,7 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
         empty = {**base, **EMPTY_ROW, 'score': None, 'checked': False, 'check': None, 'problem': None, 'hint': None}
         measures = _measure_all(d, ctx, meters, seconds)
         if not measures:
-            rows.append({**empty, 'problem': 'no AI runtime that can measure this device', 'hint': d.get('hint') or
-                           'install an AI runtime for this device and point the library to its Python (see the hint of: hw-ai-probe get devices)'})
+            rows.append({**empty, 'problem': 'no AI runtime that can measure this device', 'hint': _no_runtime_hint(d)})
             continue
         candidates = [_from_runtime(empty, b, m) for b, m in measures]
         # the fully checked runtime beats a partial one, even with a higher score; then, the highest score

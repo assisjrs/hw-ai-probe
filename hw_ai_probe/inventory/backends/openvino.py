@@ -4,6 +4,7 @@ there, in a separate process. With neither, the plugin disappears."""
 import inspect, json, os, re
 
 NAME = 'openvino'
+MEASURED_TYPES = ('cpu', 'gpu', 'npu')     # run benchmark ai: its CPU, GPU and NPU devices
 MODULE = 'openvino'
 PRECISIONS = ('fp32', 'fp16', 'bf16', 'int8', 'int4')
 OTHER_PYTHON_TIMEOUT_S = 120

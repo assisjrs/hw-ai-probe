@@ -16,6 +16,34 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   o TOPS declarado da CPU. Agora vem do `cpufreq`, senão do `@ N GHz` do nome, senão (só dentro de um hipervisor) do `cpu MHz`
   fixo do `/proc/cpuinfo`; numa máquina física esse último continua fora, porque é o clock do momento.
 - **`precisions` com `fp16`:** uma CPU com `avx512_fp16` calcula fp16 nativamente e passa a listar `fp16`.
+- **`run benchmark ai` sem runtime diz o motivo na tabela:** a linha do chip saía só com `-` e `checked: False`; o motivo
+  estava só no `-o json`, e a dica mandava olhar o `hint` do `get devices`, vazio para a CPU. A tabela ganha as colunas
+  `problem` e `hint`, e a dica diz qual runtime mede aquele tipo de chip e como apontar para ele (`set backend-python`).
+- **`get runs`, `get health` e `logs run` com um `--log` que não existe são erro:** antes respondiam `healthy: True` com zero
+  execuções, como se estivesse tudo bem. Agora saem com código 2, `error: log not found` e a dica para conferir o caminho;
+  `logs run --follow` continua podendo esperar o log nascer.
+- **Valores de várias linhas não quebram mais as tabelas:** um traceback em `problem` espalhava as linhas por baixo das outras
+  colunas. Na tabela, as linhas se juntam com ` | ` na mesma linha; o `-o json` mantém o texto como está.
+- **`run benchmark memory` e `disk` gravam com `--file`:** aceitavam a opção e não gravavam nada. Agora gravam o resultado,
+  como o `ai`, e uma opção de outro benchmark (`--seconds` no `memory`, `--size-mb` ou `--folder` no `ai`) é erro com a lista
+  das opções que aquele benchmark aceita, em vez de ser ignorada em silêncio.
+
+### Testado neste hardware
+VM Linux x86-64 de nuvem: Xeon Family 6 Model 173 (4 vCPUs, AMX int8/bf16, AVX-512 com FP16, VNNI), 504 MB de L3 do
+host, 16 GB de RAM, sem swap, sem GPU nem NPU, sem `cpufreq` e sem DMI (sem módulos de RAM); Python 3.13, OpenVINO 2026.5 num
+venv separado (`set backend-python openvino`).
+- **Suíte:** 341 testes passaram, 17 pulados (os de Windows e os que pedem PyTorch).
+- **Todos os comandos:** 95 verificações, nenhuma falha. São os 13 comandos de `api-resources` mais `version`, `help`,
+  `completion` e `explain` de cada recurso, em `table`, `wide` e `json`; cada JSON e cada arquivo gravado (`scan devices`,
+  benchmarks) foram conferidos contra `contract.json`, e os caminhos de erro (comando, dispositivo, opção e formato
+  desconhecidos, `--log` ausente) saíram com código 2 e `{error, hint}`.
+- **Inventário:** `cpu.0` com `base_clock_mhz` 2300, `cache_mb` 504.0, `precisions` fp32, fp16, bf16, int8; backend `openvino`.
+- **Capacidade declarada:** 18,84 TOPS int8 e 9,42 TOPS fp16 (4 núcleos × 2,3 GHz × AMX).
+- **`run benchmark memory`:** 23,6 GB/s de cópia (47,2 GB/s de leitura + escrita), 4 threads, conferido por sha256.
+- **`run benchmark disk`:** 863 MB/s de escrita e 1495 MB/s de leitura sem cache do SO, conferido por sha256.
+- **`run benchmark ai` (OpenVINO na CPU, matriz de 1024 MB):** int8 5,32 TOPS, fp16 3,71 TOPS, banda 48,9 GB/s, int4 9,6 GB/s
+  de pesos; teto de 29,6 tokens/s para 3B, 12,7 para 7B e 6,4 para 14B em int4; score 754, tudo conferido. Entre rodadas o
+  int8 variou de 5,3 a 5,8 TOPS e a banda de 38 a 49 GB/s (VM compartilhada).
 
 ## [0.3.1] - 2026-12-13
 

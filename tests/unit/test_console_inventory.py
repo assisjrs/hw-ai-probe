@@ -108,3 +108,21 @@ def test_the_inventory_is_collected_once_per_command(monkeypatch):
     import io
     assert main.console(collect).run(['get', 'capability', 'cpu.0', '-o', 'json'], output=io.StringIO()) == 0
     assert len(collect_calls) == 1
+
+
+def test_memory_and_disk_write_their_result_with_file(tmp_path, capsys):
+    """'run benchmark memory --file f.json' answered 0 and wrote nothing (only ai used --file); now every benchmark writes what it shows"""
+    for name, extra in (('memory', []), ('disk', ['--folder', str(tmp_path)])):
+        target = tmp_path / 'out' / f'{name}.json'
+        exit_code, out, _ = run_cmd(capsys, 'run', 'benchmark', name, *extra, '--size-mb', '2', '--file', str(target), '-o', 'json')
+        assert exit_code == 0 and target.exists()
+        assert json.loads(target.read_text(encoding='utf-8'))['benchmark'] == name == json.loads(out)['benchmark']
+
+
+def test_an_option_of_another_benchmark_is_an_error(tmp_path, capsys):
+    """--seconds on memory, --folder on ai, --size-mb on ai were accepted and ignored in silence: the reader thought they counted"""
+    for argv in (('memory', '--seconds', '9'), ('memory', '--folder', str(tmp_path)), ('ai', '--size-mb', '64'), ('ai', '--folder', str(tmp_path)),
+                 ('disk', '--folder', str(tmp_path), '--seconds', '1')):
+        exit_code, out, _ = run_cmd(capsys, 'run', 'benchmark', *argv, '-o', 'json')
+        e = json.loads(out)
+        assert exit_code == 2 and 'does not apply' in e['error'] and 'accepts' in e['hint'], argv

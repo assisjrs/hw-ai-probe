@@ -216,3 +216,20 @@ def test_redirected_output_in_a_legacy_code_page_stays_readable():
         out.flush(); text = raw.getvalue().decode('utf-8')                 # always valid UTF-8 (JSON: plain ASCII)
         if '-o' in argv: assert text.isascii() and json.loads(text)['name'] == 'Júnior × 2 — ok →'
         else: assert '→' in text
+
+
+def test_a_value_with_several_lines_stays_on_its_row_in_the_table(capsys):
+    """a traceback in 'problem' used to break the table: its lines fell under the other columns. In the table the lines join with
+    ' | ' on the row; -o json keeps the text as it is"""
+    c = Console('test', '1.2.3', 'test console')
+
+    @c.command('get', 'runs', 'the runs')
+    def _runs(names, options, rest):
+        return [{'run': 'a', 'problem': 'Traceback (most recent call last):\n  File "x", line 1\nMemoryError: out of memory\n'},
+                {'run': 'b', 'problem': None}]
+
+    assert c.run(['get', 'runs']) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 3 and lines[1].split(None, 1) == ['a', 'Traceback (most recent call last): | File "x", line 1 | MemoryError: out of memory']
+    assert c.run(['get', 'runs', '-o', 'json']) == 0
+    assert json.loads(capsys.readouterr().out)[0]['problem'].endswith('MemoryError: out of memory\n')

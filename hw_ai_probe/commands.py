@@ -41,6 +41,8 @@ MEASURE_FIELDS = {'benchmark': 'memory, disk or ai', 'device': 'what was measure
                  'total_fp16_tops': 'ai, machine: measured fp16 TOPS summed over the chips', 'declared_total_int8_tops': 'ai, machine: '
                  'declared int8 TOPS summed over the chips', 'declared_total_fp16_tops': 'ai, machine: declared fp16 TOPS summed over the chips'}
 BENCHMARKS = ('ai', 'disk', 'memory')
+BENCHMARK_OPTIONS = {'ai': ('seconds', 'file'), 'disk': ('folder', 'size_mb', 'file'), 'memory': ('size_mb', 'file')}   # each one's own
+OPTIONS_OF_ALL_BENCHMARKS = {o for opts in BENCHMARK_OPTIONS.values() for o in opts}
 CAPABILITY_FIELDS = {
     'device': 'the generic id (cpu.0, gpu.0, npu.0)', 'name': 'commercial name',
     'declared_int8_tops': 'int8 tera-operations per second the chip promises (dense, no sparsity): the runtime catalogue, the driver '
@@ -85,7 +87,7 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
                'parallel; integrated GPU, NPU and CPU share the system RAM), total_int8_tops and total_fp16_tops (the measured TOPS of '
                'the chips added up) and declared_total_int8_tops / declared_total_fp16_tops (the same for the declared)'}
 AI_COLUMNS = {'devices': ('device', 'name', 'backend', 'int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s', 'memory_mb', 'llm_7b_int4_tok_s',
-                          'score', 'checked'),
+                          'score', 'checked', 'problem', 'hint'),
               'tests': ('device', 'backend', 'test', 'precision', 'runs_as', 'throughput_tops', 'bandwidth_gb_s', 'latency_ms', 'error_pct',
                         'checked')}
 
@@ -143,16 +145,23 @@ def register(con, collect):
         return [x for x in ai.declared(inv, ctx=common.Ctx()) if x['device'] in ids]
 
     @con.command('run', 'benchmark', 'quick benchmark: memory | disk --folder <folder> (optional --size-mb N) | ai [device...] '
-                 '(--seconds N per test, --file <f.json>; TOPS, bandwidth and the AI score of each chip and the machine; heavy: '
-                 'it warms every chip, so run it when the GPU is idle); always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **AI_FIELDS}, options=('file', 'seconds', 'folder', 'size_mb'))
+                 '(--seconds N per test; TOPS, bandwidth and the AI score of each chip and the machine; heavy: '
+                 'it warms every chip, so run it when the GPU is idle); --file <f.json> writes the result; always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **AI_FIELDS}, options=('file', 'seconds', 'folder', 'size_mb'))
     def _run(names, options, rest):
         if not names or names[0] not in BENCHMARKS:
             raise Error(f'unknown benchmark: {names[0]}' if names else 'missing benchmark name', f'available: {", ".join(BENCHMARKS)}')
+        other = [o for o in options if o in OPTIONS_OF_ALL_BENCHMARKS and o not in BENCHMARK_OPTIONS[names[0]]]
+        if other:                                                       # an option of another benchmark is not ignored in silence
+            raise Error(f'--{other[0].replace("_", "-")} does not apply to run benchmark {names[0]}',
+                        f'run benchmark {names[0]} accepts: ' + ', '.join(f'--{o.replace("_", "-")}' for o in BENCHMARK_OPTIONS[names[0]]))
         if names[0] == 'ai': return _ai(names[1:], options)
-        size_mb = _size(options)
-        if names[0] == 'memory': return benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
-        folder = options.get('folder'); folder = None if folder is True else folder
-        return benchmarks.disk(folder, **({'size_mb': size_mb} if size_mb else {}))
+        size_mb = _size(options); target = _file(options)
+        if names[0] == 'memory': r = benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
+        else:
+            folder = options.get('folder'); folder = None if folder is True else folder
+            r = benchmarks.disk(folder, **({'size_mb': size_mb} if size_mb else {}))
+        if target: _write_json(target, r)
+        return r
 
 
 def _warn(w):
@@ -206,9 +215,12 @@ EVENT_FIELDS = {'event_at': 'time of the event (ISO 8601 UTC)', 'run': 'the run'
                  'heartbeat_max_s': 'start event: seconds without a heartbeat before the run counts as stalled'}
 
 
-def _log(options):
+def _log(options, must_exist=True):
+    """the --log path; it must exist unless the command waits for it (logs run --follow)"""
     v = options.get('log')
     if not v or v is True: raise Error('missing --log', 'point to the JSONL log of the runs: --log <file.jsonl> (the program that uses the library knows where its own is)')
+    if must_exist and not os.path.isfile(str(v)):
+        raise Error(f'log not found: {v}', 'check the path given to --log: the log is the file the runs write (sentinel.Run or watch_process)')
     return str(v)
 
 
@@ -295,7 +307,7 @@ def register_sentinel(con):
     @con.command('logs', 'run', 'the events of one run (auditable JSONL): logs run <run> --log <file.jsonl> [--follow]', fields=EVENT_FIELDS, options=('log', 'follow'))
     def _logs(names, options, rest):
         import time
-        path = _log(options)
+        path = _log(options, must_exist=not options.get('follow'))
         if not names: raise Error('missing run', 'list the runs with: get runs --log <file.jsonl>')
         evs = sentinel.events(path, names[0])
         if not evs and not options.get('follow'): raise Error(f'unknown run: {names[0]}', 'list the runs with: get runs --log <file.jsonl>')
