@@ -7,13 +7,17 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 ## [Não lançado]
 
 ### Mudado
-- **API Python em inglês:** o pacote `hw_ai_probe.inventario` passa a `hw_ai_probe.inventory` (`from hw_ai_probe.inventory import
-  levantar`) e os módulos passam a `commands`, `contract`, `power`, `ai`, `measurements`, `processes`, `sentinel`, `usage`,
-  `gpu_usage`, `inventory.common` e `inventory.instructions`; o parâmetro `inventario=` de `usage.ler` passa a `inventory=`. O
-  arquivo do contrato passa a `contract.json`, e as saídas `python: uso_gpu.*` do contrato, a `python: gpu_usage.*`. Os nomes das
-  funções não mudam.
+- **API Python em inglês:** todo o código passa a inglês — pacotes, módulos, funções, classes, constantes, parâmetros,
+  comentários e docstrings. Os principais: `hw_ai_probe.inventory` (`collect()` no lugar de `levantar()`), `commands`,
+  `contract` (`validate()`), `power`, `ai` (`measure()`), `measurements` (`now()`, `from_local()`, `load()`, `write()`,
+  `register()`), `processes` (`parents_of()`), `sentinel` (`Run`, `watch_process()`, `events()`, `health()`), `usage`,
+  `gpu_usage` (`read_now()`, `read_devices()`), `console` (`Console.command()`, `Console.run()`, `Error`). O parâmetro
+  `inventario=` de `usage.read` passa a `inventory=`. O arquivo do contrato passa a `contract.json`, e as saídas
+  `python: uso_gpu.*` do contrato, a `python: gpu_usage.read_now()` e `read_devices()`.
 
 ### Corrigido
+- **Classe de erro `timeout` por engano:** uma saída com "passed" seguido de número ("checks passed 10/12") era
+  classificada como `timeout`.
 - **`explain` incompleto:** `explain runs` não explicava `pid`, `pid_started_at` e `heartbeat_max_s` dos eventos; `explain health`,
   os campos das execuções dentro de `problems`; `explain benchmark`, os campos de `result` (memória e disco), da referência e
   da máquina (`best_score`, `total_score` e os totais de TOPS).

@@ -44,7 +44,7 @@ hw-ai-probe = "hw_ai_probe.__main__:main"
 hw = "hw_ai_probe.__main__:main"
 
 [tool.setuptools.dynamic]
-version = {attr = "hw_ai_probe.VERSAO"}
+version = {attr = "hw_ai_probe.VERSION"}
 
 [tool.setuptools.packages.find]
 include = ["hw_ai_probe*"]

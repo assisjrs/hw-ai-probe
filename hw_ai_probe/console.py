@@ -1,27 +1,27 @@
-"""Console de linha de comando no formato <verbo> <recurso>, sem dependências e sem saber de hardware: outro programa pode reutilizá-lo.
+"""Command-line console in the <verb> <resource> format, dependency-free and unaware of hardware: another program can reuse it.
 
-  <programa> <verb> <resource> [name...] [--option value | --flag] [-o table|json] [-- command...]
+  <program> <verb> <resource> [name...] [--option value | --flag] [-o table|json] [-- command...]
 
-Cada comando é uma função f(nomes, opcoes, resto) registrada com @console.comando(verbo, recurso, ajuda) e devolve o DADO:
-  lista de dicionários → tabela (cabeçalho em maiúsculas; vazio vira '-')   dicionário → 'chave: valor' por linha
-  texto → como está                                                       None → nada
-Com -o json, o dado sai tal qual (estável, para uma IA ler). Erro: Erro(mensagem, dica) → stderr 'error: …' + 'hint: …' e
-código 2 (com -o json, {"error", "hint"} na saída). Falha inesperada → código 1, com o tipo da exceção.
-Sempre existem: api-resources (os verbos e recursos), version e help.
-Tudo o que sai é em inglês, como nas ferramentas de linha de comando comuns: comandos, ajuda, erros e JSON (artefato de contato com outras
-pessoas e máquinas). O código por dentro segue em português."""
+Each command is a function f(names, options, rest) registered with @console.command(verb, resource, help_text) and returns the DATA:
+  list of dicts -> table (uppercase header; empty becomes '-')   dict -> 'key: value' per line
+  text -> as is                                                  None -> nothing
+With -o json, the data comes out as is (stable, for an AI to read). Error: Error(message, hint) -> stderr 'error: ...' + 'hint: ...' and
+exit code 2 (with -o json, {"error", "hint"} on the output). Unexpected failure -> exit code 1, with the exception type.
+These always exist: api-resources (the verbs and resources), version and help.
+Everything that is output is in English, as in common command-line tools: commands, help, errors and JSON (the part other people
+and machines deal with)."""
 import json, sys
 
-FORMATOS = ('table', 'wide', 'json')
+FORMATS = ('table', 'wide', 'json')
 
 
-class Erro(Exception):
-    """erro esperado: a mensagem e o que fazer"""
-    def __init__(self, mensagem, dica=None):
-        super().__init__(mensagem); self.mensagem, self.dica = mensagem, dica
+class Error(Exception):
+    """expected error: the message and what to do about it"""
+    def __init__(self, message, hint=None):
+        super().__init__(message); self.message, self.hint = message, hint
 
 
-def _texto(v):
+def _text(v):
     if v is None or v == '' or v == []: return '-'
     if isinstance(v, (list, tuple)): return ', '.join(_item(x) for x in v)
     if isinstance(v, dict): return json.dumps(v, ensure_ascii=False)
@@ -29,167 +29,167 @@ def _texto(v):
 
 
 def _item(x):
-    """dicionário dentro de lista, na tabela: os valores presentes juntos por ':' ({'name': 'cuda', 'index': 0} → cuda:0)"""
+    """a dict inside a list, in the table: the present values joined by ':' ({'name': 'cuda', 'index': 0} → cuda:0)"""
     if isinstance(x, dict): return ':'.join(str(w) for w in x.values() if w is not None)
-    return _texto(x)
+    return _text(x)
 
 
-def tabela(linhas, colunas=None, cabecalho=True):
-    """colunas: as que a tabela mostra (None = todas, como no -o wide); cabecalho=False para scripts (--no-headers)"""
-    if not linhas: return '(nothing)'
-    cols = [c for c in (colunas or list(dict.fromkeys(k for l in linhas for k in l)))]
-    celulas = ([[c.upper() for c in cols]] if cabecalho else []) + [[_texto(l.get(c)) for c in cols] for l in linhas]
-    larg = [max(len(r[i]) for r in celulas) for i in range(len(cols))]
-    return '\n'.join('   '.join(r[i].ljust(larg[i]) for i in range(len(cols))).rstrip() for r in celulas)
+def table(rows, columns=None, header_row=True):
+    """columns: the ones the table shows (None = all, as in -o wide); header_row=False for scripts (--no-headers)"""
+    if not rows: return '(nothing)'
+    cols = [c for c in (columns or list(dict.fromkeys(k for l in rows for k in l)))]
+    cells = ([[c.upper() for c in cols]] if header_row else []) + [[_text(l.get(c)) for c in cols] for l in rows]
+    widths = [max(len(r[i]) for r in cells) for i in range(len(cols))]
+    return '\n'.join('   '.join(r[i].ljust(widths[i]) for i in range(len(cols))).rstrip() for r in cells)
 
 
-def chave_valor(d, recuo='', colunas=None, cabecalho=True):
-    """colunas: as da tabela de uma lista de dicionários dentro do dicionário (ex.: os chips do benchmark de IA)"""
+def key_value(d, indent='', columns=None, header_row=True):
+    """columns: those of the table for a list of dicts inside the dict (e.g. the chips of the AI benchmark)"""
     out = []
     for k, v in d.items():
-        if isinstance(v, dict) and v: out += [f'{recuo}{k}:', chave_valor(v, recuo + '  ', colunas, cabecalho)]
+        if isinstance(v, dict) and v: out += [f'{indent}{k}:', key_value(v, indent + '  ', columns, header_row)]
         elif isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
-            cols = colunas.get(k) if isinstance(colunas, dict) else colunas      # {lista: colunas} quando há mais de uma tabela
-            out += [f'{recuo}{k}:'] + [recuo + '  ' + l for l in tabela(v, cols, cabecalho).splitlines()]
-        else: out.append(f'{recuo}{k}: {_texto(v)}')
+            cols = columns.get(k) if isinstance(columns, dict) else columns      # {list: columns} when there is more than one table
+            out += [f'{indent}{k}:'] + [indent + '  ' + l for l in table(v, cols, header_row).splitlines()]
+        else: out.append(f'{indent}{k}: {_text(v)}')
     return '\n'.join(out)
 
 
-def _ler_argv(argv):
-    """(posicionais, opcoes, formato, resto): --chave valor, --chave sozinha = True, -o formato, tudo depois de -- vai em resto"""
-    if '--' in argv: i = argv.index('--'); argv, resto = argv[:i], argv[i + 1:]
-    else: resto = []
+def _parse_argv(argv):
+    """(positionals, options, format, rest): --key value, a lone --key = True, -o format, everything after -- goes in rest"""
+    if '--' in argv: i = argv.index('--'); argv, rest = argv[:i], argv[i + 1:]
+    else: rest = []
     pos, op, fmt, k = [], {}, 'table', 0
     while k < len(argv):
         a = argv[k]
-        if a in ('-o', '--output'):                                     # sempre o formato (o arquivo de saída é --file)
-            if k + 1 >= len(argv): raise Erro('missing format after -o', f'use -o {" or -o ".join(FORMATOS)}')
+        if a in ('-o', '--output'):                                     # always the format (the output file is --file)
+            if k + 1 >= len(argv): raise Error('missing format after -o', f'use -o {" or -o ".join(FORMATS)}')
             fmt = argv[k + 1]; k += 2; continue
-        if a.startswith('--') and '=' in a:                                # --chave=valor
-            nome, valor = a[2:].split('=', 1); op[nome.replace('-', '_')] = valor; k += 1; continue
+        if a.startswith('--') and '=' in a:                                # --key=value
+            name, value = a[2:].split('=', 1); op[name.replace('-', '_')] = value; k += 1; continue
         if a.startswith('--'):
-            nome = a[2:].replace('-', '_')
-            if k + 1 < len(argv) and not argv[k + 1].startswith('-'): op[nome] = argv[k + 1]; k += 2
-            else: op[nome] = True; k += 1
+            name = a[2:].replace('-', '_')
+            if k + 1 < len(argv) and not argv[k + 1].startswith('-'): op[name] = argv[k + 1]; k += 2
+            else: op[name] = True; k += 1
             continue
         pos.append(a); k += 1
-    if fmt not in FORMATOS: raise Erro(f'unknown output format: {fmt}', f'use -o {" or -o ".join(FORMATOS)}')
-    return pos, op, fmt, resto
+    if fmt not in FORMATS: raise Error(f'unknown output format: {fmt}', f'use -o {" or -o ".join(FORMATS)}')
+    return pos, op, fmt, rest
 
 
-OPCOES_GLOBAIS = ('no_headers', 'help', 'version')          # valem em qualquer comando (o -o é lido à parte)
+GLOBAL_OPTIONS = ('no_headers', 'help', 'version')          # valid on any command (-o is read separately)
 
 
 class Console:
-    def __init__(self, nome, versao, descricao, apelidos=()):
-        """apelidos: outros nomes do mesmo programa (um comando curto), que o autocompletar também cobre"""
-        self.nome, self.versao, self.descricao, self.apelidos = nome, versao, descricao, tuple(apelidos)
-        self._cmds = {}        # (verbo, recurso ou apelido) → {f, ajuda, recurso, apelidos, colunas, campos}
-        self._ordem = []
+    def __init__(self, name, version, description, aliases=()):
+        """aliases: other names for the same program (a short command), which tab completion also covers"""
+        self.name, self.version, self.description, self.aliases = name, version, description, tuple(aliases)
+        self._cmds = {}        # (verb, resource or alias) -> {f, help, resource, aliases, columns, fields, options}
+        self._order = []
 
-    def comando(self, verbo, recurso, ajuda, apelidos=(), colunas=None, campos=None, opcoes=None):
-        """colunas: as da tabela padrão (o -o wide e o json mostram todas); campos: {campo: o que é}, para o explain; opcoes: as
-        opções que o comando aceita (com '_' no lugar de '-'): uma opção fora delas é erro; None = aceita qualquer uma"""
-        def registra(f):
-            c = {'f': f, 'ajuda': ajuda, 'recurso': recurso, 'apelidos': tuple(apelidos), 'colunas': colunas, 'campos': dict(campos or {}),
-                 'opcoes': None if opcoes is None else tuple(opcoes)}
-            for r in (recurso, *apelidos): self._cmds[(verbo, r)] = c
-            self._ordem.append((verbo, recurso)); return f
-        return registra
+    def command(self, verb, resource, help_text, aliases=(), columns=None, fields=None, options=None):
+        """columns: those of the default table (-o wide and json show all of them); fields: {field: what it is}, for explain; options: the
+        options the command accepts (with '_' in place of '-'): an option outside them is an error; None = accepts any"""
+        def register_fn(f):
+            c = {'f': f, 'help': help_text, 'resource': resource, 'aliases': tuple(aliases), 'columns': columns, 'fields': dict(fields or {}),
+                 'options': None if options is None else tuple(options)}
+            for r in (resource, *aliases): self._cmds[(verb, r)] = c
+            self._order.append((verb, resource)); return f
+        return register_fn
 
-    def recursos(self):
-        return [{'verb': v, 'resource': r, 'aliases': list(self._cmds[(v, r)]['apelidos']), 'help': self._cmds[(v, r)]['ajuda']} for v, r in self._ordem]
+    def resources(self):
+        return [{'verb': v, 'resource': r, 'aliases': list(self._cmds[(v, r)]['aliases']), 'help': self._cmds[(v, r)]['help']} for v, r in self._order]
 
-    FIXOS = (('api-resources', 'the verbs and resources (-o json for an AI)'), ('explain <resource>', 'the fields of a resource'),
+    BUILTIN_COMMANDS = (('api-resources', 'the verbs and resources (-o json for an AI)'), ('explain <resource>', 'the fields of a resource'),
              ('completion powershell|bash', 'a Tab-completion script'), ('version', 'name and version'), ('help', 'this list'))
 
-    def ajuda(self):
-        largura = max([len(f'{v} {r}') for v, r in self._ordem] + [len(c) for c, _ in self.FIXOS])
-        cmds = '\n'.join(f'  {v} {r}'.ljust(largura + 4) + self._cmds[(v, r)]['ajuda'] for v, r in self._ordem)
-        fixos = '\n'.join(f'  {c}'.ljust(largura + 4) + a for c, a in self.FIXOS)
-        return (f'{self.nome} {self.versao} — {self.descricao}\n\nUsage: {self.nome} <verb> <resource> [name...] [--option value] '
-                f'[-o table|wide|json] [--no-headers] [-- command...]\n\n{cmds}\n{fixos}')
+    def help(self):
+        width = max([len(f'{v} {r}') for v, r in self._order] + [len(c) for c, _ in self.BUILTIN_COMMANDS])
+        cmds = '\n'.join(f'  {v} {r}'.ljust(width + 4) + self._cmds[(v, r)]['help'] for v, r in self._order)
+        fixed = '\n'.join(f'  {c}'.ljust(width + 4) + a for c, a in self.BUILTIN_COMMANDS)
+        return (f'{self.name} {self.version} — {self.description}\n\nUsage: {self.name} <verb> <resource> [name...] [--option value] '
+                f'[-o table|wide|json] [--no-headers] [-- command...]\n\n{cmds}\n{fixed}')
 
-    def explicar(self, recurso):
-        """os campos de um recurso (pelo nome, singular ou apelido), juntando os de todos os comandos dele"""
-        alvo = next((c['recurso'] for (v, r), c in self._cmds.items() if r == recurso), None)
-        if alvo is None:
-            alvo = next((c['recurso'] for c in self._cmds.values() if recurso in c['apelidos'] or c['recurso'].rstrip('s') == recurso.rstrip('s')), None)
-        if alvo is None: raise Erro(f'unknown resource: {recurso}', f'list the resources with: {self.nome} api-resources')
-        cmds = [(v, r) for v, r in self._ordem if r == alvo or r.rstrip('s') == alvo.rstrip('s')]
-        campos = {}
-        for v, r in cmds: campos.update(self._cmds[(v, r)]['campos'])
-        return {'resource': alvo, 'commands': [f'{v} {r}' for v, r in cmds], 'fields': campos}
+    def explain(self, resource):
+        """the fields of a resource (by name, singular or alias), merging those of all its commands"""
+        target = next((c['resource'] for (v, r), c in self._cmds.items() if r == resource), None)
+        if target is None:
+            target = next((c['resource'] for c in self._cmds.values() if resource in c['aliases'] or c['resource'].rstrip('s') == resource.rstrip('s')), None)
+        if target is None: raise Error(f'unknown resource: {resource}', f'list the resources with: {self.name} api-resources')
+        cmds = [(v, r) for v, r in self._order if r == target or r.rstrip('s') == target.rstrip('s')]
+        fields = {}
+        for v, r in cmds: fields.update(self._cmds[(v, r)]['fields'])
+        return {'resource': target, 'commands': [f'{v} {r}' for v, r in cmds], 'fields': fields}
 
-    def completar(self, shell):
-        verbos = list(dict.fromkeys(v for v, _ in self._ordem)) + ['api-resources', 'explain', 'completion', 'version', 'help']
-        por_verbo = {v: sorted({r for (vv, r) in self._cmds if vv == v}) for v in dict.fromkeys(v for v, _ in self._ordem)}
+    def completion(self, shell):
+        verbs = list(dict.fromkeys(v for v, _ in self._order)) + ['api-resources', 'explain', 'completion', 'version', 'help']
+        by_verb = {v: sorted({r for (vv, r) in self._cmds if vv == v}) for v in dict.fromkeys(v for v, _ in self._order)}
         if shell == 'powershell':
-            casos = '\n'.join(f"        '{v}' {{ @({', '.join(repr(r) for r in rs)}) }}" for v, rs in por_verbo.items())
-            return (f"# {self.nome}: Tab completion. Use: {self.nome} completion powershell | Out-String | Invoke-Expression\n"
-                    f"Register-ArgumentCompleter -Native -CommandName {', '.join(repr(n) for n in (self.nome, *self.apelidos))} -ScriptBlock {{\n"
-                    f"    param($palavra, $linha, $cursor)\n"
-                    f"    $partes = @($linha.ToString().Split(' ', [StringSplitOptions]::RemoveEmptyEntries))\n"
-                    f"    $n = if ($palavra) {{ $partes.Count - 1 }} else {{ $partes.Count }}\n"
-                    f"    $opcoes = if ($n -le 1) {{ @({', '.join(repr(v) for v in verbos)}) }} else {{ switch ($partes[1]) {{\n{casos}\n        default {{ @() }} }} }}\n"
-                    f"    $opcoes | Where-Object {{ $_ -like \"$palavra*\" }} | ForEach-Object {{ [System.Management.Automation.CompletionResult]::new($_) }}\n}}")
+            cases = '\n'.join(f"        '{v}' {{ @({', '.join(repr(r) for r in rs)}) }}" for v, rs in by_verb.items())
+            return (f"# {self.name}: Tab completion. Use: {self.name} completion powershell | Out-String | Invoke-Expression\n"
+                    f"Register-ArgumentCompleter -Native -CommandName {', '.join(repr(n) for n in (self.name, *self.aliases))} -ScriptBlock {{\n"
+                    f"    param($word, $line, $cursor)\n"
+                    f"    $parts = @($line.ToString().Split(' ', [StringSplitOptions]::RemoveEmptyEntries))\n"
+                    f"    $n = if ($word) {{ $parts.Count - 1 }} else {{ $parts.Count }}\n"
+                    f"    $options = if ($n -le 1) {{ @({', '.join(repr(v) for v in verbs)}) }} else {{ switch ($parts[1]) {{\n{cases}\n        default {{ @() }} }} }}\n"
+                    f"    $options | Where-Object {{ $_ -like \"$word*\" }} | ForEach-Object {{ [System.Management.Automation.CompletionResult]::new($_) }}\n}}")
         if shell == 'bash':
-            casos = '\n'.join(f'        {v}) opcoes="{" ".join(rs)}";;' for v, rs in por_verbo.items())
-            fn = '_' + self.nome.replace('-', '_')
-            return (f"# {self.nome}: Tab completion. Use: source <({self.nome} completion bash)\n{fn}() {{\n"
-                    f"    local atual=${{COMP_WORDS[COMP_CWORD]}} opcoes\n"
-                    f'    if [ "$COMP_CWORD" -eq 1 ]; then opcoes="{" ".join(verbos)}"\n    else case "${{COMP_WORDS[1]}}" in\n{casos}\n        *) opcoes="";;\n    esac; fi\n'
-                    f'    COMPREPLY=($(compgen -W "$opcoes" -- "$atual"))\n}}\ncomplete -F {fn} {" ".join((self.nome, *self.apelidos))}')
-        raise Erro(f'unsupported shell: {shell}', 'use: completion powershell or completion bash')
+            cases = '\n'.join(f'        {v}) options="{" ".join(rs)}";;' for v, rs in by_verb.items())
+            fn = '_' + self.name.replace('-', '_')
+            return (f"# {self.name}: Tab completion. Use: source <({self.name} completion bash)\n{fn}() {{\n"
+                    f"    local cur=${{COMP_WORDS[COMP_CWORD]}} options\n"
+                    f'    if [ "$COMP_CWORD" -eq 1 ]; then options="{" ".join(verbs)}"\n    else case "${{COMP_WORDS[1]}}" in\n{cases}\n        *) options="";;\n    esac; fi\n'
+                    f'    COMPREPLY=($(compgen -W "$options" -- "$cur"))\n}}\ncomplete -F {fn} {" ".join((self.name, *self.aliases))}')
+        raise Error(f'unsupported shell: {shell}', 'use: completion powershell or completion bash')
 
-    def _executa(self, argv):
-        """(dado, formato, colunas da tabela, cabeçalho)"""
-        pos, op, fmt, resto = _ler_argv(argv)
-        cab = not op.get('no_headers')
-        if not pos and op.get('version'): return {'name': self.nome, 'version': self.versao}, fmt, None, cab
-        if not pos or pos[0] in ('help', '-h'): return self.ajuda(), 'table', None, cab
-        if pos[0] == 'api-resources': return self.recursos(), fmt, None, cab
-        if pos[0] == 'version': return {'name': self.nome, 'version': self.versao}, fmt, None, cab
+    def _execute(self, argv):
+        """(data, format, table columns, header)"""
+        pos, op, fmt, rest = _parse_argv(argv)
+        header = not op.get('no_headers')
+        if not pos and op.get('version'): return {'name': self.name, 'version': self.version}, fmt, None, header
+        if not pos or pos[0] in ('help', '-h'): return self.help(), 'table', None, header
+        if pos[0] == 'api-resources': return self.resources(), fmt, None, header
+        if pos[0] == 'version': return {'name': self.name, 'version': self.version}, fmt, None, header
         if pos[0] == 'explain':
-            if len(pos) < 2: raise Erro('missing resource', f'usage: {self.nome} explain <resource>  (see: {self.nome} api-resources)')
-            return self.explicar(pos[1]), fmt, None, cab
-        if pos[0] == 'completion': return self.completar(pos[1] if len(pos) > 1 else ''), 'table', None, cab
-        verbo, recurso, nomes = pos[0], (pos[1] if len(pos) > 1 else ''), pos[2:]
-        if (verbo, recurso) not in self._cmds:
-            raise Erro(f'unknown command: {verbo} {recurso}'.rstrip(), f'list the commands with: {self.nome} api-resources')
-        c = self._cmds[(verbo, recurso)]
-        if op.get('help') or '-h' in nomes:
-            return {'command': f'{self.nome} {verbo} {c["recurso"]}', 'help': c['ajuda'],
-                    'options': ' '.join(f'--{o.replace("_", "-")}' for o in c['opcoes'] or ()) or None}, fmt, None, cab
-        if c['opcoes'] is not None:
-            fora = [o for o in op if o not in c['opcoes'] and o not in OPCOES_GLOBAIS]
-            if fora:
-                aceitas = ', '.join(f'--{o.replace("_", "-")}' for o in c['opcoes']) or 'none'
-                raise Erro(f'unknown option: --{fora[0].replace("_", "-")}', f'{self.nome} {verbo} {c["recurso"]} accepts: {aceitas}')
-        return c['f'](nomes, op, resto), fmt, (None if fmt == 'wide' else c['colunas']), cab
+            if len(pos) < 2: raise Error('missing resource', f'usage: {self.name} explain <resource>  (see: {self.name} api-resources)')
+            return self.explain(pos[1]), fmt, None, header
+        if pos[0] == 'completion': return self.completion(pos[1] if len(pos) > 1 else ''), 'table', None, header
+        verb, resource, names = pos[0], (pos[1] if len(pos) > 1 else ''), pos[2:]
+        if (verb, resource) not in self._cmds:
+            raise Error(f'unknown command: {verb} {resource}'.rstrip(), f'list the commands with: {self.name} api-resources')
+        c = self._cmds[(verb, resource)]
+        if op.get('help') or '-h' in names:
+            return {'command': f'{self.name} {verb} {c["resource"]}', 'help': c['help'],
+                    'options': ' '.join(f'--{o.replace("_", "-")}' for o in c['options'] or ()) or None}, fmt, None, header
+        if c['options'] is not None:
+            outside = [o for o in op if o not in c['options'] and o not in GLOBAL_OPTIONS]
+            if outside:
+                accepted = ', '.join(f'--{o.replace("_", "-")}' for o in c['options']) or 'none'
+                raise Error(f'unknown option: --{outside[0].replace("_", "-")}', f'{self.name} {verb} {c["resource"]} accepts: {accepted}')
+        return c['f'](names, op, rest), fmt, (None if fmt == 'wide' else c['columns']), header
 
-    def rodar(self, argv=None, saida=None, erros=None):
-        saida, erros = saida or sys.stdout, erros or sys.stderr
+    def run(self, argv=None, output=None, errors=None):
+        output, errors = output or sys.stdout, errors or sys.stderr
         argv = list(sys.argv[1:] if argv is None else argv)
-        antes = argv[:argv.index('--')] if '--' in argv else argv          # o formato escolhido vale também para o erro de leitura
-        fmt = 'json' if any(antes[i] in ('-o', '--output') and antes[i + 1:i + 2] == ['json'] for i in range(len(antes))) else 'table'
+        before = argv[:argv.index('--')] if '--' in argv else argv          # the chosen format also applies to a parsing error
+        fmt = 'json' if any(before[i] in ('-o', '--output') and before[i + 1:i + 2] == ['json'] for i in range(len(before))) else 'table'
         try:
-            dado, fmt, colunas, cabecalho = self._executa(argv)
-        except Erro as e:
-            from hw_ai_probe.inventory.common import sanitizar          # o erro também sem a pasta do usuário
-            e.mensagem, e.dica = sanitizar(e.mensagem), sanitizar(e.dica)
-            if fmt == 'json': print(json.dumps({'error': e.mensagem, 'hint': e.dica}, ensure_ascii=False), file=saida)
-            else: print(f'error: {e.mensagem}' + (f'\n  hint: {e.dica}' if e.dica else ''), file=erros)
+            data, fmt, columns, header_row = self._execute(argv)
+        except Error as e:
+            from hw_ai_probe.inventory.common import sanitize          # the error too, without the user folder
+            e.message, e.hint = sanitize(e.message), sanitize(e.hint)
+            if fmt == 'json': print(json.dumps({'error': e.message, 'hint': e.hint}, ensure_ascii=False), file=output)
+            else: print(f'error: {e.message}' + (f'\n  hint: {e.hint}' if e.hint else ''), file=errors)
             return 2
-        except Exception as e:                                            # noqa: BLE001 — o console nunca cai sem dizer o quê
-            from hw_ai_probe.inventory.common import sanitizar
-            msg = sanitizar(f'{type(e).__name__}: {e}')
-            if fmt == 'json': print(json.dumps({'error': msg, 'hint': None}, ensure_ascii=False), file=saida)
-            else: print(f'error: {msg}', file=erros)
+        except Exception as e:                                            # noqa: BLE001 — the console never fails without saying what
+            from hw_ai_probe.inventory.common import sanitize
+            msg = sanitize(f'{type(e).__name__}: {e}')
+            if fmt == 'json': print(json.dumps({'error': msg, 'hint': None}, ensure_ascii=False), file=output)
+            else: print(f'error: {msg}', file=errors)
             return 1
-        if dado is None: return 0
-        if fmt == 'json': print(json.dumps(dado, ensure_ascii=False, indent=1, default=str), file=saida)
-        elif isinstance(dado, list): print(tabela(dado, colunas, cabecalho), file=saida)
-        elif isinstance(dado, dict): print(chave_valor(dado, colunas=colunas, cabecalho=cabecalho), file=saida)
-        else: print(dado, file=saida)
+        if data is None: return 0
+        if fmt == 'json': print(json.dumps(data, ensure_ascii=False, indent=1, default=str), file=output)
+        elif isinstance(data, list): print(table(data, columns, header_row), file=output)
+        elif isinstance(data, dict): print(key_value(data, columns=columns, header_row=header_row), file=output)
+        else: print(data, file=output)
         return 0

@@ -1,13 +1,13 @@
-"""Comandos do console da lib de hardware: get/describe/scan devices e run benchmark. O inventário vem de uma função
-(injetável nos testes); nada é gravado a não ser onde o chamador mandar (--file)."""
+"""Console commands of the hardware library: get/describe/scan devices and run benchmark. The inventory comes from a function
+(injectable in tests); nothing is written except where the caller says so (--file)."""
 import json, os, sys
 
 from hw_ai_probe import benchmarks
-from hw_ai_probe.console import Erro
+from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import common
 
-COLUNAS = ('id', 'type', 'name', 'memory_mb', 'backends')
-CAMPOS_DISPOSITIVO = {
+COLUMNS = ('id', 'type', 'name', 'memory_mb', 'backends')
+DEVICE_FIELDS = {
     'id': 'type.number; within a type, more dedicated memory first (gpu.0 is the dedicated one)',
     'type': 'cpu, gpu, npu or unknown', 'identified': 'true when the operating system said what the device is (false: raw has what it said)',
     'vendor': 'manufacturer as reported', 'name': 'commercial name', 'model': 'model or hardware id (pci:<vendor>:<device> for PCI)',
@@ -21,19 +21,19 @@ CAMPOS_DISPOSITIVO = {
     'index': 'inside backends: the number of the device in that runtime (cuda:0 → 0)',
     'device': 'inside backends: the name of the device in that runtime (openvino:GPU.0 → GPU.0)',
     'warnings': 'scan devices: the system sources that failed or came back empty ({source, problem, hint}); get devices prints them to stderr'}
-CAMPOS_MEDIDA = {'benchmark': 'memory, disk or ai', 'device': 'what was measured (memory, disk, or a chip id in the ai rows)', 'result': 'the measures (each name ends with its unit)',
+MEASURE_FIELDS = {'benchmark': 'memory, disk or ai', 'device': 'what was measured (memory, disk, or a chip id in the ai rows)', 'result': 'the measures (each name ends with its unit)',
                  'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed',
                  'power_source': 'ai only: ac (plugged in), battery (the measurements can be 30-60% lower) or null (unknown)',
                  'check': 'what was checked (or why it failed)', 'folder': 'disk only: the folder used (the user folder shown as ~)',
                  'note': 'caveats about the measure',
-                 # dentro de result: memória
+                 # inside result: memory
                  'copy_gb_s': 'memory: copy speed (read + write of a block)', 'read_write_gb_s': 'memory: read and write speed',
                  'block_mb': 'memory: size of the block copied', 'repetition_count': 'memory: how many times the block was copied',
                  'thread_count': 'memory: threads used',
-                 # dentro de result: disco
+                 # inside result: disk
                  'write_mb_s': 'disk: write speed', 'read_mb_s': 'disk: read speed', 'file_mb': 'disk: size of the test file',
                  'read_mode': 'disk: unbuffered (bypassed the system cache: the disk itself) or buffered (the system refused it; see note)',
-                 # ai: a referência e a máquina
+                 # ai: the reference and the machine
                  'devices': 'ai: one row per chip (the columns above)', 'compute_tops': 'ai, reference: the TOPS of the reference '
                  'machine that scores 1000', 'best_score': 'ai, machine: the best chip score', 'best_device': 'ai, machine: the chip with '
                  'the best score', 'total_score': 'ai, machine: the sum of the best score of each memory domain (independent jobs in '
@@ -41,7 +41,7 @@ CAMPOS_MEDIDA = {'benchmark': 'memory, disk or ai', 'device': 'what was measured
                  'total_fp16_tops': 'ai, machine: measured fp16 TOPS summed over the chips', 'declared_total_int8_tops': 'ai, machine: '
                  'declared int8 TOPS summed over the chips', 'declared_total_fp16_tops': 'ai, machine: declared fp16 TOPS summed over the chips'}
 BENCHMARKS = ('ai', 'disk', 'memory')
-CAMPOS_CAPACIDADE = {
+CAPABILITY_FIELDS = {
     'device': 'the generic id (cpu.0, gpu.0, npu.0)', 'name': 'commercial name',
     'declared_int8_tops': 'int8 tera-operations per second the chip promises (dense, no sparsity): the runtime catalogue, the driver '
                           'count (compute units × clock × rate per unit) or the CPU estimate (cores × base clock × '
@@ -51,7 +51,7 @@ CAMPOS_CAPACIDADE = {
                                       'NPU: the system RAM, speed × 8 bytes per listed module)',
     'declared_source': 'where the declared numbers come from', 'memory_mb': 'memory the chip can use for AI (a discrete GPU: its '
                        'own; the CPU: the system RAM; an integrated GPU or NPU: the larger of what it reports and half the system RAM)'}
-CAMPOS_IA = {**CAMPOS_CAPACIDADE,
+AI_FIELDS = {**CAPABILITY_FIELDS,
     'backend': 'the AI runtime that measured the chip', 'int8_tops': 'measured int8 tera-operations per second: the best checked test (matrix '
     'multiplication or convolution, each checked against a CPU reference: NumPy or PyTorch on the CPU; null when none checked)',
     'fp16_tops': 'measured fp16 tera-operations per second, the same way (see fp16_runs_as)', 'memory_bandwidth_gb_s': 'measured memory read speed (matrix × vector: what bounds an LLM generating '
@@ -84,116 +84,116 @@ CAMPOS_IA = {**CAMPOS_CAPACIDADE,
                                 'null when the model does not fit in the chip memory' for b in (3, 7, 14, 32, 70)}, 'machine': 'best_score and best_device (what one job alone reaches), total_score (the sum of the chips: how much runs in '
                'parallel; integrated GPU, NPU and CPU share the system RAM), total_int8_tops and total_fp16_tops (the measured TOPS of '
                'the chips added up) and declared_total_int8_tops / declared_total_fp16_tops (the same for the declared)'}
-COLUNAS_IA = {'devices': ('device', 'name', 'backend', 'int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s', 'memory_mb', 'llm_7b_int4_tok_s',
+AI_COLUMNS = {'devices': ('device', 'name', 'backend', 'int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s', 'memory_mb', 'llm_7b_int4_tok_s',
                           'score', 'checked'),
               'tests': ('device', 'backend', 'test', 'precision', 'runs_as', 'throughput_tops', 'bandwidth_gb_s', 'latency_ms', 'error_pct',
                         'checked')}
 
 
-def _tamanho(opcoes):
-    v = opcoes.get('size_mb')
+def _size(options):
+    v = options.get('size_mb')
     if v is None: return None
     if v is True or not str(v).isdigit() or int(v) < 1:
-        raise Erro(f'invalid --size-mb: {v}', 'use a whole number of megabytes, e.g. --size-mb 128')
+        raise Error(f'invalid --size-mb: {v}', 'use a whole number of megabytes, e.g. --size-mb 128')
     return int(v)
 
 
-def registrar(con, levantar):
-    def achar(nomes, inv=None):
-        inv = inv or levantar(); devs = inv['devices']
-        for w in inv.get('warnings') or []: _avisar(w)    # o retrato incompleto avisa na saída de erro (o JSON não muda)
-        if not nomes: return devs
-        faltam = [n for n in nomes if n not in {d['id'] for d in devs}]
-        if faltam: raise Erro(f'unknown device: {faltam[0]}', f'list the ids with: {con.nome} get devices')
-        return [d for d in devs if d['id'] in nomes]
+def register(con, collect):
+    def find(names, inv=None):
+        inv = inv or collect(); devs = inv['devices']
+        for w in inv.get('warnings') or []: _warn(w)    # an incomplete snapshot warns on stderr (the JSON does not change)
+        if not names: return devs
+        missing_ids = [n for n in names if n not in {d['id'] for d in devs}]
+        if missing_ids: raise Error(f'unknown device: {missing_ids[0]}', f'list the ids with: {con.name} get devices')
+        return [d for d in devs if d['id'] in names]
 
-    @con.comando('get', 'devices', 'list the devices (cpu, gpu, npu…) with their backends', apelidos=('device',), colunas=COLUNAS, campos=CAMPOS_DISPOSITIVO, opcoes=())
-    def _get(nomes, opcoes, resto): return achar(nomes)
+    @con.command('get', 'devices', 'list the devices (cpu, gpu, npu…) with their backends', aliases=('device',), columns=COLUMNS, fields=DEVICE_FIELDS, options=())
+    def _get(names, options, rest): return find(names)
 
-    @con.comando('describe', 'device', 'everything about one device', campos=CAMPOS_DISPOSITIVO, opcoes=())
-    def _describe(nomes, opcoes, resto):
-        if not nomes: raise Erro('missing device id', f'list the ids with: {con.nome} get devices')
-        return achar(nomes[:1])[0]
+    @con.command('describe', 'device', 'everything about one device', fields=DEVICE_FIELDS, options=())
+    def _describe(names, options, rest):
+        if not names: raise Error('missing device id', f'list the ids with: {con.name} get devices')
+        return find(names[:1])[0]
 
-    @con.comando('scan', 'devices', 'take the inventory now; --file <file.json> writes it there (without it, only shows)', campos=CAMPOS_DISPOSITIVO, opcoes=('file',))
-    def _scan(nomes, opcoes, resto):
-        alvo = _arquivo(opcoes); inv = levantar()
-        if alvo is None: return inv
-        _gravar_json(alvo, inv)
-        return {'file': common.sanitizar(os.path.abspath(alvo)), 'device_count': len(inv['devices'])}
+    @con.command('scan', 'devices', 'take the inventory now; --file <file.json> writes it there (without it, only shows)', fields=DEVICE_FIELDS, options=('file',))
+    def _scan(names, options, rest):
+        target = _file(options); inv = collect()
+        if target is None: return inv
+        _write_json(target, inv)
+        return {'file': common.sanitize(os.path.abspath(target)), 'device_count': len(inv['devices'])}
 
-    def _ia(nomes, opcoes):
+    def _ai(names, options):
         from hw_ai_probe import ai
-        segundos = _segundos(opcoes, ai.SEGUNDOS_POR_MEDIDA); alvo = _arquivo(opcoes)     # os erros de opção antes de medir
-        inv = levantar(); ids = [d['id'] for d in achar(nomes, inv)] if nomes else None
-        r = ai.medir(inv, common.Ctx(), ids, segundos=segundos)
+        seconds = _seconds(options, ai.SECONDS_PER_MEASURE); target = _file(options)     # option errors before measuring
+        inv = collect(); ids = [d['id'] for d in find(names, inv)] if names else None
+        r = ai.measure(inv, common.Ctx(), ids, seconds=seconds)
         if r.get('power_source') == 'battery':
-            _avisar({'source': 'power', 'problem': 'the machine is on battery: the measurements can be 30-60% lower',
+            _warn({'source': 'power', 'problem': 'the machine is on battery: the measurements can be 30-60% lower',
                      'hint': 'plug it in to compare with other runs'})
-        if alvo: _gravar_json(alvo, r)
+        if target: _write_json(target, r)
         return r
 
-    @con.comando('get', 'capability', 'the declared AI capability of each chip: int8 and fp16 TOPS, memory bandwidth, memory for AI '
-                 '(fast: nothing runs on the chips)', apelidos=('capabilities',),
-                 colunas=('device', 'name', 'declared_int8_tops', 'declared_fp16_tops', 'declared_memory_bandwidth_gb_s', 'memory_mb'),
-                 campos=CAMPOS_CAPACIDADE, opcoes=())
-    def _capacidade(nomes, opcoes, resto):
+    @con.command('get', 'capability', 'the declared AI capability of each chip: int8 and fp16 TOPS, memory bandwidth, memory for AI '
+                 '(fast: nothing runs on the chips)', aliases=('capabilities',),
+                 columns=('device', 'name', 'declared_int8_tops', 'declared_fp16_tops', 'declared_memory_bandwidth_gb_s', 'memory_mb'),
+                 fields=CAPABILITY_FIELDS, options=())
+    def _capability(names, options, rest):
         from hw_ai_probe import ai
-        inv = levantar(); ids = {d['id'] for d in achar(nomes, inv)}
-        return [x for x in ai.declarada(inv, ctx=common.Ctx()) if x['device'] in ids]
+        inv = collect(); ids = {d['id'] for d in find(names, inv)}
+        return [x for x in ai.declared(inv, ctx=common.Ctx()) if x['device'] in ids]
 
-    @con.comando('run', 'benchmark', 'quick benchmark: memory | disk --folder <folder> (optional --size-mb N) | ai [device...] '
+    @con.command('run', 'benchmark', 'quick benchmark: memory | disk --folder <folder> (optional --size-mb N) | ai [device...] '
                  '(--seconds N per test, --file <f.json>; TOPS, bandwidth and the AI score of each chip and the machine; heavy: '
-                 'it warms every chip, so run it when the GPU is idle); always self-checked', colunas=COLUNAS_IA, campos={**CAMPOS_MEDIDA, **CAMPOS_IA}, opcoes=('file', 'seconds', 'folder', 'size_mb'))
-    def _run(nomes, opcoes, resto):
-        if not nomes or nomes[0] not in BENCHMARKS:
-            raise Erro(f'unknown benchmark: {nomes[0]}' if nomes else 'missing benchmark name', f'available: {", ".join(BENCHMARKS)}')
-        if nomes[0] == 'ai': return _ia(nomes[1:], opcoes)
-        tam = _tamanho(opcoes)
-        if nomes[0] == 'memory': return benchmarks.memoria(**({'tamanho_mb': tam} if tam else {}))
-        pasta = opcoes.get('folder'); pasta = None if pasta is True else pasta
-        return benchmarks.disco(pasta, **({'tamanho_mb': tam} if tam else {}))
+                 'it warms every chip, so run it when the GPU is idle); always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **AI_FIELDS}, options=('file', 'seconds', 'folder', 'size_mb'))
+    def _run(names, options, rest):
+        if not names or names[0] not in BENCHMARKS:
+            raise Error(f'unknown benchmark: {names[0]}' if names else 'missing benchmark name', f'available: {", ".join(BENCHMARKS)}')
+        if names[0] == 'ai': return _ai(names[1:], options)
+        size_mb = _size(options)
+        if names[0] == 'memory': return benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
+        folder = options.get('folder'); folder = None if folder is True else folder
+        return benchmarks.disk(folder, **({'size_mb': size_mb} if size_mb else {}))
 
 
-def _avisar(w):
-    """um aviso de fonte do sistema na saída de erro: 'warning: fonte: problema (hint: o que fazer)'; o JSON da saída não muda"""
+def _warn(w):
+    """a system-source warning on stderr: 'warning: source: problem (hint: what to do)'; the JSON of the output does not change"""
     print(f"warning: {w['source']}: {w['problem']} (hint: {w['hint']})", file=sys.stderr)
 
 
-def _arquivo(opcoes):
-    """o caminho do --file (None sem a opção); --file sem caminho é erro (não é ignorado em silêncio)"""
-    alvo = opcoes.get('file')
-    if alvo is True: raise Erro('missing file after --file', 'use --file <file.json>')
-    return alvo
+def _file(options):
+    """the --file path (None without the option); --file without a path is an error (it is not silently ignored)"""
+    target = options.get('file')
+    if target is True: raise Error('missing file after --file', 'use --file <file.json>')
+    return target
 
 
-def _gravar_json(alvo, dado):
-    """grava o JSON onde mandaram, criando a pasta que faltar (o mesmo para todo comando com --file)"""
+def _write_json(target, data):
+    """writes the JSON where asked, creating any missing folder (the same for every command with --file)"""
     try:
-        os.makedirs(os.path.dirname(os.path.abspath(alvo)), exist_ok=True)
-        with open(alvo, 'w', encoding='utf-8') as f: json.dump(dado, f, ensure_ascii=False, indent=1, default=str)
-    except OSError as e: raise Erro(f'could not write the file: {e.strerror or e}', 'choose a writable path for --file') from None
+        os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
+        with open(target, 'w', encoding='utf-8') as f: json.dump(data, f, ensure_ascii=False, indent=1, default=str)
+    except OSError as e: raise Error(f'could not write the file: {e.strerror or e}', 'choose a writable path for --file') from None
 
 
-def _segundos(opcoes, padrao):
-    v = opcoes.get('seconds')
-    if v is None: return padrao
+def _seconds(options, default):
+    v = options.get('seconds')
+    if v is None: return default
     try: s = float(v)
     except (TypeError, ValueError): s = 0
-    if v is True or s <= 0: raise Erro(f'invalid --seconds: {v}', 'use a positive number of seconds per test, e.g. --seconds 2')
+    if v is True or s <= 0: raise Error(f'invalid --seconds: {v}', 'use a positive number of seconds per test, e.g. --seconds 2')
     return s
 
 
-# ---------------- sentinela: execuções, saúde e o log auditável ----------------
-CAMPOS_EXECUCAO = {'run': 'the run name or id', 'status': 'ok, error, running, stalled or lost', 'task': 'what kind of job', 'device': 'where it ran',
+# ---------------- sentinel: runs, health and the auditable log ----------------
+RUN_FIELDS = {'run': 'the run name or id', 'status': 'ok, error, running, stalled or lost', 'task': 'what kind of job', 'device': 'where it ran',
                    'started_at': 'start time (ISO 8601 UTC)', 'elapsed_s': 'seconds so far (or in total)', 'expected_s': 'seconds it was expected to take',
                    'error_class': 'out_of_memory, timeout, device_lost, device_error, missing_file, interrupted, nonzero_exit or unknown',
                    'problem': 'why it is stalled or lost, or the end of the error message'}
-CAMPOS_SAUDE = {'log': 'the log read', 'run_count': 'runs in the log', 'ok_count': 'finished well', 'error_count': 'finished with an error',
+HEALTH_FIELDS = {'log': 'the log read', 'run_count': 'runs in the log', 'ok_count': 'finished well', 'error_count': 'finished with an error',
                 'running_count': 'running and alive', 'stalled_count': 'no heartbeat for too long, or far beyond the expected time', 'lost_count': 'its process is gone without an end event',
                 'healthy': 'true when nothing is stalled or failed', 'problems': 'the stalled and failed runs, each with the fields below',
-                **CAMPOS_EXECUCAO}
-CAMPOS_EVENTO = {'event_at': 'time of the event (ISO 8601 UTC)', 'run': 'the run', 'event': 'start, heartbeat, end or error', 'elapsed_s': 'seconds since start',
+                **RUN_FIELDS}
+EVENT_FIELDS = {'event_at': 'time of the event (ISO 8601 UTC)', 'run': 'the run', 'event': 'start, heartbeat, end or error', 'elapsed_s': 'seconds since start',
                  'message': 'heartbeat text or error message', 'error_class': 'see explain runs', 'exit_code': 'exit code of a command',
                  'status': 'end event only: ok (the run finished without error)',
                  'pid': 'start and process events: the process id being watched',
@@ -201,18 +201,18 @@ CAMPOS_EVENTO = {'event_at': 'time of the event (ISO 8601 UTC)', 'run': 'the run
                  'heartbeat_max_s': 'start event: seconds without a heartbeat before the run counts as stalled'}
 
 
-def _log(opcoes):
-    v = opcoes.get('log')
-    if not v or v is True: raise Erro('missing --log', 'point to the JSONL log of the runs: --log <file.jsonl> (the program that uses the library knows where its own is)')
+def _log(options):
+    v = options.get('log')
+    if not v or v is True: raise Error('missing --log', 'point to the JSONL log of the runs: --log <file.jsonl> (the program that uses the library knows where its own is)')
     return str(v)
 
 
-def registrar_uso(con):
-    """o uso agora (RAM, cada GPU e NPU) — hw_ai_probe.usage"""
-    @con.comando('get', 'usage', 'what is in use now: system memory, the CPU, and each GPU and NPU (busiest engine %, memory in use, '
+def register_usage(con):
+    """the usage now (RAM, each GPU and NPU) — hw_ai_probe.usage"""
+    @con.command('get', 'usage', 'what is in use now: system memory, the CPU, and each GPU and NPU (busiest engine %, memory in use, '
                  'temperature, clock)',
-                 colunas=('device', 'name', 'utilization_pct', 'memory_used_mb', 'shared_memory_used_mb', 'memory_mb', 'temperature_c', 'clock_mhz'),
-                 campos={'device': 'memory, cpu.0, or the generic id (gpu.0, npu.0…)', 'name': 'commercial name (system memory for the memory row)',
+                 columns=('device', 'name', 'utilization_pct', 'memory_used_mb', 'shared_memory_used_mb', 'memory_mb', 'temperature_c', 'clock_mhz'),
+                 fields={'device': 'memory, cpu.0, or the generic id (gpu.0, npu.0…)', 'name': 'commercial name (system memory for the memory row)',
                          'utilization_pct': 'memory: % in use; cpu: % utility on Windows, busy share of /proc/stat on Linux; gpu/npu: the busiest engine',
                          'memory_used_mb': 'memory in use (dedicated, for a GPU)', 'shared_memory_used_mb': 'system memory the GPU/NPU is using',
                          'memory_mb': 'memory size (dedicated, for a discrete GPU; the same field as in get devices)',
@@ -222,67 +222,67 @@ def registrar_uso(con):
                                             'under load, the card sits in a slower slot or riser)',
                          'pcie_lane_count': 'PCIe lanes of the link now',
                          'clock_mhz': 'clock now in MHz (cpu: frequency × % performance on Windows, cpufreq average on Linux; gpu: its plugin); '
-                                      'null when unknown'}, opcoes=())
-    def _uso(nomes, opcoes, resto):
+                                      'null when unknown'}, options=())
+    def _usage(names, options, rest):
         from hw_ai_probe import usage
-        return [x for x in usage.ler(avisar=_avisar) if not nomes or x['device'] in nomes]   # a fonte que falha avisa no stderr
+        return [x for x in usage.read(warn=_warn) if not names or x['device'] in names]   # a source that fails warns on stderr
 
 
-def registrar_config(con):
-    """a configuração da lib (~/.hw-ai-probe/config.json, ou HW_AI_PROBE_CONFIG): o Python de cada backend que mora noutro ambiente
-    (backend_python) e as pastas onde procurar ambientes Python (python_search)"""
-    @con.comando('get', 'config', 'the library configuration: the Python of each backend and the folders searched for Python environments',
-                 campos={'file': 'the configuration file', 'backend_python': 'backend → the Python that has its module',
-                         'python_search': 'folders whose environments are tested for each backend module'}, opcoes=())
-    def _config(nomes, opcoes, resto):
-        return common.sanitizar({'file': common.caminho_config(), 'backend_python': {}, 'python_search': [], **common.ler_config()})
+def register_config(con):
+    """the library configuration (~/.hw-ai-probe/config.json, or HW_AI_PROBE_CONFIG): the Python of each backend that lives in
+    another environment (backend_python) and the folders where to look for Python environments (python_search)"""
+    @con.command('get', 'config', 'the library configuration: the Python of each backend and the folders searched for Python environments',
+                 fields={'file': 'the configuration file', 'backend_python': 'backend → the Python that has its module',
+                         'python_search': 'folders whose environments are tested for each backend module'}, options=())
+    def _config(names, options, rest):
+        return common.sanitize({'file': common.config_path(), 'backend_python': {}, 'python_search': [], **common.read_config()})
 
-    @con.comando('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', opcoes=())
-    def _backend_python(nomes, opcoes, resto):
+    @con.command('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', options=())
+    def _backend_python(names, options, rest):
         from hw_ai_probe.inventory import backends
-        com_modulo = ', '.join(n for n, m in backends.descobrir() if getattr(m, 'MODULO', None))
-        if len(nomes) != 2: raise Erro('missing backend or python', f'usage: {con.nome} set backend-python <backend> <python>  (backends: {com_modulo})')
-        if not os.path.isfile(nomes[1]): raise Erro(f'python not found: {nomes[1]}', 'give the full path of python(.exe) inside the environment')
-        d = common.ler_config(); d.setdefault('backend_python', {})[nomes[0]] = nomes[1]
-        return common.sanitizar({'file': common.gravar_config(d), **d})
+        with_module = ', '.join(n for n, m in backends.discover() if getattr(m, 'MODULE', None))
+        if len(names) != 2: raise Error('missing backend or python', f'usage: {con.name} set backend-python <backend> <python>  (backends: {with_module})')
+        if not os.path.isfile(names[1]): raise Error(f'python not found: {names[1]}', 'give the full path of python(.exe) inside the environment')
+        d = common.read_config(); d.setdefault('backend_python', {})[names[0]] = names[1]
+        return common.sanitize({'file': common.write_config(d), **d})
 
-    @con.comando('set', 'python-search', 'folders whose Python environments are tested for each backend module: set python-search <folder> [folder...] '
-                 '[--add: keep the ones already there]', opcoes=('add',))
-    def _python_search(nomes, opcoes, resto):
-        if not nomes: raise Erro('missing folder', f'usage: {con.nome} set python-search <folder> [folder...]')
-        falta = [n for n in nomes if not os.path.isdir(n)]
-        if falta: raise Erro(f'folder not found: {falta[0]}', 'give folders that hold Python environments (each with Scripts/python.exe or bin/python)')
-        d = common.ler_config()                              # --add: soma às que já estavam, sem repetir
-        d['python_search'] = list(dict.fromkeys([*(d.get('python_search') or []), *nomes])) if opcoes.get('add') else list(nomes)
-        return common.sanitizar({'file': common.gravar_config(d), **d})
+    @con.command('set', 'python-search', 'folders whose Python environments are tested for each backend module: set python-search <folder> [folder...] '
+                 '[--add: keep the ones already there]', options=('add',))
+    def _python_search(names, options, rest):
+        if not names: raise Error('missing folder', f'usage: {con.name} set python-search <folder> [folder...]')
+        missing = [n for n in names if not os.path.isdir(n)]
+        if missing: raise Error(f'folder not found: {missing[0]}', 'give folders that hold Python environments (each with Scripts/python.exe or bin/python)')
+        d = common.read_config()                              # --add: adds to the ones already there, without repeating
+        d['python_search'] = list(dict.fromkeys([*(d.get('python_search') or []), *names])) if options.get('add') else list(names)
+        return common.sanitize({'file': common.write_config(d), **d})
 
 
-def registrar_sentinela(con):
+def register_sentinel(con):
     from hw_ai_probe import sentinel
 
-    @con.comando('get', 'runs', 'the runs in a log and the state of each one: --log <file.jsonl>', apelidos=('run',),
-                 colunas=('run', 'status', 'task', 'device', 'elapsed_s', 'problem'), campos=CAMPOS_EXECUCAO, opcoes=('log',))
-    def _runs(nomes, opcoes, resto):
-        return common.sanitizar([r for r in sentinel.saude(_log(opcoes)) if not nomes or r['run'] in nomes])
+    @con.command('get', 'runs', 'the runs in a log and the state of each one: --log <file.jsonl>', aliases=('run',),
+                 columns=('run', 'status', 'task', 'device', 'elapsed_s', 'problem'), fields=RUN_FIELDS, options=('log',))
+    def _runs(names, options, rest):
+        return common.sanitize([r for r in sentinel.health(_log(options)) if not names or r['run'] in names])
 
-    @con.comando('get', 'health', 'health check of the runs in a log (stalled and failed ones): --log <file.jsonl>', campos=CAMPOS_SAUDE, opcoes=('log',))
-    def _saude(nomes, opcoes, resto):
-        arq = _log(opcoes); rs = sentinel.saude(arq); conta = {k: sum(r['status'] == k for r in rs) for k in ('ok', 'error', 'running', 'stalled', 'lost')}
-        problemas = [r for r in rs if r['status'] in ('error', 'stalled', 'lost')]
-        return common.sanitizar({'log': arq, 'run_count': len(rs), **{f'{k}_count': n for k, n in conta.items()}, 'healthy': not problemas, 'problems': problemas})   # sem a pasta do usuário
+    @con.command('get', 'health', 'health check of the runs in a log (stalled and failed ones): --log <file.jsonl>', fields=HEALTH_FIELDS, options=('log',))
+    def _health(names, options, rest):
+        path = _log(options); rs = sentinel.health(path); count = {k: sum(r['status'] == k for r in rs) for k in ('ok', 'error', 'running', 'stalled', 'lost')}
+        issues = [r for r in rs if r['status'] in ('error', 'stalled', 'lost')]
+        return common.sanitize({'log': path, 'run_count': len(rs), **{f'{k}_count': n for k, n in count.items()}, 'healthy': not issues, 'problems': issues})   # without the user folder
 
-    @con.comando('logs', 'run', 'the events of one run (auditable JSONL): logs run <run> --log <file.jsonl> [--follow]', campos=CAMPOS_EVENTO, opcoes=('log', 'follow'))
-    def _logs(nomes, opcoes, resto):
+    @con.command('logs', 'run', 'the events of one run (auditable JSONL): logs run <run> --log <file.jsonl> [--follow]', fields=EVENT_FIELDS, options=('log', 'follow'))
+    def _logs(names, options, rest):
         import time
-        arq = _log(opcoes)
-        if not nomes: raise Erro('missing run', 'list the runs with: get runs --log <file.jsonl>')
-        evs = sentinel.eventos(arq, nomes[0])
-        if not evs and not opcoes.get('follow'): raise Erro(f'unknown run: {nomes[0]}', 'list the runs with: get runs --log <file.jsonl>')
-        if opcoes.get('follow'):
-            visto = 0
+        path = _log(options)
+        if not names: raise Error('missing run', 'list the runs with: get runs --log <file.jsonl>')
+        evs = sentinel.events(path, names[0])
+        if not evs and not options.get('follow'): raise Error(f'unknown run: {names[0]}', 'list the runs with: get runs --log <file.jsonl>')
+        if options.get('follow'):
+            seen = 0
             while True:
-                for e in evs[visto:]: print(json.dumps(common.sanitizar(e), ensure_ascii=False), flush=True)   # sem a pasta do usuário também aqui
-                visto = len(evs)
+                for e in evs[seen:]: print(json.dumps(common.sanitize(e), ensure_ascii=False), flush=True)   # without the user folder here too
+                seen = len(evs)
                 if evs and evs[-1].get('event') in ('end', 'error'): return None
-                time.sleep(1); evs = sentinel.eventos(arq, nomes[0])
-        return common.sanitizar(evs)
+                time.sleep(1); evs = sentinel.events(path, names[0])
+        return common.sanitize(evs)

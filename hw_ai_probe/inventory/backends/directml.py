@@ -1,26 +1,26 @@
-"""DirectML: presente quando o ONNX Runtime tem o DmlExecutionProvider (aqui ou no Python que a configuração da lib aponta). O índice do
-DirectML (o device_id do ONNX Runtime) é a ordem dos adaptadores no DXGI: cada GPU recebe o dela; sem DXGI, vale para todas."""
-NOME = 'directml'
-MODULO = 'onnxruntime'
-PROVEDOR = 'DmlExecutionProvider'
-CONSULTA = 'import json, onnxruntime; print(json.dumps(onnxruntime.get_available_providers()))'
+"""DirectML: present when ONNX Runtime has the DmlExecutionProvider (here or in the Python the library configuration points to). The
+DirectML index (the ONNX Runtime device_id) is the adapter order in DXGI: each GPU gets its own; without DXGI, it applies to all."""
+NAME = 'directml'
+MODULE = 'onnxruntime'
+PROVIDER = 'DmlExecutionProvider'
+QUERY = 'import json, onnxruntime; print(json.dumps(onnxruntime.get_available_providers()))'
 
 
-def _provedores(ctx):
-    """os provedores do ONNX Runtime daqui; se este não tem o DirectML (o build comum de CPU), o de outro Python que tenha"""
-    ort = ctx.importar(MODULO)
+def _providers(ctx):
+    """the ONNX Runtime providers from here; if this one lacks DirectML (the common CPU build), those of another Python that has it"""
+    ort = ctx.import_module(MODULE)
     if ort is not None:
-        try: aqui = list(ort.get_available_providers())
-        except Exception: aqui = []                                 # noqa: BLE001
-        if PROVEDOR in aqui: return aqui
-    r = ctx.noutro_python(NOME, MODULO, CONSULTA, aceita=(CONSULTA, lambda v: isinstance(v, list) and PROVEDOR in v))
+        try: here = list(ort.get_available_providers())
+        except Exception: here = []                                 # noqa: BLE001
+        if PROVIDER in here: return here
+    r = ctx.in_other_python(NAME, MODULE, QUERY, accepts=(QUERY, lambda v: isinstance(v, list) and PROVIDER in v))
     return r if isinstance(r, list) else []
 
 
-def detectar(ctx):
-    if PROVEDOR not in _provedores(ctx): return None
-    try: adaptadores = [a for a in (ctx.dxgi() or []) if not a.get('software')]
-    except Exception: adaptadores = []                              # noqa: BLE001
-    if not adaptadores: return [{'type': 'gpu', 'name': None, 'backend': {'name': NOME}, 'all': True}]
+def detect(ctx):
+    if PROVIDER not in _providers(ctx): return None
+    try: adapters = [a for a in (ctx.dxgi() or []) if not a.get('software')]
+    except Exception: adapters = []                              # noqa: BLE001
+    if not adapters: return [{'type': 'gpu', 'name': None, 'backend': {'name': NAME}, 'all': True}]
     return [{'type': 'gpu', 'name': a['name'], **({'model': f'pci:{a["vendor_id"]}:{a["device_id"]}'} if a.get('vendor_id') and a.get('device_id') else {}),
-             'backend': {'name': NOME, 'index': a['index']}} for a in adaptadores]
+             'backend': {'name': NAME, 'index': a['index']}} for a in adapters]

@@ -1,191 +1,191 @@
-"""Linux: /proc/cpuinfo (as flags são as instruções), /proc/meminfo, /sys/class/drm, /sys/class/accel, /sys/block,
-/proc/asound/cards e, se existir, o lspci (nomes e fabricantes; aceleradores e áudio sem driver). Limites sem dependência: sem root não há
-os módulos de memória (dmidecode), então 'modules' fica vazio; sem lspci, GPU/NPU entram com os ids PCI no lugar do nome.
-Os caminhos são lidos a partir de ctx.raiz, para os testes usarem uma árvore falsa."""
+"""Linux: /proc/cpuinfo (the flags are the instructions), /proc/meminfo, /sys/class/drm, /sys/class/accel, /sys/block,
+/proc/asound/cards and, if present, lspci (names and vendors; accelerators and audio without a driver). Limits with no dependency: without root there
+are no memory modules (dmidecode), so 'modules' stays empty; without lspci, GPU/NPU come in with the PCI ids in place of the name.
+Paths are read starting from ctx.root, so tests can use a fake tree."""
 import os, re
 
 from hw_ai_probe.inventory import instructions
-from hw_ai_probe.inventory.common import cpu_basica, dispositivo
+from hw_ai_probe.inventory.common import basic_cpu, new_device
 
 MB = 1048576
-BYTES_POR_SETOR = 512
-IGNORADOS_BLOCO = ('loop', 'ram', 'zram', 'dm-', 'md', 'sr', 'fd', 'nbd')
-CLASSE_GPU, CLASSE_ACELERADOR, CLASSE_AUDIO = '03', '12', '04'          # o início do código de classe PCI
+BYTES_PER_SECTOR = 512
+IGNORED_IN_BLOCK = ('loop', 'ram', 'zram', 'dm-', 'md', 'sr', 'fd', 'nbd')
+GPU_CLASS, ACCELERATOR_CLASS, AUDIO_CLASS = '03', '12', '04'          # the start of the PCI class code
 
 
-def _chave_valor(texto, sep=':'):
+def _key_value(text, sep=':'):
     d = {}
-    for linha in texto.splitlines():
-        if sep in linha:
-            k, v = linha.split(sep, 1); d.setdefault(k.strip(), v.strip())
+    for row in text.splitlines():
+        if sep in row:
+            k, v = row.split(sep, 1); d.setdefault(k.strip(), v.strip())
     return d
 
 
 def _cpu(ctx):
-    txt = ctx.ler('proc/cpuinfo')
-    if not txt: return cpu_basica(ctx)
-    blocos = [b for b in re.split(r'\n\s*\n', txt) if b.strip()]
-    d = _chave_valor(blocos[0])
+    txt = ctx.read('proc/cpuinfo')
+    if not txt: return basic_cpu(ctx)
+    blocks = [b for b in re.split(r'\n\s*\n', txt) if b.strip()]
+    d = _key_value(blocks[0])
     threads = len(re.findall(r'^processor\s*:', txt, re.M)) or None
     flags = (d.get('flags') or d.get('Features') or '').split()
-    inst = instructions.de_flags(flags)
-    modelo = f"Family {d['cpu family']} Model {d.get('model', '?')} Stepping {d.get('stepping', '?')}" if 'cpu family' in d else None
-    return dispositivo('cpu', name=d.get('model name') or d.get('Hardware') or d.get('Processor'), vendor=d.get('vendor_id') or d.get('CPU implementer'),
-                       model=modelo, instructions=inst, precisions=instructions.precisoes_cpu(inst),
+    instruction_set = instructions.from_flags(flags)
+    model = f"Family {d['cpu family']} Model {d.get('model', '?')} Stepping {d.get('stepping', '?')}" if 'cpu family' in d else None
+    return new_device('cpu', name=d.get('model name') or d.get('Hardware') or d.get('Processor'), vendor=d.get('vendor_id') or d.get('CPU implementer'),
+                       model=model, instructions=instruction_set, precisions=instructions.cpu_precisions(instruction_set),
                        raw={'core_count': int(d['cpu cores']) if d.get('cpu cores', '').isdigit() else None, 'thread_count': threads,
-                            'base_clock_mhz': _clock_base(ctx), 'cache_mb': cache_maior_mb(ctx.ler, ctx.listar), **_hibrida(ctx)})
+                            'base_clock_mhz': _base_clock(ctx), 'cache_mb': largest_cache_mb(ctx.read, ctx.list_all), **_hybrid(ctx)})
 
 
-def _faixa(texto):
-    """'0-11,16' → {0, …, 11, 16} (as listas de CPUs do /sys)"""
+def _range(text):
+    """'0-11,16' → {0, …, 11, 16} (the CPU lists of /sys)"""
     out = set()
-    for parte in (texto or '').strip().split(','):
-        if '-' in parte: a, b = parte.split('-'); out |= set(range(int(a), int(b) + 1))
-        elif parte.strip().isdigit(): out.add(int(parte))
+    for part in (text or '').strip().split(','):
+        if '-' in part: a, b = part.split('-'); out |= set(range(int(a), int(b) + 1))
+        elif part.strip().isdigit(): out.add(int(part))
     return out
 
 
-def _hibrida(ctx):
-    """numa CPU híbrida, os núcleos de desempenho (/sys/devices/cpu_core/cpus) e os eficientes (cpu_atom e, quando há,
-    cpu_lowpower), contando núcleos físicos pelos irmãos de cada CPU (topology/thread_siblings_list); {} fora dela"""
-    def nucleos(lista):
-        return len({(ctx.ler(f'sys/devices/system/cpu/cpu{c}/topology/thread_siblings_list') or str(c)).strip() for c in lista})
-    p = _faixa(ctx.ler('sys/devices/cpu_core/cpus'))
-    e = _faixa(ctx.ler('sys/devices/cpu_atom/cpus')) | _faixa(ctx.ler('sys/devices/cpu_lowpower/cpus'))
-    return {'performance_core_count': nucleos(p), 'efficient_core_count': nucleos(e)} if p and e else {}
+def _hybrid(ctx):
+    """on a hybrid CPU, the performance cores (/sys/devices/cpu_core/cpus) and the efficient ones (cpu_atom and, when present,
+    cpu_lowpower), counting physical cores by the siblings of each CPU (topology/thread_siblings_list); {} on any other CPU"""
+    def cores(items):
+        return len({(ctx.read(f'sys/devices/system/cpu/cpu{c}/topology/thread_siblings_list') or str(c)).strip() for c in items})
+    p = _range(ctx.read('sys/devices/cpu_core/cpus'))
+    e = _range(ctx.read('sys/devices/cpu_atom/cpus')) | _range(ctx.read('sys/devices/cpu_lowpower/cpus'))
+    return {'performance_core_count': cores(p), 'efficient_core_count': cores(e)} if p and e else {}
 
 
-def cache_maior_mb(ler, listar):
-    """o maior cache do processador (o L3, em geral) pelo /sys (cpu0/cache/index*/size: '24576K', '32M'), em MB, ou None"""
-    base = 'sys/devices/system/cpu/cpu0/cache'; tamanhos = []
-    for d in listar(base) or []:
-        m = re.fullmatch(r'\s*(\d+)\s*([KMG]?)\s*', ler(f'{base}/{d}/size') or '')
-        if m: tamanhos.append(int(m.group(1)) * {'': 1 / 2 ** 20, 'K': 1 / 1024, 'M': 1, 'G': 1024}[m.group(2)])
-    return round(max(tamanhos), 1) if tamanhos else None
+def largest_cache_mb(read, list_all):
+    """the largest processor cache (usually the L3) from /sys (cpu0/cache/index*/size: '24576K', '32M'), in MB, or None"""
+    base = 'sys/devices/system/cpu/cpu0/cache'; sizes = []
+    for d in list_all(base) or []:
+        m = re.fullmatch(r'\s*(\d+)\s*([KMG]?)\s*', read(f'{base}/{d}/size') or '')
+        if m: sizes.append(int(m.group(1)) * {'': 1 / 2 ** 20, 'K': 1 / 1024, 'M': 1, 'G': 1024}[m.group(2)])
+    return round(max(sizes), 1) if sizes else None
 
 
-def _clock_base(ctx):
-    """o clock base da CPU (o cpufreq do intel_pstate dá base_frequency, em kHz); o máximo (turbo) não serve: fica None"""
-    v = (ctx.ler('sys/devices/system/cpu/cpu0/cpufreq/base_frequency') or '').strip()
+def _base_clock(ctx):
+    """the CPU base clock (intel_pstate cpufreq gives base_frequency, in kHz); the maximum (turbo) will not do: None"""
+    v = (ctx.read('sys/devices/system/cpu/cpu0/cpufreq/base_frequency') or '').strip()
     return int(v) // 1000 if v.isdigit() else None
 
 
-def _memoria(ctx):
-    m = re.search(r'^MemTotal:\s+(\d+)\s*kB', ctx.ler('proc/meminfo') or '', re.M)
+def _memory(ctx):
+    m = re.search(r'^MemTotal:\s+(\d+)\s*kB', ctx.read('proc/meminfo') or '', re.M)
     return {'memory_mb': int(m.group(1)) // 1024 if m else None, 'modules': []}
 
 
 # ---------------- lspci -mm -D -nn ----------------
 def _lspci(ctx):
-    """{slot: {class, class_code, vendor, name}}; vazio se não há lspci"""
-    if not ctx.achar('lspci'): return {}
-    saida = ctx.roda(['lspci', '-mm', '-D', '-nn']) or ''
+    """{slot: {class, class_code, vendor, name}}; empty if there is no lspci"""
+    if not ctx.find('lspci'): return {}
+    output = ctx.run_cmd(['lspci', '-mm', '-D', '-nn']) or ''
     out = {}
-    for linha in saida.splitlines():
-        campos = re.findall(r'"([^"]*)"', linha)
-        if len(campos) < 3 or not linha.split(): continue
-        cod = re.search(r'\[([0-9a-f]{4})\]\s*$', campos[0])
-        def limpa(t):
+    for row in output.splitlines():
+        fields = re.findall(r'"([^"]*)"', row)
+        if len(fields) < 3 or not row.split(): continue
+        code = re.search(r'\[([0-9a-f]{4})\]\s*$', fields[0])
+        def clean(t):
             t = re.sub(r'\s*\[[0-9a-f]{4}\]\s*$', '', t); m = re.match(r'^.*?\[(.+)\]$', t)
             return m.group(1) if m else t
-        out[linha.split()[0]] = {'class': campos[0], 'class_code': cod.group(1) if cod else '', 'vendor': limpa(campos[1]), 'name': limpa(campos[2])}
+        out[row.split()[0]] = {'class': fields[0], 'class_code': code.group(1) if code else '', 'vendor': clean(fields[1]), 'name': clean(fields[2])}
     return out
 
 
 def _hex(ctx, rel):
-    t = (ctx.ler(rel) or '').strip().lower()
+    t = (ctx.read(rel) or '').strip().lower()
     return t[2:] if t.startswith('0x') else t or None
 
 
-def _pci_sysfs(ctx, dir_dispositivo):
-    uevent = _chave_valor(ctx.ler(dir_dispositivo + '/uevent') or '', '=')
-    return {'vid': _hex(ctx, dir_dispositivo + '/vendor'), 'did': _hex(ctx, dir_dispositivo + '/device'), 'driver': uevent.get('DRIVER'),
-            'slot': uevent.get('PCI_SLOT_NAME'), 'class': _hex(ctx, dir_dispositivo + '/class')}
+def _pci_sysfs(ctx, device_dir):
+    uevent = _key_value(ctx.read(device_dir + '/uevent') or '', '=')
+    return {'vid': _hex(ctx, device_dir + '/vendor'), 'did': _hex(ctx, device_dir + '/device'), 'driver': uevent.get('DRIVER'),
+            'slot': uevent.get('PCI_SLOT_NAME'), 'class': _hex(ctx, device_dir + '/class')}
 
 
-def _por_pci(ctx, dirs, tipo, classe_pci, lspci):
-    """dispositivos de um tipo vindos do sysfs, enriquecidos (e completados) pelo lspci; chave = endereço PCI"""
-    achados = {}
+def _by_pci(ctx, dirs, kind, pci_class, lspci):
+    """devices of one type coming from sysfs, enriched (and completed) by lspci; key = PCI address"""
+    findings = {}
     for n, rel in enumerate(dirs):
         p = _pci_sysfs(ctx, rel)
-        if tipo == 'gpu' and p['class'] and not p['class'].startswith(CLASSE_GPU): continue
-        vram = (ctx.ler(rel + '/mem_info_vram_total') or '').strip()
-        achados[p['slot'] or f'sys{n}'] = (p, int(vram) // MB if vram.isdigit() else None, rel)
+        if kind == 'gpu' and p['class'] and not p['class'].startswith(GPU_CLASS): continue
+        vram = (ctx.read(rel + '/mem_info_vram_total') or '').strip()
+        findings[p['slot'] or f'sys{n}'] = (p, int(vram) // MB if vram.isdigit() else None, rel)
     for slot, l in lspci.items():
-        if l['class_code'][:2] == classe_pci and slot not in achados: achados[slot] = (None, None, None)
+        if l['class_code'][:2] == pci_class and slot not in findings: findings[slot] = (None, None, None)
     out = []
-    for slot, (p, mem, rel) in achados.items():
+    for slot, (p, mem, rel) in findings.items():
         l = lspci.get(slot)
         vid, did = (p or {}).get('vid'), (p or {}).get('did')
-        nome = l['name'] if l else (f'PCI {vid}:{did}' if vid else None)
+        name = l['name'] if l else (f'PCI {vid}:{did}' if vid else None)
         raw = {'driver': (p or {}).get('driver'), 'pci_slot': slot if not slot.startswith('sys') else None, 'pci_class': l['class'] if l else None}
-        drv = (p or {}).get('driver')                                 # a versão do módulo do driver, quando o módulo diz
-        versao = ((ctx.ler(f'sys/module/{drv}/version') or '').strip() or None) if drv else None
+        drv = (p or {}).get('driver')                                 # the driver module version, when the module says
+        version = ((ctx.read(f'sys/module/{drv}/version') or '').strip() or None) if drv else None
         dirs_link = [d for d in (rel, None if slot.startswith('sys') else f'sys/bus/pci/devices/{slot}') if d]
-        ger, pistas = link_pcie(ctx.ler, dirs_link, 'max')                         # o link PCIe máximo
-        out.append(dispositivo(tipo, name=nome, vendor=l['vendor'] if l else None, memory_mb=mem, driver_version=versao,
-                               model=f'pci:{vid}:{did}' if vid and did else None, raw=raw,   # a classe PCI/sysfs já diz o que é: identificado
-                               max_pcie_generation=ger, max_pcie_lane_count=pistas))
+        gen, lanes = pcie_link(ctx.read, dirs_link, 'max')                         # the maximum PCIe link
+        out.append(new_device(kind, name=name, vendor=l['vendor'] if l else None, memory_mb=mem, driver_version=version,
+                               model=f'pci:{vid}:{did}' if vid and did else None, raw=raw,   # the PCI/sysfs class already says what it is: identified
+                               max_pcie_generation=gen, max_pcie_lane_count=lanes))
     return out
 
 
-GERACOES_PCIE = {'2.5': 1, '5.0': 2, '5': 2, '8.0': 3, '8': 3, '16.0': 4, '16': 4, '32.0': 5, '32': 5, '64.0': 6, '64': 6}
+PCIE_GENERATIONS = {'2.5': 1, '5.0': 2, '5': 2, '8.0': 3, '8': 3, '16.0': 4, '16': 4, '32.0': 5, '32': 5, '64.0': 6, '64': 6}
 
 
-def geracao_pcie(texto):
-    """'16.0 GT/s PCIe' → 4 (a geração pela velocidade do link); desconhecida → None"""
-    m = re.match(r'\s*([\d.]+)\s*GT/s', texto or '')
-    return GERACOES_PCIE.get(m.group(1)) if m else None
+def pcie_gen(text):
+    """'16.0 GT/s PCIe' → 4 (the generation from the link speed); unknown → None"""
+    m = re.match(r'\s*([\d.]+)\s*GT/s', text or '')
+    return PCIE_GENERATIONS.get(m.group(1)) if m else None
 
 
-def link_pcie(ler, dirs, qual):
-    """(geração, pistas) do link 'max' ou 'current' de um dispositivo PCI, no primeiro diretório do sysfs que diz"""
+def pcie_link(read, dirs, which):
+    """(generation, lanes) of the 'max' or 'current' link of a PCI device, in the first sysfs directory that says"""
     for d in dirs:
-        ger = geracao_pcie(ler(f'{d}/{qual}_link_speed'))
-        pistas = (ler(f'{d}/{qual}_link_width') or '').strip()
-        if ger or pistas.isdigit(): return ger, (int(pistas) or None) if pistas.isdigit() else None
+        gen = pcie_gen(read(f'{d}/{which}_link_speed'))
+        lanes = (read(f'{d}/{which}_link_width') or '').strip()
+        if gen or lanes.isdigit(): return gen, (int(lanes) or None) if lanes.isdigit() else None
     return None, None
 
 
 def _gpus(ctx, lspci):
-    dirs = [f'sys/class/drm/{c}/device' for c in ctx.listar('sys/class/drm') if re.fullmatch(r'card\d+', c)]
-    return _por_pci(ctx, dirs, 'gpu', CLASSE_GPU, lspci)
+    dirs = [f'sys/class/drm/{c}/device' for c in ctx.list_all('sys/class/drm') if re.fullmatch(r'card\d+', c)]
+    return _by_pci(ctx, dirs, 'gpu', GPU_CLASS, lspci)
 
 
-def _aceleradores(ctx, lspci):
-    dirs = [f'sys/class/accel/{c}/device' for c in ctx.listar('sys/class/accel') if re.fullmatch(r'accel\d+', c)]
-    return _por_pci(ctx, dirs, 'npu', CLASSE_ACELERADOR, lspci)
+def _accelerators(ctx, lspci):
+    dirs = [f'sys/class/accel/{c}/device' for c in ctx.list_all('sys/class/accel') if re.fullmatch(r'accel\d+', c)]
+    return _by_pci(ctx, dirs, 'npu', ACCELERATOR_CLASS, lspci)
 
 
 def _audio(ctx, lspci):
-    cartoes = []
-    for linha in (ctx.ler('proc/asound/cards') or '').splitlines():
-        m = re.match(r'^\s*\d+\s+\[[^\]]*\]:\s*(.+?)\s+-\s+(.+?)\s*$', linha)
-        if m: cartoes.append({'name': m.group(2), 'vendor': None})
-    if cartoes: return cartoes
-    return [{'name': l['name'], 'vendor': l['vendor']} for l in lspci.values() if l['class_code'][:2] == CLASSE_AUDIO]
+    cards = []
+    for row in (ctx.read('proc/asound/cards') or '').splitlines():
+        m = re.match(r'^\s*\d+\s+\[[^\]]*\]:\s*(.+?)\s+-\s+(.+?)\s*$', row)
+        if m: cards.append({'name': m.group(2), 'vendor': None})
+    if cards: return cards
+    return [{'name': l['name'], 'vendor': l['vendor']} for l in lspci.values() if l['class_code'][:2] == AUDIO_CLASS]
 
 
-def _barramento(ctx, nome):
-    if nome.startswith('nvme'): return 'nvme'
-    if nome.startswith('mmcblk'): return 'mmc'
-    try: rel = os.path.relpath(os.path.realpath(ctx.caminho('sys/block/' + nome)), os.path.realpath(ctx.raiz)).replace('\\', '/')
+def _bus(ctx, name):
+    if name.startswith('nvme'): return 'nvme'
+    if name.startswith('mmcblk'): return 'mmc'
+    try: rel = os.path.relpath(os.path.realpath(ctx.filepath('sys/block/' + name)), os.path.realpath(ctx.root)).replace('\\', '/')
     except ValueError: return 'unknown'
     return 'usb' if '/usb' in rel else 'sata' if '/ata' in rel else 'virtio' if 'virtio' in rel else 'unknown'
 
 
-def _discos(ctx):
+def _disks(ctx):
     out = []
-    for nome in ctx.listar('sys/block'):
-        if nome.startswith(IGNORADOS_BLOCO): continue
-        setores = (ctx.ler(f'sys/block/{nome}/size') or '').strip()
-        rot = (ctx.ler(f'sys/block/{nome}/queue/rotational') or '').strip()
-        out.append({'model': (ctx.ler(f'sys/block/{nome}/device/model') or '').strip() or nome,
-                    'size_gb': round(int(setores) * BYTES_POR_SETOR / 1e9, 1) if setores.isdigit() else None,
-                    'type': {'0': 'ssd', '1': 'hdd'}.get(rot, 'unknown'), 'bus': _barramento(ctx, nome)})
+    for name in ctx.list_all('sys/block'):
+        if name.startswith(IGNORED_IN_BLOCK): continue
+        sectors = (ctx.read(f'sys/block/{name}/size') or '').strip()
+        rot = (ctx.read(f'sys/block/{name}/queue/rotational') or '').strip()
+        out.append({'model': (ctx.read(f'sys/block/{name}/device/model') or '').strip() or name,
+                    'size_gb': round(int(sectors) * BYTES_PER_SECTOR / 1e9, 1) if sectors.isdigit() else None,
+                    'type': {'0': 'ssd', '1': 'hdd'}.get(rot, 'unknown'), 'bus': _bus(ctx, name)})
     return out
 
 
-def coletar(ctx):
+def collect(ctx):
     lspci = _lspci(ctx)
-    return {'devices': [_cpu(ctx)] + _gpus(ctx, lspci) + _aceleradores(ctx, lspci), 'memory': _memoria(ctx), 'disks': _discos(ctx), 'audio': _audio(ctx, lspci)}
+    return {'devices': [_cpu(ctx)] + _gpus(ctx, lspci) + _accelerators(ctx, lspci), 'memory': _memory(ctx), 'disks': _disks(ctx), 'audio': _audio(ctx, lspci)}

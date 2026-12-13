@@ -28,13 +28,13 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
   - None of them exposes conversations (with people, assistants or tools: who asked, who reviewed, quotes) or personal data,
     and none mentions the programs that use the library: a person who downloads it needs nothing else. Dates, version
     numbers, measured numbers and hardware models are fine, in comments too.
-  - Example. Good: `# vários tamanhos acima do dobro do cache; vale o melhor (ADR-0007)`. Not allowed: a comment saying who
+  - Example. Good: `# several sizes above twice the cache; the best one counts (ADR-0007)`. Not allowed: a comment saying who
     asked for it, quoting a chat, or crediting a review.
   - *ADR numbering:* the next free number, never reused; `0000` is the template. *CHANGELOG scope:* what a user of the library
     notices (features, behaviour, output fields, fixes, removals); tests, CI and internal refactors stay out. *Release:* rename
     "Não lançado" to `[X.Y.Z] - AAAA-MM-DD`, open a new empty "Não lançado", and publish a GitHub Release whose tag is
     `vX.Y.Z` (a pre-release with `vX.Y.ZrcN` is a TestPyPI rehearsal) and whose notes are that CHANGELOG section. The version comes
-    from the tag: `.github/workflows/publish.yml` writes it into `VERSAO` before building, so nobody edits the number by hand.
+    from the tag: `.github/workflows/publish.yml` writes it into `VERSION` before building, so nobody edits the number by hand.
     It publishes only when the repository variable `PUBLISH_PYPI` is `true` (off until the repository is public) and the suite
     passes.
   - `tests/guards/test_adrs.py` checks only what something else relies on (unique numbers, title, status, date, index,
@@ -71,8 +71,8 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
   `benchmarks.py` measures memory and disk, `usage.py`/`gpu_usage.py` read live usage, `sentinel.py` watches runs, `measurements.py`
   reads and writes the measurements file, `console.py` is the generic console, `commands.py` registers the commands. Put new
   code where its responsibility already lives; do not duplicate a reading that another module already does.
-- **Data in files, named rulers in code.** Thresholds and limits are named constants (e.g. `TEMPO_SONDA_S`,
-  `BATIMENTO_RECENTE_S`), not magic numbers. Avoid module-level mutable globals; keep caches in an instance or a function.
+- **Data in files, named rulers in code.** Thresholds and limits are named constants (e.g. `PROBE_TIMEOUT_S`,
+  `RECENT_HEARTBEAT_S`), not magic numbers. Avoid module-level mutable globals; keep caches in an instance or a function.
 - **When two options are about equal, pick the simpler one** to maintain.
 - **No hard-coded machine paths** (`C:/Users/...`, a workspace folder): paths come from arguments, the configuration or the
   environment.
@@ -106,10 +106,10 @@ how to use it; SKILL.md is what an agent loads to use it; this file describes ho
   back). There is no "unchecked" measurement: if a result cannot be verified automatically, design a check before shipping it.
 - **Dates in UTC, format `YYYY-mm-ddTHH:MMZ`** everywhere (measurements, configuration, inventory). The one documented
   exception is the run log (`ts`, `started`): ISO 8601 UTC with seconds.
-- **Language.** Everything a user or a machine sees is in English: commands, help, errors, hints, JSON keys and values,
-  package metadata. Internal comments, docstrings, README.md (Portuguese for now; the English version comes once the
-  library is stable) and commit messages are in Portuguese (the project's working language).
-- **The Python API keeps Portuguese names on purpose** (code in Portuguese; everything a user or a machine sees in English): do not "fix" it by translating modules, functions or variables.
+- **Language.** The code is in English: module, function, class and variable names, comments, docstrings, and everything a
+  user or a machine sees (commands, help, errors, hints, JSON keys and values, package metadata). The documents for people stay
+  in Portuguese for now: README.md (the English version comes once the library is stable), the ADRs, CHANGELOG.md and the
+  commit messages.
 - **Console style:** see "Command style" below; new commands follow it exactly.
 - **Three attempts.** When a fix does not work, try at most three times; then choose the best working option, move on and
   report what was left.
@@ -128,18 +128,18 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
   (`get devices`) and singular for one item (`describe device gpu.0`). Everything after `--` is passed through untouched.
 - **Always present:** `api-resources` (every verb and resource, `-o json` for an AI), `explain <resource>` (what each field
   means), `completion powershell|bash` (Tab completion), `version` and `help`.
-- **A command is a function** `f(nomes, opcoes, resto)` registered with `@console.comando(verb, resource, help, apelidos=(...),
+- **A command is a function** `f(names, options, rest)` registered with `@console.comando(verb, resource, help, apelidos=(...),
   colunas=(...), campos={...})`. It returns DATA, never prints: a list of dicts becomes a table (upper-case headers, empty
   values as `-`), a dict becomes `key: value` lines, text stays text, `None` prints nothing.
-  - `apelidos`: aliases of the resource (e.g. the singular form);
-  - `colunas`: the columns of the default table (`-o wide` and `-o json` show all fields);
-  - `campos`: the meaning of every field, shown by `explain` — every new field gets a line here.
+  - `aliases`: aliases of the resource (e.g. the singular form);
+  - `columns`: the columns of the default table (`-o wide` and `-o json` show all fields);
+  - `fields`: the meaning of every field, shown by `explain` — every new field gets a line here.
 - **Output formats:** `table` (default, for people), `wide` (all columns), `json` (the data as is, stable, for machines and
   other AIs). `--no-headers` drops the table header for scripts.
-- **Errors:** raise `Erro(message, hint)`: stderr gets `error: …` and `hint: …` (what to do next), exit code 2; with `-o json`
+- **Errors:** raise `Error(message, hint)`: stderr gets `error: …` and `hint: …` (what to do next), exit code 2; with `-o json`
   the output is `{"error": "...", "hint": "..."}`. An unexpected failure exits with code 1 and the exception type. Messages,
   hints and unexpected-error text are sanitized (no home folder, user or host names).
-- **Language:** commands, help, field descriptions, errors, hints and JSON are English. The Python names inside stay Portuguese.
+- **Language:** commands, help, field descriptions, errors, hints, JSON and the Python names are English.
 - **Field names (the same in every command and every tool):** the same information has the same name wherever it appears,
   so a reader knows two outputs talk about the same thing. English `snake_case`, and:
   - a measure ends with its unit: `_mb`, `_gb`, `_mhz`, `_c`, `_pct`, `_s`, `_gb_s`, `_mb_s` (`memory_mb` is a memory size in
@@ -165,7 +165,7 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
 
 ## Privacy and safety
 - **No personal data in the repository or in the output.** No person, user or computer names, e-mails or home paths in files;
-  the output replaces the user's home with `~` and omits user and host names (`comum.sanitizar`, covered by unit tests).
+  the output replaces the user's home with `~` and omits user and host names (`common.sanitize`, covered by unit tests).
 - **Authorship lives in two places only,** as in most open-source projects: the copyright line of LICENSE and the
   `authors`/`maintainers` lines of `pyproject.toml` (name only, no e-mail). Commits use the GitHub no-reply e-mail. Anywhere
   else (code, comments, docs, data, commit messages) a person's name is a leak.

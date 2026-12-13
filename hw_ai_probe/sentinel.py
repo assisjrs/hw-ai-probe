@@ -1,26 +1,26 @@
-"""Sentinela das execuções: mede o tempo gasto, diz se a execução ficou travada e registra os erros,
-em logs auditáveis por uma IA. Isolado do resto da lib (só a biblioteca
-padrão): pode virar uma lib própria no dia em que alguém quiser só ele. Sem estado: tudo vai para o log JSONL que quem chama indicar.
+"""Run sentinel: measures the time spent, says whether a run got stuck and records the errors,
+in logs an AI can audit. Isolated from the rest of the library (standard library
+only): it can become a library of its own the day someone wants just it. No state: everything goes to the JSONL log the caller points to.
 
-  with Execucao(log, 'job-1', task='task-a', device='gpu.0', expected_s=60, batimento_max_s=120) as ex:
-      ...; ex.batimento('frame 10/49')
-  vigiar_processo(log, 'job-1', [cmd...], expected_s=60, timeout_s=600)   → cada linha da saída é um sinal de vida
-  saude(log)        → o estado de cada execução: ok, error, running, stalled (sem sinal de vida ou muito além do previsto)
-  eventos(log, run) → os eventos de uma execução (para auditar)
+  with Run(log, 'job-1', task='task-a', device='gpu.0', expected_s=60, heartbeat_max_s=120) as ex:
+      ...; ex.heartbeat('frame 10/49')
+  watch_process(log, 'job-1', [cmd...], expected_s=60, timeout_s=600)   → each output line is a sign of life
+  health(log)       → the state of each run: ok, error, running, stalled (no sign of life or far beyond the expected time)
+  events(log, run)  → the events of a run (for auditing)
 
-Eventos (em inglês, um por linha): start, heartbeat, end (status ok), error (error_class, message, exit_code)."""
+Events (in English, one per line): start, heartbeat, end (status ok), error (error_class, message, exit_code)."""
 import collections, datetime, json, os, queue, re, subprocess, threading, time
 
-FATOR_LENTO = 3.0                 # passou de 3× o tempo previsto sem terminar: travada
-BATIMENTO_RECENTE_S = 60          # sinal de vida mais novo que isso segura o 'lost' (os netos do processo ainda escrevem)
-DIFERENCA_INICIO_S = 2.0          # o pid com outra hora de nascimento é outro processo (o Windows reaproveita pids)
-CODIGO_TEMPO_ESGOTADO = 124       # o mesmo código do timeout do coreutils
-LINHAS_PARA_CLASSIFICAR = 40      # as últimas linhas da saída que explicam o erro
-TAMANHO_MENSAGEM = 300
+SLOW_FACTOR = 3.0                 # more than 3× the expected time without finishing: stalled
+RECENT_HEARTBEAT_S = 60          # a sign of life newer than this holds back 'lost' (the process grandchildren still write)
+START_DIFFERENCE_S = 2.0          # a pid with a different birth time is another process (Windows reuses pids)
+TIMEOUT_EXIT_CODE = 124       # the same code as coreutils timeout
+LINES_TO_CLASSIFY = 40      # the last output lines that explain the error
+MESSAGE_SIZE = 300
 
-CLASSES = (  # (classe, padrões) — a primeira que casar vence; ordem importa: "CUDA error: out of memory" é falta de memória
+CLASSES = (  # (class, patterns) — the first one that matches wins; order matters: "CUDA error: out of memory" is an out-of-memory
     ('interrupted', (r'KeyboardInterrupt',)),
-    ('timeout', (r'TimeoutError', r'timed out', r'\btimeout\b', r'passou de \d')),
+    ('timeout', (r'TimeoutError', r'timed out', r'\btimeout\b')),
     ('out_of_memory', (r'out of memory', r'MemoryError', r'bad_alloc', r'OutOfMemory', r'not enough memory', r'ERROR_NOT_ENOUGH_MEMORY')),
     ('device_lost', (r'device lost', r'device removed', r'nvlddmkm', r'DXGI_ERROR_DEVICE', r'VK_ERROR_DEVICE_LOST')),
     ('device_error', (r'CUDA error', r'illegal memory access', r'CL_[A-Z_]+', r'VK_ERROR_', r'cuDNN error')),
@@ -28,65 +28,65 @@ CLASSES = (  # (classe, padrões) — a primeira que casar vence; ordem importa:
 )
 
 
-def classificar(texto):
-    """a classe do erro pelo texto (exceção ou fim da saída); 'unknown' quando nenhum padrão casa"""
-    for classe, padroes in CLASSES:
-        if any(re.search(p, texto or '', re.I) for p in padroes): return classe
+def classify(text):
+    """the error class from the text (exception or end of the output); 'unknown' when no pattern matches"""
+    for klass, patterns in CLASSES:
+        if any(re.search(p, text or '', re.I) for p in patterns): return klass
     return 'unknown'
 
 
-def _iso(t): return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')   # ISO 8601 UTC com Z
+def _iso(t): return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')   # ISO 8601 UTC with Z
 
 
-def _iso_ou_none(t): return _iso(t) if t is not None else None
+def _iso_or_none(t): return _iso(t) if t is not None else None
 
 
 def _t(iso): return datetime.datetime.fromisoformat(iso.replace('Z', '+00:00')).timestamp()
 
 
-def _gravar(log, evento):
+def _write(log, event):
     os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
-    with open(log, 'a', encoding='utf-8') as f: f.write(json.dumps(evento, ensure_ascii=False) + '\n')
+    with open(log, 'a', encoding='utf-8') as f: f.write(json.dumps(event, ensure_ascii=False) + '\n')
 
 
-class Execucao:
-    """uma execução vigiada: start ao entrar, heartbeat a cada batimento(), end ou error ao sair (o erro segue adiante)"""
-    def __init__(self, log, run, task=None, device=None, expected_s=None, batimento_max_s=None, relogio=time.time):
-        self.log, self.run, self.relogio = log, run, relogio
-        self.extra = {k: v for k, v in (('task', task), ('device', device), ('expected_s', expected_s), ('heartbeat_max_s', batimento_max_s))
+class Run:
+    """a watched run: start on entering, heartbeat on each heartbeat(), end or error on leaving (the error propagates)"""
+    def __init__(self, log, run, task=None, device=None, expected_s=None, heartbeat_max_s=None, clock=time.time):
+        self.log, self.run, self.clock = log, run, clock
+        self.extra = {k: v for k, v in (('task', task), ('device', device), ('expected_s', expected_s), ('heartbeat_max_s', heartbeat_max_s))
                       if v is not None}
         self.t0 = None
 
-    def _evento(self, evento, **campos):
-        agora = self.relogio()
-        e = {'event_at': _iso(agora), 'run': self.run, 'event': evento}
-        if self.t0 is not None and evento != 'start': e['elapsed_s'] = round(agora - self.t0, 1)
-        e.update({k: v for k, v in campos.items() if v is not None}); _gravar(self.log, e)
+    def _event(self, event, **fields):
+        now = self.clock()
+        e = {'event_at': _iso(now), 'run': self.run, 'event': event}
+        if self.t0 is not None and event != 'start': e['elapsed_s'] = round(now - self.t0, 1)
+        e.update({k: v for k, v in fields.items() if v is not None}); _write(self.log, e)
 
     def __enter__(self):
-        self.t0 = self.relogio()                             # o pid e a hora em que o processo nasceu (a saúde confere se ainda vive)
-        self._evento('start', pid=os.getpid(), pid_started_at=_iso_ou_none(inicio_do_processo(os.getpid())), **self.extra); return self
+        self.t0 = self.clock()                             # the pid and the time the process was born (health checks whether it is still alive)
+        self._event('start', pid=os.getpid(), pid_started_at=_iso_or_none(process_start(os.getpid())), **self.extra); return self
 
-    def processo(self, pid):
-        """o processo que faz o trabalho (o filho do vigiar_processo): é ele que a saúde confere"""
-        self._evento('process', pid=pid, pid_started_at=_iso_ou_none(inicio_do_processo(pid)))
+    def process(self, pid):
+        """the process that does the work (the child of watch_process): the one health checks"""
+        self._event('process', pid=pid, pid_started_at=_iso_or_none(process_start(pid)))
 
-    def batimento(self, mensagem=None):
-        self._evento('heartbeat', message=(mensagem or None) and str(mensagem)[:TAMANHO_MENSAGEM])
+    def heartbeat(self, message=None):
+        self._event('heartbeat', message=(message or None) and str(message)[:MESSAGE_SIZE])
 
-    def erro(self, texto, exit_code=None, classe=None):
-        self._evento('error', error_class=classe or classificar(texto), message=(texto or '')[-TAMANHO_MENSAGEM:] or None, exit_code=exit_code)
+    def error(self, text, exit_code=None, klass=None):
+        self._event('error', error_class=klass or classify(text), message=(text or '')[-MESSAGE_SIZE:] or None, exit_code=exit_code)
 
-    def fim(self): self._evento('end', status='ok')
+    def tail(self): self._event('end', status='ok')
 
-    def __exit__(self, tipo, valor, tb):
-        if tipo is None: self.fim()
-        else: self.erro(f'{tipo.__name__}: {valor}' if str(valor) else tipo.__name__)
+    def __exit__(self, kind, value, tb):
+        if kind is None: self.tail()
+        else: self.error(f'{kind.__name__}: {value}' if str(value) else kind.__name__)
         return False
 
 
-def _encerrar_arvore(pid):
-    """o processo que ESTA lib abriu e os filhos dele, pelo PID (nunca por nome)"""
+def _end_tree(pid):
+    """the process THIS library opened and its children, by PID (never by name)"""
     if os.name == 'nt': subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True)
     else:
         import signal
@@ -94,60 +94,60 @@ def _encerrar_arvore(pid):
         except OSError: pass
 
 
-def vigiar_processo(log, run, cmd, task=None, device=None, expected_s=None, timeout_s=None, batimento_max_s=None, cwd=None, env=None,
-                    batimento_a_cada_s=0.0, eco=None, arquivo_saida=None):
-    """roda o comando vigiado: cada linha da saída é um sinal de vida (no máximo um por batimento_a_cada_s); passou de timeout_s,
-    encerra a árvore pelo PID e devolve CODIGO_TEMPO_ESGOTADO; código diferente de zero vira erro classificado pela saída.
-    eco: uma função que recebe cada linha (sem o fim de linha), para a saída continuar aparecendo a quem chamou (ex.: print)
-    arquivo_saida: o stdout vai inteiro para esse arquivo (o RESULTADO do programa, ex.: um JSON) e o stderr é que é vigiado"""
-    ex = Execucao(log, run, task=task, device=device, expected_s=expected_s, batimento_max_s=batimento_max_s); ex.__enter__()
+def watch_process(log, run, cmd, task=None, device=None, expected_s=None, timeout_s=None, heartbeat_max_s=None, cwd=None, env=None,
+                    heartbeat_every_s=0.0, echo=None, output_file=None):
+    """runs the watched command: each output line is a sign of life (at most one per heartbeat_every_s); past timeout_s,
+    it ends the tree by PID and returns TIMEOUT_EXIT_CODE; a nonzero code becomes an error classified from the output.
+    echo: a function that receives each line (without the line ending), so the output keeps showing up for the caller (e.g. print)
+    output_file: stdout goes whole to this file (the program RESULT, e.g. a JSON) and stderr is what gets watched"""
+    ex = Run(log, run, task=task, device=device, expected_s=expected_s, heartbeat_max_s=heartbeat_max_s); ex.__enter__()
     extra = {} if os.name == 'nt' else {'start_new_session': True}
-    resultado = open(arquivo_saida, 'w', encoding='utf-8') if arquivo_saida else None
+    result = open(output_file, 'w', encoding='utf-8') if output_file else None
     try:
-        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=resultado or subprocess.PIPE, stderr=subprocess.PIPE if resultado else subprocess.STDOUT,
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=result or subprocess.PIPE, stderr=subprocess.PIPE if result else subprocess.STDOUT,
                              text=True, encoding='utf-8', errors='replace', bufsize=1, **extra)
     except BaseException:
-        if resultado: resultado.close()
+        if result: result.close()
         raise
-    ex.processo(p.pid)
-    vigiado = p.stderr if resultado else p.stdout
-    linhas, fim = queue.Queue(), collections.deque(maxlen=LINHAS_PARA_CLASSIFICAR)
-    leitor = threading.Thread(target=lambda: [linhas.put(l) for l in vigiado] and None, daemon=True); leitor.start()
-    try: return _acompanhar(p, ex, linhas, fim, leitor, eco, batimento_a_cada_s, timeout_s)
+    ex.process(p.pid)
+    watched = p.stderr if result else p.stdout
+    lines, tail = queue.Queue(), collections.deque(maxlen=LINES_TO_CLASSIFY)
+    reader = threading.Thread(target=lambda: [lines.put(l) for l in watched] and None, daemon=True); reader.start()
+    try: return _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s)
     finally:
-        if resultado: resultado.close()
+        if result: result.close()
 
 
-def _acompanhar(p, ex, linhas, fim, leitor, eco, batimento_a_cada_s, timeout_s):
-    """o laço do vigia: sinais de vida pela saída vigiada, o limite de tempo e o fim (ok ou erro classificado)"""
-    t0, ultimo = time.time(), 0.0
+def _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s):
+    """the watcher loop: signs of life from the watched output, the time limit and the end (ok or a classified error)"""
+    t0, last = time.time(), 0.0
     while True:
-        try: l = linhas.get(timeout=.2)
+        try: l = lines.get(timeout=.2)
         except queue.Empty: l = None
         if l is not None:
-            fim.append(l.rstrip())
-            if eco: eco(l.rstrip('\r\n'))
-            if time.time() - ultimo >= batimento_a_cada_s: ex.batimento(l.strip()); ultimo = time.time()
-        elif p.poll() is not None and not leitor.is_alive() and linhas.empty(): break
+            tail.append(l.rstrip())
+            if echo: echo(l.rstrip('\r\n'))
+            if time.time() - last >= heartbeat_every_s: ex.heartbeat(l.strip()); last = time.time()
+        elif p.poll() is not None and not reader.is_alive() and lines.empty(): break
         if timeout_s is not None and time.time() - t0 > timeout_s and p.poll() is None:
-            _encerrar_arvore(p.pid); p.wait()
-            ex.erro(f'TimeoutError: passed {timeout_s} s; stopped pid {p.pid} and its children', classe='timeout')
-            return CODIGO_TEMPO_ESGOTADO
-    cod = p.wait()
-    if cod == 0: ex.fim()
+            _end_tree(p.pid); p.wait()
+            ex.error(f'TimeoutError: passed {timeout_s} s; stopped pid {p.pid} and its children', klass='timeout')
+            return TIMEOUT_EXIT_CODE
+    code = p.wait()
+    if code == 0: ex.tail()
     else:
-        texto = '\n'.join(fim); classe = classificar(texto)
-        ex.erro(texto, exit_code=cod, classe=classe if classe != 'unknown' else 'nonzero_exit')
-    return cod
+        text = '\n'.join(tail); klass = classify(text)
+        ex.error(text, exit_code=code, klass=klass if klass != 'unknown' else 'nonzero_exit')
+    return code
 
 
-def eventos(log, run=None):
-    """os eventos do log (de uma execução, se 'run'); linha quebrada é pulada"""
+def events(log, run=None):
+    """the log events (of one run, if 'run'); a broken line is skipped"""
     if not os.path.exists(log): return []
     out = []
-    with open(log, encoding='utf-8', errors='replace') as f: linhas = f.readlines()
-    for linha in linhas:
-        try: e = json.loads(linha)
+    with open(log, encoding='utf-8', errors='replace') as f: lines = f.readlines()
+    for row in lines:
+        try: e = json.loads(row)
         except ValueError: continue
         if isinstance(e, dict) and (run is None or e.get('run') == run): out.append(e)
     return out
@@ -163,65 +163,65 @@ def _kernel32():
     return k
 
 
-def inicio_do_processo(pid):
-    """a hora em que o processo nasceu (segundos desde 1970), para não confundir um pid reaproveitado; None se não dá para saber"""
+def process_start(pid):
+    """the time the process was born (seconds since 1970), so a reused pid is not mistaken for it; None if it cannot be known"""
     try:
         if os.name == 'nt':
             import ctypes
             k = _kernel32(); h = k.OpenProcess(0x1000, False, int(pid))          # PROCESS_QUERY_LIMITED_INFORMATION
             if not h: return None
             try:
-                criado, x1, x2, x3 = (ctypes.c_uint64() for _ in range(4))
-                if not k.GetProcessTimes(h, ctypes.byref(criado), ctypes.byref(x1), ctypes.byref(x2), ctypes.byref(x3)): return None
-                return round(criado.value / 1e7 - 11644473600, 1)                # FILETIME (100 ns desde 1601) → 1970
+                created, x1, x2, x3 = (ctypes.c_uint64() for _ in range(4))
+                if not k.GetProcessTimes(h, ctypes.byref(created), ctypes.byref(x1), ctypes.byref(x2), ctypes.byref(x3)): return None
+                return round(created.value / 1e7 - 11644473600, 1)                # FILETIME (100 ns since 1601) → 1970
             finally: k.CloseHandle(h)
-        with open(f'/proc/{int(pid)}/stat', encoding='utf-8') as f: campos = f.read().rsplit(')', 1)[1].split()
+        with open(f'/proc/{int(pid)}/stat', encoding='utf-8') as f: fields = f.read().rsplit(')', 1)[1].split()
         with open('/proc/stat', encoding='utf-8') as f: boot = next(int(l.split()[1]) for l in f if l.startswith('btime'))
-        return round(boot + int(campos[19]) / os.sysconf('SC_CLK_TCK'), 1)
+        return round(boot + int(fields[19]) / os.sysconf('SC_CLK_TCK'), 1)
     except (OSError, ValueError, IndexError, StopIteration, AttributeError): return None
 
 
-def processo_vivo(pid, inicio=None):
-    """o processo ainda existe (e, se 'inicio' foi dado, é o mesmo: nasceu na mesma hora)? Windows: OpenProcess + GetExitCodeProcess;
-    outros: sinal 0"""
+def process_alive(pid, start=None):
+    """does the process still exist (and, if 'start' was given, is it the same one: born at the same time)? Windows: OpenProcess + GetExitCodeProcess;
+    others: signal 0"""
     if os.name == 'nt':
         import ctypes
         k = _kernel32(); h = k.OpenProcess(0x1000, False, int(pid))
-        if not h: return ctypes.get_last_error() == 5                              # sem permissão para olhar: existe
+        if not h: return ctypes.get_last_error() == 5                              # no permission to look: it exists
         try:
-            codigo = ctypes.c_ulong()
-            vivo = bool(k.GetExitCodeProcess(h, ctypes.byref(codigo))) and codigo.value == 259   # STILL_ACTIVE
+            code = ctypes.c_ulong()
+            alive = bool(k.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259   # STILL_ACTIVE
         finally: k.CloseHandle(h)
     else:
-        try: os.kill(int(pid), 0); vivo = True
-        except ProcessLookupError: vivo = False
-        except PermissionError: vivo = True
-    if vivo and inicio is not None:
-        agora = inicio_do_processo(pid)
-        if agora is not None and abs(agora - inicio) > DIFERENCA_INICIO_S: return False   # o pid foi reaproveitado por outro processo
-    return vivo
+        try: os.kill(int(pid), 0); alive = True
+        except ProcessLookupError: alive = False
+        except PermissionError: alive = True
+    if alive and start is not None:
+        now = process_start(pid)
+        if now is not None and abs(now - start) > START_DIFFERENCE_S: return False   # the pid was reused by another process
+    return alive
 
 
-def saude(log, agora=None, vivo=None):
-    """o estado de cada execução do log: ok, error, running, stalled ou lost (o processo sumiu sem fim), com o motivo, na
-    ordem em que começaram"""
-    agora = time.time() if agora is None else agora; vivo = vivo or processo_vivo; por_run = {}
-    for e in eventos(log): por_run.setdefault(e.get('run'), []).append(e)
+def health(log, now=None, alive=None):
+    """the state of each run in the log: ok, error, running, stalled or lost (the process vanished without an end), with the reason, in
+    the order they started"""
+    now = time.time() if now is None else now; alive = alive or process_alive; by_run = {}
+    for e in events(log): by_run.setdefault(e.get('run'), []).append(e)
     out = []
-    for run, evs in por_run.items():
-        ini = next((e for e in evs if e.get('event') == 'start'), evs[0]); ult = evs[-1]
-        r = {'run': run, 'task': ini.get('task'), 'device': ini.get('device'), 'started_at': ini.get('event_at'), 'expected_s': ini.get('expected_s')}
-        if ult.get('event') == 'end': r.update(status='ok', elapsed_s=ult.get('elapsed_s'))
-        elif ult.get('event') == 'error':
-            r.update(status='error', elapsed_s=ult.get('elapsed_s'), error_class=ult.get('error_class'), problem=ult.get('message'))
+    for run, evs in by_run.items():
+        start_event = next((e for e in evs if e.get('event') == 'start'), evs[0]); last_event = evs[-1]
+        r = {'run': run, 'task': start_event.get('task'), 'device': start_event.get('device'), 'started_at': start_event.get('event_at'), 'expected_s': start_event.get('expected_s')}
+        if last_event.get('event') == 'end': r.update(status='ok', elapsed_s=last_event.get('elapsed_s'))
+        elif last_event.get('event') == 'error':
+            r.update(status='error', elapsed_s=last_event.get('elapsed_s'), error_class=last_event.get('error_class'), problem=last_event.get('message'))
         else:
-            decorrido = round(agora - _t(ini['event_at']), 1); parado = round(agora - _t(ult['event_at']), 1); r.update(status='running', elapsed_s=decorrido)
+            elapsed = round(now - _t(start_event['event_at']), 1); stalled_s = round(now - _t(last_event['event_at']), 1); r.update(status='running', elapsed_s=elapsed)
             ev_pid = next((e for e in reversed(evs) if e.get('event') in ('process', 'start') and e.get('pid')), None)
-            if ev_pid and parado > BATIMENTO_RECENTE_S and not vivo(ev_pid['pid'], _t(ev_pid['pid_started_at']) if ev_pid.get('pid_started_at') else None):
+            if ev_pid and stalled_s > RECENT_HEARTBEAT_S and not alive(ev_pid['pid'], _t(ev_pid['pid_started_at']) if ev_pid.get('pid_started_at') else None):
                 r.update(status='lost', problem=f'process {ev_pid["pid"]} is gone without an end event')
-            elif ini.get('heartbeat_max_s') and parado > ini['heartbeat_max_s']:
-                r.update(status='stalled', problem=f'no heartbeat for {parado:.0f} s (limit {ini["heartbeat_max_s"]} s)')
-            elif ini.get('expected_s') and decorrido > FATOR_LENTO * ini['expected_s']:
-                r.update(status='stalled', problem=f'running for {decorrido:.0f} s, expected {ini["expected_s"]} s')
+            elif start_event.get('heartbeat_max_s') and stalled_s > start_event['heartbeat_max_s']:
+                r.update(status='stalled', problem=f'no heartbeat for {stalled_s:.0f} s (limit {start_event["heartbeat_max_s"]} s)')
+            elif start_event.get('expected_s') and elapsed > SLOW_FACTOR * start_event['expected_s']:
+                r.update(status='stalled', problem=f'running for {elapsed:.0f} s, expected {start_event["expected_s"]} s')
         out.append(r)
     return out

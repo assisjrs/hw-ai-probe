@@ -1,5 +1,5 @@
-"""o script de medida do OpenVINO sem o OpenVINO instalado: o runtime é um dublê, e só as funções que leem o modelo
-compilado e as janelas são testadas"""
+"""the OpenVINO measuring script without OpenVINO installed: the runtime is a double, and only the functions that read the
+compiled model and the windows are tested"""
 import importlib.util, os, sys, types
 import pytest
 from hw_ai_probe import ai
@@ -15,7 +15,7 @@ class _Op:
     def get_rt_info(self): return self.info
 
 
-class _Compilado:
+class _Compiled:
     def __init__(self, ops=None): self.ops = ops
     def get_runtime_model(self):
         if self.ops is None: raise RuntimeError('not supported on this device')
@@ -24,44 +24,44 @@ class _Compilado:
 
 @pytest.fixture(scope='module')
 def mod():
-    falso = types.ModuleType('openvino'); falso.opset13 = types.ModuleType('openvino.opset13')
-    antes = {k: sys.modules.get(k) for k in ('openvino', 'openvino.opset13')}
-    sys.modules.update({'openvino': falso, 'openvino.opset13': falso.opset13})
+    fake = types.ModuleType('openvino'); fake.opset13 = types.ModuleType('openvino.opset13')
+    before = {k: sys.modules.get(k) for k in ('openvino', 'openvino.opset13')}
+    sys.modules.update({'openvino': fake, 'openvino.opset13': fake.opset13})
     try:
-        caminho = os.path.join(os.path.dirname(ai.__file__), 'inventory', 'backends', '_measure_openvino.py')
-        spec = importlib.util.spec_from_file_location('_medir_openvino_teste', caminho); m = importlib.util.module_from_spec(spec)
+        filepath = os.path.join(os.path.dirname(ai.__file__), 'inventory', 'backends', '_measure_openvino.py')
+        spec = importlib.util.spec_from_file_location('_measure_openvino_test', filepath); m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(m); yield m
     finally:
-        for k, v in antes.items():
+        for k, v in before.items():
             if v is None: sys.modules.pop(k, None)
             else: sys.modules[k] = v
 
 
-def test_a_precisao_de_execucao_vem_da_conta_principal(mod):
-    cm = _Compilado([_Op(layerType='Input', runtimePrecision='f32'), _Op(layerType='FullyConnected', runtimePrecision='u8')])
-    assert mod._execucao(cm) == 'int8'
-    assert mod._execucao(_Compilado(None)) is None                         # a NPU não abre o modelo compilado
+def test_execution_precision_comes_from_the_main_operation(mod):
+    cm = _Compiled([_Op(layerType='Input', runtimePrecision='f32'), _Op(layerType='FullyConnected', runtimePrecision='u8')])
+    assert mod._execution(cm) == 'int8'
+    assert mod._execution(_Compiled(None)) is None                         # the NPU does not expose the compiled model
 
 
-def test_os_pesos_int4_so_valem_quando_o_runtime_mostra_que_ficaram_em_int4(mod):
-    """o int4 gravava a precisão da conta e seguia conferido mesmo se o runtime desempacotasse os pesos (a banda contaria
-    meio byte por peso). Visto na CPU: a constante dos pesos sai 'i4'; na Arc o modelo compilado não mostra as constantes"""
-    cpu = _Compilado([_Op(layerType='Const', runtimePrecision='i4'), _Op(layerType='FullyConnected', runtimePrecision='i4')])
-    desempacotado = _Compilado([_Op(layerType='Const', runtimePrecision='f16'), _Op(layerType='FullyConnected', runtimePrecision='f16')])
-    gpu = _Compilado([_Op(layerType='Reorder', runtimePrecision='f32'), _Op(layerType='FullyConnected', runtimePrecision='f16')])
-    assert mod._pesos_int4(cpu) is True
-    assert mod._pesos_int4(desempacotado) is False                         # não conta
-    assert mod._pesos_int4(gpu) is None and mod._pesos_int4(_Compilado(None)) is None   # não dá para saber: fica a nota
+def test_int4_weights_count_only_when_the_runtime_shows_they_stayed_int4(mod):
+    """int4 used to record the precision of the operation and stayed checked even if the runtime unpacked the weights (the bandwidth would
+    count half a byte per weight). Seen on the CPU: the weights constant comes out 'i4'; on the Arc the compiled model does not show the constants"""
+    cpu = _Compiled([_Op(layerType='Const', runtimePrecision='i4'), _Op(layerType='FullyConnected', runtimePrecision='i4')])
+    unpacked = _Compiled([_Op(layerType='Const', runtimePrecision='f16'), _Op(layerType='FullyConnected', runtimePrecision='f16')])
+    gpu = _Compiled([_Op(layerType='Reorder', runtimePrecision='f32'), _Op(layerType='FullyConnected', runtimePrecision='f16')])
+    assert mod._int4_weights(cpu) is True
+    assert mod._int4_weights(unpacked) is False                         # does not count
+    assert mod._int4_weights(gpu) is None and mod._int4_weights(_Compiled(None)) is None   # cannot be known: the note stays
 
 
-def test_a_mediana_das_janelas(mod):
-    assert mod._mediana([3.0, 1.0, 2.0]) == 2.0 and mod.JANELAS == 3
+def test_median_of_the_windows(mod):
+    assert mod._median([3.0, 1.0, 2.0]) == 2.0 and mod.TIME_WINDOWS == 3
 
 
-def test_a_soma_da_conferencia_e_feita_um_eixo_por_vez(mod):
-    """na NPU, a soma de 65.536 elementos da atenção num passo só dava infinito (a atenção em si conferia, com erro de 0,06%):
-    a conferência soma um eixo por vez, do último para o primeiro, e o resultado é o mesmo"""
-    chamadas = []
-    falso = types.SimpleNamespace(reduce_sum=lambda y, eixo, manter: chamadas.append(list(eixo.v)) or f'soma({y})',
+def test_check_sum_is_done_one_axis_at_a_time(mod):
+    """on the NPU, summing the 65,536 attention elements in one step gave infinity (the attention itself checked, with 0.06% error):
+    the check sums one axis at a time, from the last to the first, and the result is the same"""
+    calls = []
+    fake = types.SimpleNamespace(reduce_sum=lambda y, axis_value, keep: calls.append(list(axis_value.v)) or f'sum({y})',
                                   constant=lambda arr: _V(list(arr)))
-    assert mod._soma(falso, 'y', [2, 3]) == 'soma(soma(y))' and chamadas == [[3], [2]]
+    assert mod._sum(fake, 'y', [2, 3]) == 'sum(sum(y))' and calls == [[3], [2]]

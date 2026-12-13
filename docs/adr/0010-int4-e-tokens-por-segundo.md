@@ -22,7 +22,7 @@ errada.
 - Contar int4 sem conferir o formato dos pesos: a banda poderia sair quatro vezes acima da real.
 
 ## Consequências
-- O modelo só cabe se sobrar `FOLGA_MEMORIA_MB` (1 GB) para o contexto, as ativações e o runtime: sem essa folga, um 14B em int4
+- O modelo só cabe se sobrar `MEMORY_HEADROOM_MB` (1 GB) para o contexto, as ativações e o runtime: sem essa folga, um 14B em int4
   (7,7 GB) "cabia" numa placa de 8 GB e na prática falta memória.
 - O número é um teto: programas reais chegam a uns 60–85% dele (estimativa, sem medida nesta lib); a leitura do prompt
   (prefill) não entra.
@@ -34,6 +34,6 @@ Numa GPU integrada, o int4 leu 66–69 GB/s de pesos contra 48 GB/s em fp16; des
 que a memória entrega, então os pesos ficam comprimidos.
 
 ## No código
-- `hw_ai_probe/inventory/backends/_measure_openvino.py` (`_int4`, `_pesos_int4`)
-- `hw_ai_probe/ai.py` (`tokens_llm`, `TAMANHOS_LLM_BILHOES`)
-- `tests/unit/test_ai.py::test_o_chip_usa_a_melhor_banda_conferida_para_a_expectativa`
+- `hw_ai_probe/inventory/backends/_measure_openvino.py` (`_int4`, `_int4_weights`)
+- `hw_ai_probe/ai.py` (`llm_tokens`, `LLM_SIZES_BILLIONS`)
+- `tests/unit/test_ai.py::test_the_chip_uses_the_best_checked_bandwidth_for_the_expectation`

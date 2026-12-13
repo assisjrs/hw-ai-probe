@@ -1,36 +1,36 @@
-"""Os testes nunca leem a configuração de verdade da lib (~/.hw-ai-probe/config.json: os Pythons dos backends desta
-máquina) nem as variáveis HW_AI_PROBE_PYTHON_*: cada teste diz a configuração que quer."""
+"""Tests never read the real library configuration (~/.hw-ai-probe/config.json: the backend Pythons of this
+machine) nor the HW_AI_PROBE_PYTHON_* variables: each test states the configuration it wants."""
 import os, sys
 import pytest
 
-# tests/guards (o pacote, sem rede, contrato, núcleo sem marca, ADRs, CI, W^X do cpuid) rodam primeiro;
-# tests/unit (dados falsos, rápidos); tests/integration (a máquina de verdade: varia por máquina, confere só formato e conferência)
-PASTA = os.path.dirname(os.path.abspath(__file__))
-ORDEM = ('guards', 'unit', 'integration')
-sys.path.insert(0, os.path.join(PASTA, 'unit'))        # os dados falsos (test_inv_levantar.ctx_falso…) servem às três pastas
+# tests/guards (the package, no network, contract, vendor-free core, ADRs, CI, cpuid W^X) run first;
+# tests/unit (fake data, fast); tests/integration (the real machine: varies per machine, only checks format and verification)
+FOLDER = os.path.dirname(os.path.abspath(__file__))
+ORDER = ('guards', 'unit', 'integration')
+sys.path.insert(0, os.path.join(FOLDER, 'unit'))        # the fake data (test_inv_collect.fake_ctx…) serve all three folders
 
 
 def pytest_collection_modifyitems(items):
-    def pasta(item):
-        partes = os.path.relpath(str(item.fspath), PASTA).split(os.sep)
-        return ORDEM.index(partes[0]) if partes[0] in ORDEM else len(ORDEM)
-    items.sort(key=pasta)                                   # estável: dentro de cada pasta, a ordem de sempre
+    def folder(item):
+        parts = os.path.relpath(str(item.fspath), FOLDER).split(os.sep)
+        return ORDER.index(parts[0]) if parts[0] in ORDER else len(ORDER)
+    items.sort(key=folder)                                   # stable: inside each folder, the usual order
 
 SOFTWARE = {'index': 0, 'name': 'Basic Render', 'luid': '0x0_0x0', 'dedicated_mb': 0, 'shared_mb': 1, 'software': True}
 
 
 @pytest.fixture(autouse=True)
-def sem_configuracao_de_verdade(monkeypatch, tmp_path, request):
-    monkeypatch.setenv('HW_AI_PROBE_CONFIG', str(tmp_path / 'sem_config.json'))     # a configuração do usuário fica fora em todas as pastas
+def no_real_config(monkeypatch, tmp_path, request):
+    monkeypatch.setenv('HW_AI_PROBE_CONFIG', str(tmp_path / 'no_config.json'))     # the user configuration stays out in all folders
     for k in [k for k in os.environ if k.startswith('HW_AI_PROBE_PYTHON_')]: monkeypatch.delenv(k)
-    if os.sep + 'integration' + os.sep in str(request.node.fspath): return       # a integração usa as fontes de verdade
-    from hw_ai_probe.inventory import dxgi                      # os adaptadores de verdade desta máquina nunca entram num teste
-    monkeypatch.setattr(dxgi, 'listar', lambda: [SOFTWARE])               # um Windows sempre lista ao menos o adaptador de software
+    if os.sep + 'integration' + os.sep in str(request.node.fspath): return       # integration uses the real sources
+    from hw_ai_probe.inventory import dxgi                      # the real adapters of this machine never enter a test
+    monkeypatch.setattr(dxgi, 'list_all', lambda: [SOFTWARE])               # a Windows always lists at least the software adapter
     from hw_ai_probe.inventory import dxcore
-    monkeypatch.setattr(dxcore, 'listar', lambda: [])
+    monkeypatch.setattr(dxcore, 'list_all', lambda: [])
 
-    from hw_ai_probe.inventory import common as _comum   # o registro de verdade também fica fora dos testes
-    monkeypatch.setattr(_comum, '_registro_padrao', lambda chave, valor: None); monkeypatch.setattr(_comum, '_memoria_padrao', lambda: {})
-    from hw_ai_probe.inventory import instructions                 # o cpuid, o cache e as classes de núcleo de verdade também
-    monkeypatch.setattr(instructions, 'cpuid', lambda folha, subfolha=0: None)
-    monkeypatch.setattr(_comum, '_cache_padrao', lambda: None); monkeypatch.setattr(_comum, '_classes_padrao', lambda: None)
+    from hw_ai_probe.inventory import common as _common   # the real registry also stays out of the tests
+    monkeypatch.setattr(_common, '_default_registry', lambda key, value: None); monkeypatch.setattr(_common, '_default_memory', lambda: {})
+    from hw_ai_probe.inventory import instructions                 # the real cpuid, cache and core classes too
+    monkeypatch.setattr(instructions, 'cpuid', lambda leaf, subleaf=0: None)
+    monkeypatch.setattr(_common, '_default_cache', lambda: None); monkeypatch.setattr(_common, '_default_classes', lambda: None)

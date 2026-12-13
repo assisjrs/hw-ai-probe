@@ -1,64 +1,64 @@
-"""O link PCIe de cada placa — a geração e as pistas. O máximo no inventário, o atual no
-get usage (cai em repouso, por economia de energia). Decide quanto demora carregar um modelo e o quanto sofre o offload. Fontes do
-sistema, sem fabricante: no Windows o gerenciador de dispositivos (cfgmgr32), no Linux o /sys. Dados FALSOS aqui."""
+"""The PCIe link of each card: the generation and the lanes. The maximum in the inventory, the current one in
+get usage (it drops at idle, to save power). It decides how long loading a model takes and how much offload hurts. System sources,
+no manufacturer: on Windows the device manager (cfgmgr32), on Linux /sys. FAKE data here."""
 import json
 
 from hw_ai_probe import contract, inventory, usage
 from hw_ai_probe.inventory import common, linux, windows
 
-PNP_PLACA = 'PCI\\VEN_10DE&DEV_28A0&SUBSYS_2&REV_A1\\4&2'
-LINKS = {PNP_PLACA.upper(): {'generation': 4, 'lane_count': 8, 'max_generation': 4, 'max_lane_count': 16}}
+PNP_CARD = 'PCI\\VEN_10DE&DEV_28A0&SUBSYS_2&REV_A1\\4&2'
+LINKS = {PNP_CARD.upper(): {'generation': 4, 'lane_count': 8, 'max_generation': 4, 'max_lane_count': 16}}
 
 
-def test_windows_o_maximo_vem_do_gerenciador_de_dispositivos():
+def test_windows_the_maximum_comes_from_the_device_manager():
     from test_inv_windows import ctx
     c = ctx(); c.pcie = lambda: LINKS
-    devs = {d['name']: d for d in windows.coletar(c)['devices']}
+    devs = {d['name']: d for d in windows.collect(c)['devices']}
     assert (devs['Fake Discrete 8G']['max_pcie_generation'], devs['Fake Discrete 8G']['max_pcie_lane_count']) == (4, 16)
-    assert devs['Fake Graphics']['max_pcie_generation'] is None                      # a integrada não tem link PCIe
+    assert devs['Fake Graphics']['max_pcie_generation'] is None                      # the integrated GPU has no PCIe link
 
 
-def test_linux_o_maximo_vem_do_sysfs(tmp_path):
-    from test_inv_linux import monta, escreve
-    c = monta(tmp_path)
-    escreve(str(tmp_path), 'sys/class/drm/card1/device/max_link_speed', '16.0 GT/s PCIe\n')
-    escreve(str(tmp_path), 'sys/class/drm/card1/device/max_link_width', '8\n')
-    g = {d['name']: d for d in linux.coletar(c)['devices'] if d['type'] == 'gpu'}
+def test_linux_the_maximum_comes_from_sysfs(tmp_path):
+    from test_inv_linux import build_fake_linux, writes
+    c = build_fake_linux(tmp_path)
+    writes(str(tmp_path), 'sys/class/drm/card1/device/max_link_speed', '16.0 GT/s PCIe\n')
+    writes(str(tmp_path), 'sys/class/drm/card1/device/max_link_width', '8\n')
+    g = {d['name']: d for d in linux.collect(c)['devices'] if d['type'] == 'gpu'}
     assert (g['Fake Discrete 8G']['max_pcie_generation'], g['Fake Discrete 8G']['max_pcie_lane_count']) == (4, 8)
     assert g['Fake iGPU']['max_pcie_generation'] is None
 
 
-def test_a_velocidade_vira_a_geracao():
-    assert [linux.geracao_pcie(t) for t in ('2.5 GT/s PCIe', '5.0 GT/s', '8.0 GT/s PCIe', '16.0 GT/s PCIe', '32.0 GT/s PCIe', '64.0 GT/s PCIe',
+def test_the_speed_becomes_the_generation():
+    assert [linux.pcie_gen(t) for t in ('2.5 GT/s PCIe', '5.0 GT/s', '8.0 GT/s PCIe', '16.0 GT/s PCIe', '32.0 GT/s PCIe', '64.0 GT/s PCIe',
                                             'Unknown', '')] == [1, 2, 3, 4, 5, 6, None, None]
 
 
-def test_get_usage_no_windows_traz_o_link_atual(monkeypatch):
-    monkeypatch.setattr(usage, '_memoria', lambda: {'memory_mb': 1, 'memory_available_mb': 1})
+def test_get_usage_on_windows_brings_the_current_link(monkeypatch):
+    monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 1, 'memory_available_mb': 1})
     dxgi = [{'index': 0, 'name': 'Fake Discrete 8G', 'vendor_id': '10de', 'device_id': '28a0', 'luid': '0x0_0xa1', 'dedicated_mb': 8188,
              'shared_mb': 1, 'software': False},
             {'index': 1, 'name': 'Fake iGPU', 'vendor_id': '8086', 'device_id': '7d55', 'luid': '0x0_0xb2', 'dedicated_mb': 128,
              'shared_mb': 1, 'software': False}]
-    r = {x['device']: x for x in usage.ler(contadores=lambda: [], dxgi=lambda: dxgi, sistema='Windows', leituras=lambda: [], pcie=lambda: LINKS)}
+    r = {x['device']: x for x in usage.read(counters=lambda: [], dxgi=lambda: dxgi, system='Windows', readings=lambda: [], pcie=lambda: LINKS)}
     assert (r['gpu.0']['pcie_generation'], r['gpu.0']['pcie_lane_count']) == (4, 8) and r['gpu.1']['pcie_generation'] is None
-    assert r['memory']['pcie_generation'] is None and contract.validar(list(r.values()), 'get usage') == []
+    assert r['memory']['pcie_generation'] is None and contract.validate(list(r.values()), 'get usage') == []
 
 
-def test_duas_placas_iguais_nao_ganham_o_link_da_outra(monkeypatch):
-    """sem como saber qual é qual pelo fabricante e modelo, o link atual fica desconhecido (null), em vez de talvez errado"""
-    monkeypatch.setattr(usage, '_memoria', lambda: {'memory_mb': 1, 'memory_available_mb': 1})
-    gemea = {'vendor_id': '10de', 'device_id': '28a0', 'dedicated_mb': 8188, 'shared_mb': 1, 'software': False, 'name': 'Twin'}
-    dxgi = [{**gemea, 'index': 0, 'luid': '0x0_0xa1'}, {**gemea, 'index': 1, 'luid': '0x0_0xa2'}]
-    links = {PNP_PLACA.upper(): LINKS[PNP_PLACA.upper()], 'PCI\\VEN_10DE&DEV_28A0&SUBSYS_2&REV_A1\\4&3': LINKS[PNP_PLACA.upper()]}
-    r = [x for x in usage.ler(contadores=lambda: [], dxgi=lambda: dxgi, sistema='Windows', leituras=lambda: [], pcie=lambda: links)
+def test_two_identical_cards_do_not_get_each_others_link(monkeypatch):
+    """with no way to tell which is which from vendor and model, the current link stays unknown (null), rather than possibly wrong"""
+    monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 1, 'memory_available_mb': 1})
+    twin = {'vendor_id': '10de', 'device_id': '28a0', 'dedicated_mb': 8188, 'shared_mb': 1, 'software': False, 'name': 'Twin'}
+    dxgi = [{**twin, 'index': 0, 'luid': '0x0_0xa1'}, {**twin, 'index': 1, 'luid': '0x0_0xa2'}]
+    links = {PNP_CARD.upper(): LINKS[PNP_CARD.upper()], 'PCI\\VEN_10DE&DEV_28A0&SUBSYS_2&REV_A1\\4&3': LINKS[PNP_CARD.upper()]}
+    r = [x for x in usage.read(counters=lambda: [], dxgi=lambda: dxgi, system='Windows', readings=lambda: [], pcie=lambda: links)
          if x['device'].startswith('gpu')]
     assert all(x['pcie_generation'] is None for x in r)
 
 
-def test_get_usage_no_linux_le_o_link_atual_pelo_endereco():
-    arquivos = {'sys/bus/pci/devices/0000:01:00.0/current_link_speed': '2.5 GT/s PCIe\n',
-                'sys/bus/pci/devices/0000:01:00.0/current_link_width': '1\n'}               # ':' não vale em nome de pasta no Windows
-    placa = common.dispositivo('gpu', id='gpu.0', name='Fake', raw={'pci_slot': '0000:01:00.0'})
-    r = {x['device']: x for x in usage.ler(sistema='Linux', inventory=lambda: {'devices': [placa]}, leituras=lambda: [], cpu=lambda: {},
-                                         ler_sys=arquivos.get)}
-    assert (r['gpu.0']['pcie_generation'], r['gpu.0']['pcie_lane_count']) == (1, 1)        # a placa em repouso, ou num slot x1
+def test_get_usage_on_linux_reads_the_current_link_by_address():
+    files = {'sys/bus/pci/devices/0000:01:00.0/current_link_speed': '2.5 GT/s PCIe\n',
+                'sys/bus/pci/devices/0000:01:00.0/current_link_width': '1\n'}               # ':' is not valid in a folder name on Windows
+    card = common.new_device('gpu', id='gpu.0', name='Fake', raw={'pci_slot': '0000:01:00.0'})
+    r = {x['device']: x for x in usage.read(system='Linux', inventory=lambda: {'devices': [card]}, readings=lambda: [], cpu=lambda: {},
+                                         read_sys=files.get)}
+    assert (r['gpu.0']['pcie_generation'], r['gpu.0']['pcie_lane_count']) == (1, 1)        # the card at idle, or in an x1 slot

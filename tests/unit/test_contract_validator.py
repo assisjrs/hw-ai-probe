@@ -1,45 +1,45 @@
-"""O validador do contrato (hw_ai_probe.contract): pega campo a mais, a menos, de tipo errado, número inválido, hora impossível e
-nome fora da regra; e um coletor que já deixou o raw fora do padrão."""
+"""The contract validator (hw_ai_probe.contract): catches an extra field, a missing one, a wrong type, an invalid number, an impossible
+time and a name that breaks the rule; and a collector that once left raw out of the standard."""
 import pytest
 
 from hw_ai_probe import contract, inventory
 
 
-@pytest.mark.parametrize('estraga, acha', [
+@pytest.mark.parametrize('spoil, expected_text', [
     (lambda d: d.update(extra=1), 'unknown field'),
     (lambda d: d.pop('name'), 'missing field'),
     (lambda d: d.update(memory_mb='8'), 'expected int'),
     (lambda d: d.update(identified=None), 'null'),
     (lambda d: d['raw'].update(PNPDeviceID='x'), 'naming rule'),
-    (lambda d: d['backends'].append({'name': 'x', 'indice': 0}), 'unknown field'),
+    (lambda d: d['backends'].append({'name': 'x', 'idx': 0}), 'unknown field'),
 ])
-def test_o_validador_pega_o_defeito(estraga, acha):
+def test_the_validator_catches_the_defect(spoil, expected_text):
     from hw_ai_probe.inventory import common
-    d = common.dispositivo('gpu', id='gpu.0', name='Fake'); d['backends'] = [{'name': 'cuda', 'index': 0}]
-    assert contract.validar(d, 'device') == []
-    estraga(d)
-    assert any(acha in e for e in contract.validar(d, 'device'))
+    d = common.new_device('gpu', id='gpu.0', name='Fake'); d['backends'] = [{'name': 'cuda', 'index': 0}]
+    assert contract.validate(d, 'device') == []
+    spoil(d)
+    assert any(expected_text in e for e in contract.validate(d, 'device'))
 
 
-def test_o_tipo_de_medida_sem_unidade_quebra_a_regra():
-    assert any('unit' in e for e in contract.erros_de_nome({'outputs': {'x': {'speed': 'num'}}, 'types': {}, 'units': ['_mb']}))
+def test_a_measure_type_without_a_unit_breaks_the_rule():
+    assert any('unit' in e for e in contract.naming_errors({'outputs': {'x': {'speed': 'num'}}, 'types': {}, 'units': ['_mb']}))
 
 
-def test_a_hora_termina_em_at_e_e_iso_utc():
-    assert any('_at' in e for e in contract.erros_de_nome({'outputs': {'x': {'ts': 'time'}}, 'types': {}, 'units': []}))
-    assert contract._erros('2026-12-12 10:00', 'time', 'x', contract.carregar()) and not contract._erros('2026-12-12T10:00:00Z', 'time', 'x', contract.carregar())
+def test_time_ends_in_at_and_is_iso_utc():
+    assert any('_at' in e for e in contract.naming_errors({'outputs': {'x': {'ts': 'time'}}, 'types': {}, 'units': []}))
+    assert contract._errors('2026-12-12 10:00', 'time', 'x', contract.load()) and not contract._errors('2026-12-12T10:00:00Z', 'time', 'x', contract.load())
 
 
-def test_a_npu_do_cim_tem_o_raw_no_padrao():
-    from test_inv_collect import ctx_falso
-    npu = next(d for d in inventory.levantar(ctx_falso())['devices'] if d['type'] == 'npu')
+def test_the_cim_npu_has_raw_in_the_standard():
+    from test_inv_collect import fake_ctx
+    npu = next(d for d in inventory.collect(fake_ctx())['devices'] if d['type'] == 'npu')
     assert set(npu['raw']) == {'name', 'manufacturer', 'pnp_class', 'pnp_device_id'}
 
 
-@pytest.mark.parametrize('valor, spec', [(float('nan'), 'num'), (-1, 'count'), ('9999-99-99T99:99Z', 'time'), (float('inf'), 'num?')])
-def test_o_validador_recusa_numero_invalido_e_hora_impossivel(valor, spec):
-    assert contract._erros(valor, spec, 'x', contract.carregar())
+@pytest.mark.parametrize('value, spec', [(float('nan'), 'num'), (-1, 'count'), ('9999-99-99T99:99Z', 'time'), (float('inf'), 'num?')])
+def test_the_validator_rejects_an_invalid_number_and_an_impossible_time(value, spec):
+    assert contract._errors(value, spec, 'x', contract.load())
 
 
-def test_tipo_nomeado_com_interrogacao_aceita_null():
-    assert contract._erros(None, 'warning?', 'x', contract.carregar()) == []
+def test_a_named_type_with_a_question_mark_accepts_null():
+    assert contract._errors(None, 'warning?', 'x', contract.load()) == []

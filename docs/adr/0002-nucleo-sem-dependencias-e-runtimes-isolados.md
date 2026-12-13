@@ -30,5 +30,5 @@ Sem `-I`, a primeira medida pelo OpenVINO falhou: a pasta dos plugins sombreava 
 
 ## No código
 - `hw_ai_probe/inventory/backends/` (um plugin por runtime; `_medir_*.py` são os scripts que rodam no outro Python)
-- `hw_ai_probe/inventory/common.py` (`python_de`, a sonda com `-I`)
-- `tests/guards/test_no_network.py` (`test_toda_sonda_em_outro_python_roda_isolada`: as sondas e os scripts de medida usam `-I`)
+- `hw_ai_probe/inventory/common.py` (`python_for`, a sonda com `-I`)
+- `tests/unit/test_inv_backends.py` (`test_every_probe_in_another_python_runs_isolated`: as sondas e os scripts de medida usam `-I`)

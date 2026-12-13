@@ -1,47 +1,47 @@
-"""levantar(): esquema, integração, privacidade e o único teste de fumaça com o hardware de verdade (só o formato)."""
+"""collect_inventory(): schema, integration, privacy and the only smoke test with the real hardware (the format only)."""
 import json, os, re
 
 from hw_ai_probe import inventory
 from hw_ai_probe.inventory import common, windows
-from test_inv_windows import PS, registro_falso
+from test_inv_windows import PS, fake_registry
 
-RAIZ = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'hw_ai_probe')
+ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'hw_ai_probe')
 
 
-def ctx_falso():
-    def roda(cmd, timeout=60):
+def fake_ctx():
+    def run_cmd(cmd, timeout=60):
         if cmd[0] == 'powershell': return json.dumps(PS)
         if cmd[0].endswith('nvidia-smi'): return '0, Fake Discrete 8G, 8188, 555.10, 8.9\n'
         return None
-    return common.Ctx(sistema='Windows', roda=roda, achar=lambda n: 'C:/x/' + n if n == 'nvidia-smi' else None, importar=lambda n: None,
-                     instrucoes_windows=lambda: ['sse', 'avx2'], usuario='fulano', host='pc-fake', home='C:\\Users\\fulano',
-                     registro=registro_falso, nucleos=lambda: 6)
+    return common.Ctx(system='Windows', run_cmd=run_cmd, find=lambda n: 'C:/x/' + n if n == 'nvidia-smi' else None, import_module=lambda n: None,
+                     windows_instructions=lambda: ['sse', 'avx2'], user='jdoe', host='pc-fake', home='C:\\Users\\jdoe',
+                     registry=fake_registry, cores=lambda: 6)
 
 
-def test_esquema_e_integracao_do_plugin_nos_dispositivos_do_sistema():
-    inv = inventory.levantar(ctx_falso())
+def test_schema_and_plugin_integration_into_the_system_devices():
+    inv = inventory.collect(fake_ctx())
     assert inv['schema'] == 'hw-ai-probe/inventory/v3' and set(inv['os']) == {'system', 'release', 'machine'} and inv['os']['system'] == 'Windows'
     assert set(inv) == {'schema', 'os', 'devices', 'memory', 'disks', 'audio', 'warnings'}
-    por = {d['id']: d for d in inv['devices']}
-    assert por['gpu.0']['name'] == 'Fake Discrete 8G' and por['gpu.0']['memory_mb'] == 8192 and por['gpu.0']['backends'] == [{'name': 'cuda', 'index': 0}]
-    assert por['gpu.1']['name'] == 'Fake Graphics' and por['cpu.0']['type'] == 'cpu' and all(d['identified'] for d in inv['devices'] if d['type'] == 'npu')
-    json.dumps(inv)                                                                       # JSON-ável
+    by = {d['id']: d for d in inv['devices']}
+    assert by['gpu.0']['name'] == 'Fake Discrete 8G' and by['gpu.0']['memory_mb'] == 8192 and by['gpu.0']['backends'] == [{'name': 'cuda', 'index': 0}]
+    assert by['gpu.1']['name'] == 'Fake Graphics' and by['cpu.0']['type'] == 'cpu' and all(d['identified'] for d in inv['devices'] if d['type'] == 'npu')
+    json.dumps(inv)                                                                       # JSON-serializable
 
 
-def test_sem_plugins_o_inventario_sai_igual_sem_backends():
-    c = ctx_falso(); c.achar = lambda n: None
-    inv = inventory.levantar(c)
+def test_without_plugins_the_inventory_comes_out_the_same_without_backends():
+    c = fake_ctx(); c.find = lambda n: None
+    inv = inventory.collect(c)
     assert all(d['backends'] == [] for d in inv['devices']) and len(inv['devices']) == 6
 
 
-def test_saida_sem_usuario_nem_computador():
-    c = ctx_falso()
-    ps = json.loads(json.dumps(PS)); ps['audio'][0]['Name'] = 'C:\\Users\\fulano\\x no pc-fake'
-    c.roda = lambda cmd, timeout=60: json.dumps(ps) if cmd[0] == 'powershell' else None
-    texto = json.dumps(inventory.levantar(c))
-    assert 'fulano' not in texto and 'pc-fake' not in texto and '~' in texto
+def test_output_without_user_or_computer_name():
+    c = fake_ctx()
+    ps = json.loads(json.dumps(PS)); ps['audio'][0]['Name'] = 'C:\\Users\\jdoe\\x on pc-fake'
+    c.run_cmd = lambda cmd, timeout=60: json.dumps(ps) if cmd[0] == 'powershell' else None
+    text = json.dumps(inventory.collect(c))
+    assert 'jdoe' not in text and 'pc-fake' not in text and '~' in text
 
 
-def test_sistema_sem_coletor_ainda_devolve_o_esquema():
-    inv = inventory.levantar(common.Ctx(sistema='Plan9', roda=lambda c, timeout=60: None, achar=lambda n: None, importar=lambda n: None))
+def test_a_system_without_a_collector_still_returns_the_schema():
+    inv = inventory.collect(common.Ctx(system='Plan9', run_cmd=lambda c, timeout=60: None, find=lambda n: None, import_module=lambda n: None))
     assert inv['devices'][0]['type'] == 'cpu' and inv['disks'] == []

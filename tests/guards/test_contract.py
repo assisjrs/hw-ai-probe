@@ -1,102 +1,102 @@
-"""O contrato das saídas (hw_ai_probe/contract.json)
-diz cada campo, o tipo e se pode ser null ou faltar; os nomes seguem a regra (inglês snake_case, a medida termina na unidade). Trocar
-max_clock_mhz por base_clock_mhz sem este teste passaria despercebido: aqui a troca quebra a impressão digital do contrato."""
+"""The output contract (hw_ai_probe/contract.json)
+states each field, its type and whether it can be null or missing; the names follow the rule (English snake_case, a measurement ends in
+its unit). Swapping max_clock_mhz for base_clock_mhz would go unnoticed without this test: here the swap breaks the contract fingerprint."""
 import hashlib, json, os
 
 import pytest
 
 from hw_ai_probe import benchmarks, contract, inventory, sentinel, usage
 
-# a impressão digital de cada versão do contrato: mudou um campo sem subir a versão (e migrar os arquivos guardados)? quebra aqui
-IMPRESSOES = {1: '6346dfab2239ce97'}
+# the fingerprint of each contract version: changed a field without bumping the version (and migrating the stored files)? it breaks here
+FINGERPRINTS = {1: '9ab5e8fbd18519c9'}
 
 
-def _digital():
-    c = contract.carregar()
-    corpo = json.dumps({k: c[k] for k in ('inventory_schema', 'measurements_schema', 'units', 'types', 'outputs')}, sort_keys=True, ensure_ascii=False)
-    return hashlib.sha256(corpo.encode('utf-8')).hexdigest()[:16]
+def _fingerprint():
+    c = contract.load()
+    body = json.dumps({k: c[k] for k in ('inventory_schema', 'measurements_schema', 'units', 'types', 'outputs')}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(body.encode('utf-8')).hexdigest()[:16]
 
 
-def test_a_impressao_digital_da_versao_esta_pinada():
-    c = contract.carregar()
-    assert IMPRESSOES.get(c['version']) == _digital(), (
-        f"o contrato mudou: suba 'version' (e o inventory_schema se o inventário mudou), migre os arquivos guardados e pine {_digital()}")
+def test_the_version_fingerprint_is_pinned():
+    c = contract.load()
+    assert FINGERPRINTS.get(c['version']) == _fingerprint(), (
+        f"the contract changed: bump 'version' (and inventory_schema if the inventory changed), migrate the stored files and pin {_fingerprint()}")
 
 
-def test_os_nomes_do_contrato_seguem_a_regra():
-    assert contract.erros_de_nome() == []
+def test_contract_names_follow_the_rule():
+    assert contract.naming_errors() == []
 
 
-def test_o_esquema_do_inventario_vem_do_contrato():
-    assert inventory.SCHEMA == contract.carregar()['inventory_schema']
+def test_inventory_schema_comes_from_the_contract():
+    assert inventory.SCHEMA == contract.load()['inventory_schema']
 
 
-# ---------------- o validador pega o que deve pegar (um teste que não falha é defeito) ----------------
+# ---------------- the validator catches what it should (a test that cannot fail is a defect) ----------------
 
 
-# ---------------- as saídas falsas e as de verdade, contra o contrato ----------------
-def test_inventarios_falsos_do_windows_e_do_linux(tmp_path):
-    from test_inv_collect import ctx_falso
-    from test_inv_sources import _sem_cim
-    from test_inv_linux import monta
-    for ctx in (ctx_falso(), _sem_cim(), monta(tmp_path)):
-        assert contract.validar(inventory.levantar(ctx), 'inventory') == []
+# ---------------- the fake and the real outputs, against the contract ----------------
+def test_fake_windows_and_linux_inventories(tmp_path):
+    from test_inv_collect import fake_ctx
+    from test_inv_sources import _without_cim
+    from test_inv_linux import build_fake_linux
+    for ctx in (fake_ctx(), _without_cim(), build_fake_linux(tmp_path)):
+        assert contract.validate(inventory.collect(ctx), 'inventory') == []
 
 
-def test_execucoes_saude_e_eventos(tmp_path):
+def test_runs_health_and_events(tmp_path):
     log = str(tmp_path / 'runs.jsonl')
-    with sentinel.Execucao(log, 'a', task='t', device='cpu.0', expected_s=5) as e: e.batimento('ok')
+    with sentinel.Run(log, 'a', task='t', device='cpu.0', expected_s=5) as e: e.heartbeat('ok')
     try:
-        with sentinel.Execucao(log, 'b') as e: raise RuntimeError('CUDA out of memory')
+        with sentinel.Run(log, 'b') as e: raise RuntimeError('CUDA out of memory')
     except RuntimeError: pass
     from hw_ai_probe import __main__ as main
-    for args, nome in ((['get', 'runs'], 'get runs'), (['get', 'health'], 'get health'), (['logs', 'run', 'a'], 'logs run'),
-                       (['logs', 'run', 'b'], 'logs run')):                  # a terminou bem (evento end), b com erro
+    for args, command in ((['get', 'runs'], 'get runs'), (['get', 'health'], 'get health'), (['logs', 'run', 'a'], 'logs run'),
+                       (['logs', 'run', 'b'], 'logs run')):                  # a finished fine (end event), b with an error
         import io
-        buf = io.StringIO(); assert main.console().rodar(args + ['--log', log, '-o', 'json'], saida=buf) == 0
-        saida = json.loads(buf.getvalue())
-        assert contract.validar(saida, nome) == [], nome
+        buf = io.StringIO(); assert main.console().run(args + ['--log', log, '-o', 'json'], output=buf) == 0
+        output = json.loads(buf.getvalue())
+        assert contract.validate(output, command) == [], command
 
 
-def test_o_arquivo_de_medidas_e_cada_medida(tmp_path):
+def test_the_measurements_file_and_each_measurement(tmp_path):
     from hw_ai_probe import measurements
-    arq = str(tmp_path / 'measurements.json')
-    measurements.gravar(arq, {'tasks': {'whisper': {'gpu.0': {'value': 47.4, 'unit': 'x realtime', 'quality': 'ok', 'checked': True,
-                                                          'measured_at': measurements.agora(), 'source': 'bench'}}}})
-    d = measurements.carregar(arq)
-    assert d['schema'] == contract.carregar()['measurements_schema'] and contract.validar(d, 'measurements file') == []
-    assert all(contract.validar(m, 'measure') == [] for t in d['tasks'].values() for m in t.values())
+    path = str(tmp_path / 'measurements.json')
+    measurements.write(path, {'tasks': {'whisper': {'gpu.0': {'value': 47.4, 'unit': 'x realtime', 'quality': 'ok', 'checked': True,
+                                                          'measured_at': measurements.now(), 'source': 'bench'}}}})
+    d = measurements.load(path)
+    assert d['schema'] == contract.load()['measurements_schema'] and contract.validate(d, 'measurements file') == []
+    assert all(contract.validate(m, 'measure') == [] for t in d['tasks'].values() for m in t.values())
 
 
-def test_a_api_python_do_uso_das_placas(monkeypatch):
+def test_the_python_api_for_gpu_usage(monkeypatch):
     from hw_ai_probe import gpu_usage
     from hw_ai_probe.inventory.backends import cuda
     import types
     monkeypatch.setattr('subprocess.run', lambda cmd, **kw: types.SimpleNamespace(
         stdout='123, 512, python.exe\n' if 'compute-apps' in cmd[1] else ('0, Fake A, 35, 2048, 8188, 53, 2010\n' if 'index' in cmd[1] else '2048, 8188, 35\n'),
         returncode=0))
-    assert contract.validar(cuda.uso_dispositivos(), 'python: gpu_usage.ler_dispositivos()') == []
-    assert contract.validar(cuda.uso(), 'python: gpu_usage.ler_agora()') == []
-    assert contract.validar(gpu_usage.VAZIA, 'python: gpu_usage.ler_agora()') == []
+    assert contract.validate(cuda.device_usage(), 'python: gpu_usage.read_devices()') == []
+    assert contract.validate(cuda.usage_data(), 'python: gpu_usage.read_now()') == []
+    assert contract.validate(gpu_usage.EMPTY_ROW, 'python: gpu_usage.read_now()') == []
 
 
-def test_os_campos_do_explain_existem_no_contrato():
+def test_explain_fields_exist_in_the_contract():
     from hw_ai_probe import __main__ as main
     con = main.console()
-    for recurso, saida in (('devices', 'get devices'), ('usage', 'get usage'), ('benchmark', 'run benchmark memory'), ('runs', 'get runs'),
+    for resource, output in (('devices', 'get devices'), ('usage', 'get usage'), ('benchmark', 'run benchmark memory'), ('runs', 'get runs'),
                            ('health', 'get health'), ('config', 'get config')):
-        junto = {'benchmark': ('run benchmark disk', 'run benchmark ai'), 'runs': ('logs run',)}.get(recurso, ())   # o explain junta os comandos do recurso
-        campos = contract.campos(saida).union(*(contract.campos(j) for j in junto))
-        sobra = set(con.explicar(recurso)['fields']) - campos - {'warnings'}       # warnings: do inventário (scan devices)
-        assert not sobra, (recurso, sobra)
+        combined = {'benchmark': ('run benchmark disk', 'run benchmark ai'), 'runs': ('logs run',)}.get(resource, ())   # explain joins the commands of the resource
+        fields = contract.fields(output).union(*(contract.fields(j) for j in combined))
+        leftover = set(con.explain(resource)['fields']) - fields - {'warnings'}       # warnings: from the inventory (scan devices)
+        assert not leftover, (resource, leftover)
 
 
-def test_todo_campo_das_saidas_tem_explicacao_no_explain():
-    """o PowerShell mostrou o explain usage sem o 'name': cada campo do contrato de uma saída tem a linha dele no explain"""
+def test_every_output_field_has_an_explain_entry():
+    """explain usage once showed up without 'name': every contract field of an output has its own line in explain"""
     from hw_ai_probe import __main__ as main
     con = main.console()
-    for recurso, saidas in (('devices', ('get devices',)), ('usage', ('get usage',)), ('capability', ('get capability',)),
+    for resource, outputs in (('devices', ('get devices',)), ('usage', ('get usage',)), ('capability', ('get capability',)),
                             ('runs', ('get runs', 'logs run')), ('health', ('get health',)), ('config', ('get config',)),
                             ('benchmark', ('run benchmark memory', 'run benchmark disk', 'run benchmark ai'))):
-        falta = set().union(*(contract.campos(s) for s in saidas)) - set(con.explicar(recurso)['fields'])
-        assert not falta, (recurso, falta)
+        missing = set().union(*(contract.fields(s) for s in outputs)) - set(con.explain(resource)['fields'])
+        assert not missing, (resource, missing)

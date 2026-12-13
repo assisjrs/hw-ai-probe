@@ -1,35 +1,36 @@
-"""Plugins de backend: um módulo por backend nesta pasta, descoberto na hora. Cada módulo tem NOME e detectar(ctx), que devolve
-uma lista de achados ({type, name, vendor, memory_mb, driver_version, instructions, precisions, shared_memory, backend: {name, ...}}) ou None
-quando a ferramenta/lib não existe. Um plugin que quebra some sem erro. É aqui (e só aqui) que o que é de fabricante pode aparecer."""
+"""Backend plugins: one module per backend in this folder, discovered on the fly. Each module has NAME and detect(ctx), which returns
+a list of findings ({type, name, vendor, memory_mb, driver_version, instructions, precisions, shared_memory, backend: {name, ...}}) or None
+when the tool/library does not exist. A plugin that breaks disappears without an error. This is the only place where vendor-specific
+things may appear."""
 import importlib, pkgutil
 
 
-def descobrir():
-    """[(nome, módulo)] de todos os plugins da pasta (arquivos que não começam com '_')"""
+def discover():
+    """[(name, module)] of every plugin in the folder (files that do not start with '_')"""
     out = []
     for m in pkgutil.iter_modules(__path__):
         if m.name.startswith('_'): continue
         try: mod = importlib.import_module(f'{__name__}.{m.name}')
-        except Exception: continue                                  # noqa: BLE001 — plugin que não carrega some
-        if hasattr(mod, 'detectar'): out.append((getattr(mod, 'NOME', m.name), mod))
+        except Exception: continue                                  # noqa: BLE001 — a plugin that does not load disappears
+        if hasattr(mod, 'detect'): out.append((getattr(mod, 'NAME', m.name), mod))
     return out
 
 
-def _rodar(ctx, nome, mod):
-    """um plugin: os achados dele, ou [] (o que quebra avisa)"""
-    try: return mod.detectar(ctx) or []
-    except Exception as e:                                          # noqa: BLE001 — o plugin que quebra não derruba o inventário, mas avisa
-        if hasattr(ctx, 'avisar'): ctx.avisar(f'backend {nome}', f'the plugin failed: {type(e).__name__}: {e}'[:200],
+def _run_plugin(ctx, name, mod):
+    """one plugin: its findings, or [] (a failure is reported as a warning)"""
+    try: return mod.detect(ctx) or []
+    except Exception as e:                                          # noqa: BLE001 — a failing plugin does not break the inventory, but warns
+        if hasattr(ctx, 'warn'): ctx.warn(f'backend {name}', f'the plugin failed: {type(e).__name__}: {e}'[:200],
                                                 'the devices are listed without this backend; check that its tool or module works')
         return []
 
 
-def rodar_todos(ctx):
-    """cada plugin espera um programa de fora (nvidia-smi, vulkaninfo, outro Python): rodam ao mesmo tempo; a ordem dos
-    achados é a dos plugins (o resultado não depende de quem termina primeiro)"""
+def run_all(ctx):
+    """each plugin waits for an outside program (nvidia-smi, vulkaninfo, another Python): they run at the same time; the order of
+    the findings is the order of the plugins (the result does not depend on who finishes first)"""
     import concurrent.futures
-    plugins = descobrir()
+    plugins = discover()
     if not plugins: return []
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(plugins)) as ex:
-        resultados = list(ex.map(lambda p: _rodar(ctx, *p), plugins))
-    return [a for r in resultados for a in r]
+        results = list(ex.map(lambda p: _run_plugin(ctx, *p), plugins))
+    return [a for r in results for a in r]

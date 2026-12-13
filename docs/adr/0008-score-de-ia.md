@@ -26,12 +26,12 @@ memória. Um número que olha só um deles engana: TOPS altos com pouca memória
   conta como placa dedicada, com essa memória pequena; falta um jeito confiável de detectar a APU.
 - A soma por domínio mede tarefas independentes em paralelo: duas placas de 8 GB não equivalem a uma de 16 GB para um modelo só.
 - A soma da máquina vai por domínio de memória: cada placa dedicada conta à parte e, de CPU, GPU integrada e NPU, que dividem a
-  RAM e o barramento, conta o melhor (`dominios_de_memoria`). Os TOPS somados continuam somando todos: a computação roda em paralelo.
+  RAM e o barramento, conta o melhor (`memory_domains`). Os TOPS somados continuam somando todos: a computação roda em paralelo.
 - Mudar a fórmula muda todos os scores: exige subir a versão do contrato (ADR-0005).
-- Desde a 0.2.0 a memória do eixo depende do tipo de chip (`FRACAO_COMPARTILHADA` = 0,5): a CPU usa a RAM inteira, a placa
+- Desde a 0.2.0 a memória do eixo depende do tipo de chip (`SHARED_FRACTION` = 0,5): a CPU usa a RAM inteira, a placa
   discreta usa a memória dedicada, e a GPU integrada e a NPU, que dividem a RAM com o sistema, recebem até metade dela (a maior
   entre a memória que o sistema informa para o chip e essa metade). Antes disso a fórmula não fazia essa distinção.
 
 ## No código
-- `hw_ai_probe/ai.py` (`REFERENCIA`, `eixo_memoria`, `score_chip`, `score_maquina`)
+- `hw_ai_probe/ai.py` (`REFERENCE`, `memory_axis`, `chip_score`, `machine_score`)
 - `tests/unit/test_ai.py`

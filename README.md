@@ -54,8 +54,8 @@ hw-ai-probe get capability                         # os TOPS e a banda que cada 
 hw-ai-probe run benchmark ai                       # mede cada chip (int8, fp16, banda) e dá o score do chip e da máquina (~1 min)
 hw-ai-probe get health --log runs.jsonl            # execuções com erro, travadas ou perdidas (get runs, logs run <nome>)
 ```
-O mesmo pela biblioteca: `from hw_ai_probe.inventory import levantar` (o inventário em dicionário), `from hw_ai_probe import
-benchmarks` (`memoria()`, `disco(pasta)`), `usage`, `gpu_usage` (o uso ao vivo), `sentinel` (vigiar um processo), `measurements` (o arquivo
+O mesmo pela biblioteca: `from hw_ai_probe.inventory import collect_inventory` (o inventário em dicionário), `from hw_ai_probe import
+benchmarks` (`memory()`, `disk(folder)`), `usage`, `gpu_usage` (o uso ao vivo), `sentinel` (vigiar um processo), `measurements` (o arquivo
 de medidas). `python -m hw_ai_probe` é o mesmo que `hw-ai-probe`.
 
 ### O score de IA

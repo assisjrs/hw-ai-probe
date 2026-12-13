@@ -1,15 +1,15 @@
-"""Processos do sistema operacional.
-  pais() → {pid: pid do pai} de todos os processos (Windows: Toolhelp32, sem PowerShell, ~5 ms; Linux: /proc)"""
+"""Operating system processes.
+  parents_of() -> {pid: parent pid} of all processes (Windows: Toolhelp32, no PowerShell, ~5 ms; Linux: /proc)"""
 import os
 
 
-def pais():
-    """{pid: pid do pai} de todos os processos (Windows: Toolhelp32, sem PowerShell: ~5 ms)"""
+def parents_of():
+    """{pid: parent pid} of all processes (Windows: Toolhelp32, no PowerShell: ~5 ms)"""
     if os.name != 'nt':
         out = {}
-        try: pastas = os.listdir('/proc')
-        except OSError: return out                                              # sem /proc (macOS): nenhum processo lido
-        for d in pastas:
+        try: folders = os.listdir('/proc')
+        except OSError: return out                                              # no /proc (macOS): no process read
+        for d in folders:
             if d.isdigit():
                 try:
                     with open(f'/proc/{d}/stat') as f: out[int(d)] = int(f.read().rsplit(')', 1)[1].split()[1])

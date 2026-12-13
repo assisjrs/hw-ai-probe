@@ -258,7 +258,7 @@
    "updated_at": "time?",
    "tasks": "raw"
   },
-  "python: gpu_usage.ler_dispositivos()": [
+  "python: gpu_usage.read_devices()": [
    {
     "backend": "str",
     "index": "count",
@@ -270,7 +270,7 @@
     "clock_mhz": "int?"
    }
   ],
-  "python: gpu_usage.ler_agora()": {
+  "python: gpu_usage.read_now()": {
    "processes": [
     {
      "pid": "count",

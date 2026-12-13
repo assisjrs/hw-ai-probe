@@ -1,19 +1,19 @@
-"""os testes de test_contract.py que leem a máquina de verdade (o resultado varia por máquina; só o formato e a conferência)."""
+"""the tests of test_contract.py that read the real machine (the result varies per machine; only the format and the verification)."""
 import hashlib, json, os
 
 import pytest
 
 from hw_ai_probe import benchmarks, contract, inventory, sentinel, usage
 
-# a impressão digital de cada versão do contrato: mudou um campo sem subir a versão (e migrar os arquivos guardados)? quebra aqui
+# the fingerprint of each contract version: changed a field without bumping the version (and migrating the stored files)? it breaks here
 
 
-@pytest.mark.skipif(os.name != 'nt', reason='a máquina oficial principal é o Windows')
-def test_as_saidas_de_verdade_desta_maquina(tmp_path):
-    assert contract.validar(inventory.levantar(), 'inventory') == []
-    assert contract.validar(usage.ler(), 'get usage') == []
-    assert contract.validar(benchmarks.memoria(tamanho_mb=16), 'run benchmark memory') == []
-    assert contract.validar(benchmarks.disco(str(tmp_path), tamanho_mb=8), 'run benchmark disk') == []
+@pytest.mark.skipif(os.name != 'nt', reason='the main official machine is Windows')
+def test_the_real_outputs_of_this_machine(tmp_path):
+    assert contract.validate(inventory.collect(), 'inventory') == []
+    assert contract.validate(usage.read(), 'get usage') == []
+    assert contract.validate(benchmarks.memory(size_mb=16), 'run benchmark memory') == []
+    assert contract.validate(benchmarks.disk(str(tmp_path), size_mb=8), 'run benchmark disk') == []
     from hw_ai_probe import ai
     from hw_ai_probe.inventory import common
-    assert contract.validar(ai.declarada(inventory.levantar(), ctx=common.Ctx()), 'get capability') == []   # rápido: nada roda nos chips
+    assert contract.validate(ai.declared(inventory.collect(), ctx=common.Ctx()), 'get capability') == []   # fast: nothing runs on the chips
