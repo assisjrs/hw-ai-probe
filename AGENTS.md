@@ -89,8 +89,9 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   breaking the contract after 1.0.0. The output contract (`contract.json` `version`) goes up whenever a field or type is added,
   removed or renamed, or the score formula or reference changes. Once a version is published, its fingerprint in
   `tests/guards/test_contract.py` is never overwritten: a change adds a new version. `inventory_schema` and
-  `measurements_schema` go up only when that file's structure changes, together with the migration of stored files. Until the
-  first public release the contract stays at version 1.
+  `measurements_schema` go up only when that file's structure changes, together with the migration of stored files. The package
+  is published (PyPI, since 0.1.0): every change to the contract is a new version, even before 1.0.0; between two releases the
+  changes go together into the next version (an unreleased version's fingerprint may still be updated).
 - **TDD, always.** Write the test first, run it alone and see it fail for the right reason (it must catch the known defect),
   then write the code and see it pass. Every test you add must actually run — a test that cannot fail is a defect.
 - **Tests live in three folders:** `tests/guards/` (guardrails: the package, no network, the output contract, no brand words in
