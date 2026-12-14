@@ -9,8 +9,8 @@ desenvolvimento. Cada um segue a própria licença, que vale para quem o instala
 | Item | Para quê | Como a lib usa | Licença |
 |---|---|---|---|
 | OpenVINO (Intel) | backend `openvino`: dispositivos CPU, GPU e NPU | importa o módulo `openvino` neste Python ou noutro ambiente configurado | Apache-2.0 |
-| ONNX Runtime (+ DirectML) | backend `directml`: GPUs no Windows | importa `onnxruntime` neste Python ou noutro ambiente | MIT |
-| NumPy | instruções da CPU (FMA, F16C, AVX-512…) no Windows | importa `numpy`, se houver, só para ler o que ele detecta | BSD-3-Clause |
+| ONNX Runtime (+ DirectML) | backend `directml`: GPUs no Windows, e a medida de IA delas (`run benchmark ai`) | importa `onnxruntime` neste Python ou noutro ambiente; mede executando um script no Python que tem o DirectML | MIT |
+| ONNX (pacote `onnx`) | monta os modelos de teste da medida DirectML | importado pelo script de medida, no Python do DirectML | Apache-2.0 || NumPy | instruções da CPU (FMA, F16C, AVX-512…) no Windows; dados e conferência das medidas OpenVINO e DirectML | importa `numpy`, se houver, só para ler o que ele detecta; importado pelos scripts de medida, no Python do runtime | BSD-3-Clause |
 | nvidia-smi (driver NVIDIA) | backend `cuda` e uso ao vivo da GPU NVIDIA | executa o programa que vem com o driver | proprietária (NVIDIA), parte do driver; não distribuída |
 | PyTorch (com CUDA) | a medida de IA das placas NVIDIA (`run benchmark ai`) | executa um script no Python que tem o `torch` (o da configuração ou achado na busca) | BSD-3-Clause |
 | CUDA driver API (`nvcuda.dll` / `libcuda.so.1`, driver NVIDIA) | os TOPS e a banda declarados das placas NVIDIA (`get capability`) | carrega a biblioteca que vem com o driver e lê atributos da placa | proprietária (NVIDIA), parte do driver; não distribuída |

@@ -61,7 +61,7 @@ jobs:
           root = r.files('hw_ai_probe')
           assert 'site-packages' in str(root), root
           assert root.joinpath('contract.json').is_file() and root.joinpath('agent_skill.md').is_file()
-          for name in ('_measure_openvino.py', '_measure_cuda.py'):
+          for name in ('_measure_openvino.py', '_measure_cuda.py', '_measure_directml.py'):
               assert root.joinpath('inventory', 'backends', name).is_file(), name
           print('package ok:', root)
           "
