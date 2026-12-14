@@ -617,6 +617,14 @@ def test_cuda_int8_uses_matrix_b_in_column_order():
     assert A.is_contiguous() and B.stride() == (1, 16)                     # B (k x n) stored by columns
 
 
+def test_cuda_bandwidth_note_shows_a_small_l2_as_it_is():
+    """the GeForce MX450 has a 512 KB L2: the check read 'sizes above twice the 0 MB L2' (rounded to whole MB), as if the card
+    had no cache. A cache under 1 MB keeps its fraction"""
+    pytest.importorskip('torch')
+    mod = _cuda_module('_measure_cuda_l2')
+    assert mod._mb_text(524288 / 2 ** 20) == '0.5 MB' and mod._mb_text(4.0) == '4 MB' and mod._mb_text(1.5) == '1.5 MB'
+
+
 def test_cuda_fp16_also_measures_fp16_accumulation():
     """accumulating in fp16 is the mode the declared figure of consumer cards assumes; with fp32 accumulation throughput halves. The
     measurement tries both modes (each one checked) and the chip keeps the best; the mode goes back to the default afterwards"""

@@ -198,6 +198,8 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   dica pede aspas no caminho.
 - **`completion` sem o shell:** dizia `unsupported shell: ` (um nome vazio); agora diz `missing shell`, como o `explain` sem
   recurso.
+- **Cache L2 pequeno no `check` do CUDA:** o texto da banda arredondava o L2 em MB inteiros, e a MX450 (512 KB) aparecia com
+  "twice the 0 MB L2". Um cache abaixo de 1 MB mostra a fração (`0.5 MB`).
 
 ### Testado neste hardware
 VM Linux x86-64 de nuvem: Xeon Family 6 Model 173 (4 vCPUs, AMX int8/bf16, AVX-512 com FP16, VNNI), 504 MB de L3 do
