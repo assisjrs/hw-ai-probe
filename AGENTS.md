@@ -78,8 +78,8 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   environment.
 
 ## Supported systems
-- **Officially supported:** Windows (x86-64) first, Linux (x86-64) second. Every feature must work and be tested on Windows;
-  Linux comes next. Fix Windows issues before Linux ones.
+- **Officially supported:** Windows (x86-64) and Linux (x86-64), on the same level (ADR-0018). Every feature must work and be
+  tested on both, or say where it does not exist yet.
 - **Not officially supported (for now):** macOS, ARM, 32-bit and others. Keep what already works there, do not break it on
   purpose, but do not spend effort on them or block a change because of them.
 

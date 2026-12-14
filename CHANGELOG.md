@@ -6,6 +6,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 
 ## [Não lançado]
 
+### Alterado
+- **Windows e Linux com o mesmo suporte (ADR-0018, substitui o ADR-0011):** nenhum dos dois é mais o sistema principal.
+
 ### Adicionado
 - **Condições da medida (contrato versão 2, ADR-0017):** o `run benchmark ai` passa a trazer o perfil de energia (`power_profile`:
   no Windows o plano ativo, no Linux o perfil do firmware, a preferência de energia da CPU ou o governor; `power_profile_source` diz

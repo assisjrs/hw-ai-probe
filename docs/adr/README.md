@@ -17,10 +17,11 @@ não é óbvia pela leitura.
 | [0008](0008-score-de-ia.md) | Score de IA do chip e da máquina | Aceito |
 | [0009](0009-instrucoes-da-cpu.md) | Instruções da CPU pelo cpuid, habilitadas pelo sistema | Aceito |
 | [0010](0010-int4-e-tokens-por-segundo.md) | Geração de LLM em int4 e o teto de tokens por segundo | Aceito |
-| [0011](0011-suporte-oficial.md) | Suporte oficial: Windows primeiro, Linux depois | Aceito |
+| [0011](0011-suporte-oficial.md) | Suporte oficial: Windows primeiro, Linux depois | Substituído por ADR-0018 |
 | [0012](0012-saida-sem-dados-pessoais.md) | A saída não mostra a pasta do usuário nem os nomes de usuário e de máquina | Aceito |
 | [0013](0013-todo-benchmark-se-confere.md) | Todo benchmark se confere: sem medida não conferida | Aceito |
 | [0014](0014-medida-cabe-na-ram-livre.md) | A medida de IA só usa tamanhos que cabem na RAM livre | Aceito |
 | [0015](0015-bloco-da-memoria-conforme-o-cache.md) | O bloco do benchmark de memória segue o cache da máquina e cabe na RAM livre | Aceito |
 | [0016](0016-precisao-que-o-chip-nao-tem-fica-de-fora.md) | Uma precisão que o chip não roda nativamente fica de fora, sem reprovar a medida | Aceito |
 | [0017](0017-condicoes-da-medida.md) | O resultado diz em que condições mediu: perfil de energia e temperaturas | Aceito |
+| [0018](0018-windows-e-linux-iguais.md) | Windows e Linux têm o mesmo suporte | Aceito |
