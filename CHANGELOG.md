@@ -10,6 +10,12 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - **`run benchmark ai --backend <runtime[,runtime]>`:** mede só com os runtimes pedidos. Com `run benchmark ai gpu.0 --backend cuda`,
   uma placa que também aparece no OpenVINO é medida só pelo PyTorch, e o outro runtime nem começa. Um chip sem nenhum dos runtimes
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
+- **`run benchmark ai` mede GPUs pelo DirectML:** o backend `directml`, que só aparecia no inventário, passa a medir cada GPU
+  (adaptador DXGI) com ONNX Runtime + DirectML, no Python que o tem (`pip install onnxruntime-directml numpy onnx`). Alcança GPUs
+  que o PyTorch e o OpenVINO atuais não suportam, como a HD Graphics 4400 (Haswell) e a GeForce GT 740M (Kepler). Cada teste roda
+  só na GPU (o que ela não executa sozinha falha, em vez de ir para a CPU) e sem cálculo antecipado. Uma GPU sem fp16 mede o fp16
+  em fp32 (`fp16_runs_as: fp32`), um int8 que não confere com o NumPy não conta, e `int8_runs_as` fica `null` (o DirectML não
+  informa). A banda usa matrizes acima do cache das GPUs (ADR-0015).
 
 ### Mudado
 - **`run benchmark disk --folder` cria a pasta que falta:** uma pasta que ainda não existe (com as pastas acima dela) é criada e

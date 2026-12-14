@@ -26,7 +26,8 @@ Not for: choosing where to run a task or running AI models — that is the job o
    - `hw-ai-probe run benchmark memory -o json` · `hw-ai-probe run benchmark disk --folder <folder> -o json` (a missing folder is created and kept)
    - `hw-ai-probe get capability -o json` (declared AI capability per chip, fast) · `hw-ai-probe run benchmark ai -o json` (measured, ~1 min;
      heavy on every chip, one at a time: avoid running it while other programs use the GPU; `run benchmark ai gpu.0 --backend cuda`
-     measures one chip with one runtime)
+     measures one chip with one runtime). The runtimes that measure: `cuda` (PyTorch), `openvino`, `directml` (ONNX Runtime with
+     DirectML: any GPU on Windows, including old ones the others no longer support; several minutes on a weak GPU)
    - `hw-ai-probe get health --log <runs.jsonl> -o json` · `hw-ai-probe logs run <name> --log <runs.jsonl>`
    - `hw-ai-probe get config -o json` · `hw-ai-probe set python-search <folder>` (backends living in other Python environments)
 5. On error the exit code is 2 and the JSON is `{"error": "...", "hint": "..."}`: follow the hint.

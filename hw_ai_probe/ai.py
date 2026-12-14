@@ -101,6 +101,19 @@ def bandwidth_sizes(cache_mb, available_mb=None):
     return [t for t in sizes if available_mb is None or t * MEASURE_RAM_PER_MB <= available_mb]
 
 
+def host_bandwidth_sizes(ctx, target):
+    """the bandwidth sizes for a runtime that builds the matrices in the host RAM: (sizes, None), or (None, {'problem', 'hint'}) when
+    not even the smallest fits in the free RAM (the measurement is not started; ADR-0014)"""
+    cache_mb = getattr(ctx, 'cache_mb', lambda: None)()
+    available_mb = (getattr(ctx, 'memory', lambda: None)() or {}).get('memory_available_mb')
+    sizes = bandwidth_sizes(cache_mb, available_mb)
+    if sizes: return sizes, None
+    smallest = min(bandwidth_sizes(cache_mb))
+    return None, {'problem': f'not enough free memory to measure on {target}: the smallest matrix above the processor cache is {smallest} MB '
+                             f'and needs about {smallest * MEASURE_RAM_PER_MB} MB of RAM; {available_mb} MB free',
+                  'hint': 'close programs to free memory and run it again'}
+
+
 def _target(b): return b.get('index') if 'index' in b else b.get('device')
 
 
