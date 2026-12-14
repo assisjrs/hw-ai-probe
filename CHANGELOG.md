@@ -12,6 +12,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **Clock da GPU sem plugin de uso (Linux):** uma GPU integrada sem plugin que leia o uso (HD Graphics 520) saía toda `-` no
+  `get usage`, embora o kernel mostre o clock dela a qualquer usuário. Quando nenhum plugin informa o clock, ele vem do sysfs do
+  dispositivo PCI (o `act_freq` da placa ou do GT, ou o nível de DPM marcado com `*`).
 - **`explain devices` sem o resto do `scan devices`:** descrevia cada device, mas não `schema`, `os`, `memory` (e os módulos), `disks`,
   `audio`, os campos de `warnings` nem a resposta do `scan devices --file`. Agora descreve todos, e o teste que confere o explain
   contra o contrato passa a cobrir o inventário inteiro.

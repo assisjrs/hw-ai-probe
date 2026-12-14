@@ -218,6 +218,7 @@ def _by_plugins(inventory, readings, read_sys=None):
             from hw_ai_probe.inventory import linux as _linux
             gen, lanes = _linux.pcie_link(read_sys, [f'sys/bus/pci/devices/{slot}'], 'current')
             out[-1].update(pcie_generation=gen, pcie_lane_count=lanes)
+            if out[-1]['clock_mhz'] is None: out[-1]['clock_mhz'] = _linux.gpu_clock_mhz(read_sys, slot)   # no plugin: the kernel's own
     return out
 
 

@@ -262,7 +262,7 @@ def register_usage(con):
                          'pcie_generation': 'PCIe generation of the link now (drops when idle to save power; if it stays low '
                                             'under load, the card sits in a slower slot or riser)',
                          'pcie_lane_count': 'PCIe lanes of the link now',
-                         'clock_mhz': 'clock now in MHz (cpu: frequency × % performance on Windows, cpufreq average on Linux; gpu: its plugin); '
+                         'clock_mhz': 'clock now in MHz (cpu: frequency × % performance on Windows, cpufreq average on Linux; gpu: its plugin, or on Linux the clock the kernel shows in sysfs); '
                                       'null when unknown'}, options=())
     def _usage(names, options, rest):
         from hw_ai_probe import usage

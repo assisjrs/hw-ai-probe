@@ -203,3 +203,20 @@ def test_without_counters_get_usage_warns(monkeypatch, capsys):
     main.console().run(['get', 'usage', '-o', 'json'])
     o = capsys.readouterr()
     assert 'warning: pdh: no data' in o.err and o.out.strip() == '[]'
+
+
+def test_off_windows_a_gpu_no_plugin_reads_gets_the_clock_the_kernel_shows():
+    """an integrated GPU with no usage plugin came out all null, though the kernel shows its clock now to every user (sysfs of the
+    PCI device: the card's act_freq, a GT's act_freq or the DPM level marked '*'). A plugin's clock still wins"""
+    from hw_ai_probe.inventory import common
+    def gpu(name, slot, backends=()):
+        d = common.new_device('gpu', name=name); d['raw'] = {'pci_slot': slot}; d['backends'] = list(backends); return d
+    inv = {'devices': [gpu('a', '0000:00:02.0'), gpu('b', '0000:03:00.0'), gpu('c', '0000:04:00.0'),
+                       gpu('d', '0000:01:00.0', [{'name': 'fake', 'index': 0}]), gpu('e', '0000:05:00.0')]}
+    common.assign_ids(inv['devices'])
+    files = {'sys/bus/pci/devices/0000:00:02.0/drm/card1/gt_act_freq_mhz': '300\n',
+             'sys/bus/pci/devices/0000:03:00.0/pp_dpm_sclk': '0: 500Mhz\n1: 1800Mhz *\n2: 2400Mhz\n',
+             'sys/bus/pci/devices/0000:04:00.0/tile0/gt0/freq0/act_freq': '1250\n',
+             'sys/bus/pci/devices/0000:01:00.0/drm/card0/gt_act_freq_mhz': '999\n'}
+    rows = usage._by_plugins(inv, [{'backend': 'fake', 'index': 0, 'clock_mhz': 135}], read_sys=files.get)
+    assert {r['name']: r['clock_mhz'] for r in rows} == {'a': 300, 'b': 1800, 'c': 1250, 'd': 135, 'e': None}
