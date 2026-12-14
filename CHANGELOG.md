@@ -12,6 +12,10 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **Bloco do `run benchmark memory` conforme o cache da máquina:** um bloco que, com a cópia, ainda cabe perto do cache da CPU mede
+  o cache e o custo de cada cópia, não a RAM (com L3 de 4 MB, 8 MB deram 7,4 GB/s contra 9–10 GB/s a partir de 32 MB), e saía sem
+  aviso. O limite passa a ser 8× o maior cache da CPU de quem roda (64 MB se não for conhecido): abaixo dele o resultado traz uma
+  nota, e o bloco padrão cresce até ele (dentro da memória livre) numa CPU de cache grande.
 - **`run benchmark disk` numa pasta em memória:** com a pasta num tmpfs (o `/tmp` de muitos Linux), a leitura dava 2,8 GB/s e a
   nota dizia que o número refletia o disco. Uma pasta num sistema de arquivos em memória (tmpfs, ramfs) passa a ter uma nota
   dizendo que mediu a RAM, não um disco.

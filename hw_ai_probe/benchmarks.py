@@ -9,6 +9,8 @@ from hw_ai_probe.inventory import common
 
 MB = 1048576
 DEFAULT_BLOCK_MB = 128
+CACHE_FACTOR = 8               # a block under this many times the largest CPU cache measures the cache and each copy's cost, not the RAM
+RAM_BLOCK_MB = 64              # that limit when the cache size is unknown
 TARGET_TIME_S = 2.0
 MIN_REPETITIONS = 3
 DEFAULT_FILE_MB = 256
@@ -51,13 +53,28 @@ def _available_mb():
     return usage.memory_available_mb()
 
 
-def memory(size_mb=DEFAULT_BLOCK_MB, target_time_s=TARGET_TIME_S, copy_fn=_copy_in_threads, threads=None, available_mb=_available_mb):
+def _cache_mb():
+    from hw_ai_probe.inventory import common
+    return common.largest_cache_mb()
+
+
+def ram_block(size_mb, cache_mb, available_mb):
+    """(block to copy in MB, the smallest block that measures the RAM on this machine): the limit is CACHE_FACTOR times the largest
+    CPU cache (RAM_BLOCK_MB if unknown); without size_mb the block is DEFAULT_BLOCK_MB or that limit, the bigger, within the free memory"""
+    limit = int(CACHE_FACTOR * cache_mb) if cache_mb else RAM_BLOCK_MB
+    if size_mb: return int(size_mb), limit
+    block = max(DEFAULT_BLOCK_MB, limit)
+    return (min(block, int(available_mb * FREE_MEMORY_SHARE / 2)) if available_mb else block), limit
+
+
+def memory(size_mb=None, target_time_s=TARGET_TIME_S, copy_fn=_copy_in_threads, threads=None, available_mb=_available_mb, cache_mb=_cache_mb):
     """copy a block of size_mb in memory several times (>= MIN_REPETITIONS, up to target_time_s) in `threads` threads
     (default: min(CPUs, MAX_THREADS)); GB/s = 1e9 bytes per second; copy_fn(destination, origin, threads) is injectable.
     The block is allocated twice: one that does not fit in FREE_MEMORY_SHARE of the free memory is refused before allocating
     (an operating system that lends memory it does not have would send the machine into swap)"""
+    free, cache = available_mb(), cache_mb()
+    size_mb, limit = ram_block(size_mb, cache, free)
     t0 = time.perf_counter(); n = int(size_mb) * MB; threads = int(threads) if threads else _default_threads()
-    free = available_mb()
     if free and 2 * int(size_mb) > free * FREE_MEMORY_SHARE:
         raise Error(f'a {size_mb} MB block needs about {2 * int(size_mb)} MB of free memory; {free} MB are free',
                     f'use a smaller block: --size-mb {int(free * FREE_MEMORY_SHARE / 2)} or less')
@@ -71,12 +88,15 @@ def memory(size_mb=DEFAULT_BLOCK_MB, target_time_s=TARGET_TIME_S, copy_fn=_copy_
     spent = time.perf_counter() - t_start
     same = hashlib.sha256(destination).digest() == hashlib.sha256(origin).digest()
     copy_rate = reps * n / 1e9 / spent
+    why = f'{CACHE_FACTOR}x the largest CPU cache, {cache:g} MB' if cache else 'the CPU cache size is unknown'
+    note = ({'note': f'a block under {limit} MB ({why}) measures the CPU cache and the cost of each copy, not the RAM; '
+                     f'use --size-mb {limit} or more'} if int(size_mb) < limit else {})
     return {'benchmark': 'memory', 'device': 'memory',
             'result': {'copy_gb_s': round(copy_rate, 3), 'read_write_gb_s': round(2 * copy_rate, 3), 'block_mb': int(size_mb), 'repetition_count': reps,
                        'thread_count': threads},
             'elapsed_s': round(time.perf_counter() - t0, 3), 'checked': same,
             'check': f'sha256 of destination equals sha256 of source ({size_mb} MB)' if same
-                     else 'mismatch: sha256 of destination differs from source (the copy did not reproduce the data)'}
+                     else 'mismatch: sha256 of destination differs from source (the copy did not reproduce the data)', **note}
 
 
 def _read_discarding(filepath, block):

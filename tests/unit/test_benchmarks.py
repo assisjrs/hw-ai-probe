@@ -127,6 +127,21 @@ def test_the_disk_write_time_does_not_count_the_hash(tmp_path, monkeypatch):
     assert r['checked'] is True and r['result']['write_mb_s'] > 100
 
 
+def test_the_ram_block_follows_the_cpu_cache_of_the_machine():
+    """a block that, with its copy, still fits near the CPU cache measures the cache and the cost of each copy, not the RAM (here, L3 of
+    4 MB: 8 MB gave 7.4 GB/s, from 32 MB on 9-10 GB/s). The limit is CACHE_FACTOR times the largest cache of the machine running it, so
+    it changes from one machine to another: the default block grows to it (within the free memory), and a smaller block gets a note"""
+    f, share = benchmarks.CACHE_FACTOR, benchmarks.FREE_MEMORY_SHARE
+    assert benchmarks.ram_block(None, cache_mb=4, available_mb=None) == (benchmarks.DEFAULT_BLOCK_MB, 4 * f)
+    assert benchmarks.ram_block(None, cache_mb=96, available_mb=None) == (96 * f, 96 * f)               # a big L3: the default grows
+    assert benchmarks.ram_block(None, cache_mb=96, available_mb=1000) == (int(1000 * share / 2), 96 * f)  # but fits the free memory
+    assert benchmarks.ram_block(16, cache_mb=4, available_mb=None) == (16, 4 * f)                       # the caller's block is kept
+    assert benchmarks.ram_block(None, cache_mb=None, available_mb=None) == (benchmarks.DEFAULT_BLOCK_MB, benchmarks.RAM_BLOCK_MB)
+    small = benchmarks.memory(size_mb=2, target_time_s=0.01, available_mb=lambda: None, cache_mb=lambda: 4)
+    assert f'under {4 * f} MB' in small['note'] and 'not the RAM' in small['note'] and '4 MB' in small['note']
+    assert 'note' not in benchmarks.memory(size_mb=4 * f, target_time_s=0.01, available_mb=lambda: None, cache_mb=lambda: 4)
+
+
 def test_memory_uses_the_requested_threads_and_returns_them_in_the_result():
     r = benchmarks.memory(size_mb=2, target_time_s=0.01, threads=3)
     assert r['checked'] is True and r['result']['thread_count'] == 3
