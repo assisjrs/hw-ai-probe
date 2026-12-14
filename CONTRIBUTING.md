@@ -10,7 +10,7 @@ and integration. All new code starts from a test that fails first (TDD); read th
 and no personal data or secrets in the files: before committing, review the diff and the message (there is no test for this;
 AGENTS.md lists what to look for).
 
-**CHANGELOG.** What a user of the library notices (feature, behaviour, output field, fix, removal) goes under "Não lançado" in
+**CHANGELOG.** What a user of the library notices (feature, behaviour, output field, fix, removal) goes under "Unreleased" in
 [CHANGELOG.md](CHANGELOG.md), in the same change. Tests, CI and internal refactors stay out.
 
 **ADR.** An architectural decision becomes a new ADR in `docs/adr/`, from `0000-modelo.md`, with the index updated; an accepted

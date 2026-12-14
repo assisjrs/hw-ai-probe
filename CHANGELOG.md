@@ -1,381 +1,306 @@
 # Changelog
 
-Todas as mudanças relevantes da hw-ai-probe ficam aqui. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
-e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). O porquê das decisões de arquitetura está nos
+All notable changes to hw-ai-probe are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and the versions follow [Semantic Versioning](https://semver.org/). The why of the architectural decisions is in the
 [ADRs](docs/adr/README.md).
 
-## [Não lançado]
+## [Unreleased]
 
-### Adicionado
-- **`run benchmark ai` mede a banda das GPUs pelo Vulkan (ADR-0024):** o backend `vulkan`, que só aparecia no inventário, passa a
-  medir a banda de memória de cada GPU com um compute shader de matriz × vetor, conferido contra o NumPy, no Python que tem o `wgpu`
-  (`pip install wgpu numpy`). Roda em GPUs de qualquer fabricante, no Windows e no Linux, e dá os tetos de tokens/s de LLM. Não mede
-  TOPS (um shader portátil não usa as unidades de matriz da GPU): com ele, int8 e fp16 ficam `null`, o chip fica sem score e o
-  `checked` vale para o que ele mediu. Quando o chip também tem um runtime que mede computação, esse continua sendo o escolhido.
-- **Condições da medida (contrato versão 2, ADR-0018):** o `run benchmark ai` passa a trazer o perfil de energia (`power_profile`:
-  no Windows o plano ativo, no Linux o perfil do firmware, a preferência de energia da CPU ou o governor; `power_profile_source` diz
-  de onde veio) e, por chip, a maior temperatura enquanto ele era medido (`peak_temperature_c` do próprio chip e
-  `peak_cpu_temperature_c` da CPU). A sentinela aceita `sensors` (por exemplo `usage.temperatures`): grava as temperaturas nos eventos
-  e `get runs`/`get health` mostram o pico de cada dispositivo (`peak_temperatures`). `usage.temperatures()` lê só os sensores (27 ms,
-  contra 229 ms da leitura inteira do uso) e não acorda uma placa em suspensão. No Windows, o "modo de energia" do Windows 11 ainda não
-  é lido, e a temperatura da CPU é a zona térmica ACPI mais quente.
-- **`run benchmark ai --backend <runtime[,runtime]>`:** mede só com os runtimes pedidos. Com `run benchmark ai gpu.0 --backend cuda`,
-  uma placa que também aparece no OpenVINO é medida só pelo PyTorch, e o outro runtime nem começa. Um chip sem nenhum dos runtimes
-  pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
-- **`run benchmark ai` mede GPUs pelo DirectML:** o backend `directml`, que só aparecia no inventário, passa a medir cada GPU
-  (adaptador DXGI) com ONNX Runtime + DirectML, no Python que o tem (`pip install onnxruntime-directml numpy onnx`). Alcança GPUs
-  que o PyTorch e o OpenVINO atuais não suportam, como a HD Graphics 4400 (Haswell) e a GeForce GT 740M (Kepler). Cada teste roda
-  só na GPU (o que ela não executa sozinha falha, em vez de ir para a CPU) e sem cálculo antecipado. Uma GPU sem fp16 mede o fp16
-  em fp32 (`fp16_runs_as: fp32`), um int8 que não confere com o NumPy não conta, e `int8_runs_as` fica `null` (o DirectML não
-  informa). A banda usa matrizes acima do cache das GPUs (ADR-0015).
+This version measures more chips: GPUs through DirectML and through Vulkan, old NVIDIA cards and CPUs in virtual machines. The
+output contract goes to version 2 (measurement conditions, LLM token ceilings per chip). Several commands that used to answer
+"nothing" with exit code 0 now fail with exit code 2: see Changed.
 
-### Mudado
-- **Tokens/s de LLM numa faixa de três tamanhos por chip (contrato versão 2, ADR-0021):** os tamanhos eram os mesmos cinco em todo
-  chip (3B a 70B), e uma placa de 2 GB saía toda `null`. A escada vai de 0,5B a 671B (0,5, 1, 1,5, 3, 7, 14, 32, 70, 120, 235, 405
-  e 671), e cada chip traz os três maiores que cabem na sua memória (ou os três menores, `null` os que não cabem). Os campos fora da
-  faixa não aparecem, e `0.5` vira `0_5` no nome (`llm_0_5b_int4_tok_s`). A tabela do `run benchmark ai` troca a coluna fixa de 7B
-  por uma coluna para cada tamanho que algum chip tem, em ordem de tamanho.
-- **`run benchmark disk --folder` cria a pasta que falta:** uma pasta que ainda não existe (com as pastas acima dela) é criada e
-  fica no disco, como já fazia o `--file`; antes o comando parava com `folder not found`. Só o arquivo temporário do teste é
-  apagado. Um caminho que não pode virar pasta (abaixo de um arquivo, sem permissão) dá `could not create the folder` com a dica;
-  um arquivo passado como pasta dá `not a folder`.
-- **Windows e Linux com o mesmo suporte (ADR-0019, substitui o ADR-0011):** nenhum dos dois é mais o sistema principal.
+### Added
+- **`run benchmark ai` measures GPUs through DirectML:** the `directml` backend, which only appeared in the inventory, now
+  measures each GPU (DXGI adapter) with ONNX Runtime + DirectML, in the Python that has it
+  (`pip install onnxruntime-directml numpy onnx`). It reaches GPUs that current PyTorch and OpenVINO no longer support, such as
+  the HD Graphics 4400 and the GeForce GT 740M. Each test runs on the GPU only: what it cannot run fails, instead of falling back
+  to the CPU. A GPU without fp16 measures fp16 in fp32 (`fp16_runs_as: fp32`), an int8 that does not match NumPy does not count,
+  and `int8_runs_as` is `null` (ADR-0015).
+- **`run benchmark ai` measures the GPU memory bandwidth through Vulkan (ADR-0024):** the `vulkan` backend, which only appeared
+  in the inventory, now measures the bandwidth of each GPU in the Python that has `wgpu` (`pip install wgpu numpy`), on GPUs of
+  any vendor, on Windows and Linux, and gives the LLM tokens/s ceilings. It does not measure TOPS: with it alone, int8 and fp16
+  are `null`, the chip has no score, and `checked` covers what it measured. A chip that also has a runtime that measures compute
+  keeps that one.
+- **`run benchmark ai --backend <runtime[,runtime]>`:** measures only with the runtimes asked for
+  (`run benchmark ai gpu.0 --backend cuda`). A chip with none of them is left out of the result; a wrong name is an error that
+  lists the runtimes that measure.
+- **Measurement conditions (contract version 2, ADR-0018):** `run benchmark ai` reports the power profile (`power_profile`, with
+  `power_profile_source`) and, per chip, the highest temperature while it was measured (`peak_temperature_c`,
+  `peak_cpu_temperature_c`). The sentinel accepts `sensors` (for example `usage.temperatures`): the temperatures go into the
+  events, and `get runs`/`get health` show the peak per device (`peak_temperatures`). `usage.temperatures()` reads only the
+  sensors and does not wake a suspended card. On Windows, the Windows 11 power mode is not read yet, and the CPU temperature is
+  the hottest ACPI thermal zone.
+- **Tab completion past the resource:** Tab completes the fixed names of a command (`ai`, `disk`, `memory`), the options of
+  that command or benchmark after a `-`, the formats after `-o`, the resources of `explain` and the shells of `completion`, in
+  bash and PowerShell. After an option that takes a path (`--file`, `--folder`, `--log`), bash completes files.
+- **GPU clock without a usage plugin (Linux):** when no plugin reports the clock, `get usage` reads it from the sysfs of the PCI
+  device (an integrated GPU such as the HD Graphics 520 used to show only `-`). A suspended GPU is not read, so as not to wake
+  it.
+- **`set backend-python cuda <python>`:** the PyTorch that measures through CUDA can live in another Python environment too.
 
-### Corrigido
-- **GPU só com Vulkan sem dica no `get devices`:** o Vulkan lista a GPU e mede só a banda (ADR-0024), e o inventário não dizia
-  nada a uma Arc que só o tinha. Agora o `hint` diz o que lhe daria TOPS e score (DirectML ou OpenVINO numa GPU Intel; CUDA ou
-  DirectML numa NVIDIA), pela mesma regra do `run benchmark ai`, que passa a morar no registro dos plugins; os `backends` não mudam.
-- **Dica do `run benchmark ai` para GPU listando apenas runtime só-banda (`vulkan`):** quando não há `--backend`, a dica agora sugere também os runtimes de computação compatíveis com o chip (para TOPS e score), além do `wgpu` para banda. Uma GPU medida só pelo Vulkan (banda, sem score) também traz no `hint` o que lhe daria TOPS e score: o runtime de computação que ela lista e não pôde medir, ou os que podem medi-la.
-- **`--output=<formato>` e `logs run --follow` em ASCII:** a forma `--output=json` passa a ser aceita como `--output json` (inclusive em erros de sintaxe/comando), como `--opção=valor` já valia para as outras opções (agora documentado no estilo dos comandos), e `logs run --follow` passa a imprimir JSON em ASCII como o restante da CLI.
-- **Inventário no Windows sem WMI/CIM (sandbox) e NPU via DXCore:** quando todas as consultas `Get-CimInstance` voltam vazias (mesmo com o registro `gpu_mem` respondendo), o aviso passa a ser `cim` em vez de apenas `cim.disks`; no fallback pelo DXGI, as GPUs mantêm a memória lida do registro e o link PCIe único casado pelo modelo PCI. O DXCore passa a ler o modelo PCI (`HardwareID`) e a memória dedicada/compartilhada (marcando `shared_memory: true` na NPU), e os plugins (`openvino`, `cuda`, `rocm`) reconhecem o fabricante pelo modelo PCI ou pelo nome quando `vendor` está ausente, mantendo a dica do OpenVINO na NPU.
-- **GPU integrada no Linux sem runtime (ADR-0022):** o coletor do Linux não marcava `shared_memory`. Sem OpenVINO ou Vulkan, uma
-  HD Graphics 520 saía como GPU dedicada, sem a banda da RAM no `get capability`. Uma GPU direto no barramento raiz PCI, sem ponte
-  acima e sem memória própria informada pelo driver, passa a sair como integrada, como no Windows. Numa máquina virtual a regra não
-  vale, porque as nuvens põem a placa dedicada direto no barramento virtual.
-- **`shared_memory` da CPU mudava com o OpenVINO instalado:** o OpenVINO chama a CPU de `INTEGRATED`, e `cpu.0` passava de `false`
-  para `true`. Um runtime não muda mais o `shared_memory` da CPU, e o `explain devices` diz que o campo é das GPUs e NPUs.
-- **fp16 de placa NVIDIA sem fp16 nativo:** numa placa de compute capability abaixo de 5.3 (Kepler e Maxwell, como a GeForce 930M),
-  o CUDA dizia `fp16_runs_as: fp16`, e cada teste dizia `runs_as: fp16`, embora a placa não tenha aritmética fp16 e o número medido
-  seja o de fp32 (o inventário já dizia `precisions: fp32`). Agora sai `fp32`, como no DirectML e no OpenVINO.
-- **Teste do CUDA que não rodou:** um int8 recusado pelo cuBLAS (`CUBLAS_STATUS_NOT_SUPPORTED`) ficava com `runs_as: int8` na tabela
-  de testes, sem resultado; agora fica `null`.
-- **Nota duplicada do int8 emulado no OpenVINO:** o int8 é compilado duas vezes (o padrão do runtime e com saída em fp32), e numa GPU
-  sem int8 o `check` listava o teste duas vezes. Agora é uma nota por teste: `emulated in fp16, then fp32 (not counted)`.
-- **O OpenVINO tentava mandar telemetria quando a lib o sondava ou media:** `import openvino` manda um evento de uso a um
-  servidor de análise. Todo Python de runtime que a lib executa agora roda com `OPENVINO_TELEMETRY_OPTOUT=1`, e o script do
-  DirectML chama `disable_telemetry_events()` do ONNX Runtime; um valor que o ambiente já defina é mantido (ADR-0023).
-- **A dica do CUDA para uma placa antiga sugeria um PyTorch que não roda nela:** as builds atuais do PyTorch começam na
-  capacidade de computação 5.0, e uma GeForce GT 740M (`sm_35`) recebia a sugestão do `cu126`. Abaixo de 5.0, a dica diz que
-  nenhuma build do PyTorch mede a placa com CUDA e aponta os outros runtimes que ela tem (por exemplo `--backend directml`). Um plugin pode dar a
-  dica de medida por dispositivo (`measure_hint`).
-- **Uma placa NVIDIA de notebook perdia os TOPS e a banda declarados no `get capability`:** com o driver 425.31, a GeForce GT 740M
-  desliga alguns segundos depois do `cuInit`, e os atributos de clock passam a falhar (`CUDA_ERROR_UNKNOWN`). O inventário os lia
-  a tempo, e o `get capability`, lendo de novo depois, ficava sem eles. Os atributos do driver agora são lidos uma vez por
-  processo.
-- **A dica de um chip sem runtime oferecia runtimes que não rodam nele:** a GPU integrada Intel Arc, sem nenhum runtime instalado,
-  recebia no `run benchmark ai` a dica de instalar "cuda or directml or openvino", e o CUDA só roda em placas NVIDIA. Cada plugin
-  que mede passa a dizer que chips aceita (`can_measure`), e a dica cita só os runtimes que podem medir aquele chip: na Arc, DirectML
-  ou OpenVINO; numa placa NVIDIA, CUDA ou DirectML; numa CPU x86 de qualquer fabricante, OpenVINO.
-- **`runs_as` com `f16` nas linhas de banda da NPU:** quando o OpenVINO não informa a precisão da execução (a NPU), o `runs_as`
-  vinha do nome cru do tipo no OpenVINO (`f16`), enquanto todas as outras linhas dizem `fp16` ou `fp32`. Agora sai `fp16`.
-- **DirectML media a GPU errada num notebook com duas GPUs:** a ordem dos adaptadores no DXGI muda de um processo para outro (a
-  preferência de GPU de cada programa a altera). O inventário, no processo do `hw`, via a GeForce GT 740M como adaptador 0, e o
-  Python da medida via a HD Graphics 4400 como 0: cada GPU saía com os números da outra. O plugin passa ao script o LUID do
-  adaptador, que é o mesmo em todo processo, e o script mede o adaptador com esse LUID na ordem do seu próprio processo.
-- **Placa NVIDIA de driver antigo sem `instructions`:** o `nvidia-smi` do driver 369.09 (GeForce GT 740M) não tem o campo
-  `compute_cap`, e a placa saía sem `sm_xx`, embora o TOPS declarado do mesmo plugin já lesse a 3.5 pela API do driver. Sem o campo,
-  a capacidade vem da API do driver (pela ordem PCI, a mesma do `nvidia-smi`), e as `precisions` seguem dela.
-- **Tempo das execuções com `sensors`:** ler as temperaturas leva segundos no Windows (3,6 s num notebook de 2013), e esse tempo
-  entrava no `elapsed_s`: uma execução de 0,9 s saía com 5,7 s, e o primeiro `heartbeat` com 3,9 s. O relógio começa depois da
-  leitura do início, e cada evento marca o tempo antes de ler os sensores.
-- **`problem` de um comando que saiu com erro:** `watch_process` de um comando que imprimiu `working` e saiu com código 3 mostrava só
-  `working` no `get runs`/`get health`, e um comando que não imprimiu nada não mostrava problema. A mensagem começa com
-  `exit code N` e segue com o fim da saída.
-- **Chip lento não trava mais a medida (ADR-0020):** a GeForce 930M pelo OpenVINO leva 40 s por inferência, e a medida passava de uma
-  hora até o plugin matá-la sem resposta. Um teste cuja execução de conferência já passa do tempo do teste é medido por ela, e o
-  script tem um prazo: o que não couber fica de fora com nota, e a resposta vem com o que foi medido.
-- **TOPS de um teste muito lento não aparecem mais como 0.0:** abaixo de 0,1, o valor guarda dois algarismos significativos (a matmul
-  4096 da 930M pelo OpenVINO dá 0.0034 TOPS, e saía 0.0 conferido).
-- **`--backend` que não mede o chip pedido:** `run benchmark ai cpu.0 --backend cuda` saía com código 0 e sem o chip; agora é um erro
-  antes de medir, com os runtimes que medem o chip.
-- **`--file` sem permissão:** o caminho é testado antes do trabalho; o benchmark não mede mais por minutos para falhar ao gravar.
-- **TOPS do CUDA em uma casa decimal:** o script do CUDA arredondava os TOPS em uma casa e o do OpenVINO em duas; um teste de
-  atenção de 0,03 TOPS saía como 0.0 TOPS, conferido. Os dois arredondam com a mesma constante (duas casas), e um teste de guarda
-  confere que ela é igual em todos os scripts de medida.
-- **Dica de runtime com `--backend`:** sem runtime que medisse o chip, `run benchmark ai gpu.0 --backend cuda` mandava também instalar
-  e configurar o OpenVINO, que já estava configurado e tinha ficado de fora pela opção. A dica cita só os runtimes pedidos.
-- **Chip sem int8 nativo saía reprovado sem motivo:** uma GPU com int8 emulado ou indisponível saía `checked: false` com `problem:
-  null`, e a máquina inteira também, embora cada número mostrado tivesse conferido. A precisão que o chip não roda nativamente fica
-  de fora, o `check` diz qual e com que runtime, e a linha continua conferida; um int8 que rodou e errou continua reprovando
-  (ADR-0017).
-- **Revisão dos benchmarks de memória e disco:** o bloco padrão do `memory` passa a ter teto de 1024 MB (numa CPU de cache enorme ia a
-  4 GB, alocado duas vezes); a nota de bloco pequeno não pede mais um tamanho que a RAM livre recusaria, e com quase nenhuma RAM
-  livre a medida não começa (antes copiava um bloco de 0 MB e dizia 0 GB/s conferido). No `disk`, uma montagem sobre outra no mesmo
-  ponto passa a valer a de cima, e os escapes octais do `/proc/mounts` são lidos. `--file=` vazio deixa de ser ignorado. A decisão
-  do tamanho do bloco fica no ADR-0016.
-- **Ajuda do `run benchmark`:** citava o `--size-mb` só para o `disk`, embora o `memory` também o aceite. A ajuda lista as opções
-  de cada benchmark, e um teste a confere contra a tabela de opções aceitas.
-- **Caminhos com `~` e relativos:** a ferramenta mostra a pasta pessoal como `~`, mas `--folder '~/x'` dava `folder not found` (só o
-  shell expande o `~`, e não entre aspas); uma pasta relativa saía como `.`; e `set backend-python` e `set python-search` gravavam
-  um caminho relativo que só funcionava a partir daquela pasta. `--folder`, `--file`, `--log` e os dois `set` passam a aceitar `~` e
-  a usar e gravar o caminho absoluto.
-- **`explain benchmark`:** `device`, `checked` e `check` saíam com o texto do benchmark de IA (`device`: "the generic id (cpu.0,
-  gpu.0, npu.0)"), errado para o `memory` e o `disk`, cujo device é `memory` ou `disk`. Os campos comuns descrevem todos os
-  benchmarks, e o `note` diz sobre o que avisa.
-- **Device no `run benchmark memory` e `disk`:** `run benchmark memory gpu.0` media a RAM e descartava o `gpu.0` sem aviso. Só o
-  benchmark de IA mede chips; nos outros, um device é erro que aponta o `run benchmark ai <device>`.
-- **`--size-mb` e `--seconds` com valor errado:** `--size-mb -5` dizia `invalid --size-mb: True`, porque o `-5` era lido como outra
-  opção (e descartado), e a opção sem valor dizia o mesmo `True`. Um número negativo passa a ser lido como valor, e a mensagem mostra
-  o que foi digitado ou diz que o valor falta.
-- **Bloco do `run benchmark memory` conforme o cache da máquina:** um bloco que, com a cópia, ainda cabe perto do cache da CPU mede
-  o cache e o custo de cada cópia, não a RAM (com L3 de 4 MB, 8 MB deram 7,4 GB/s contra 9–10 GB/s a partir de 32 MB), e saía sem
-  aviso. O limite passa a ser 8× o maior cache da CPU de quem roda (64 MB se não for conhecido): abaixo dele o resultado traz uma
-  nota, e o bloco padrão cresce até ele (dentro da memória livre) numa CPU de cache grande.
-- **`run benchmark disk` numa pasta em memória:** com a pasta num tmpfs (o `/tmp` de muitos Linux), a leitura dava 2,8 GB/s e a
-  nota dizia que o número refletia o disco. Uma pasta num sistema de arquivos em memória (tmpfs, ramfs) passa a ter uma nota
-  dizendo que mediu a RAM, não um disco.
-- **`run benchmark disk` numa pasta sem permissão:** `--folder /` ou `--folder /proc` terminava com o `PermissionError` cru do
-  Python e código 1, porque a criação do arquivo de teste ficava fora do tratamento de erro. Agora é o erro de pasta de sempre
-  (código 2), com a pasta na mensagem; um arquivo passado como pasta diz `not a folder`.
-- **Escrita do `run benchmark disk` subestimada:** o sha256 dos dados era calculado dentro do tempo da escrita, e numa CPU lenta
-  (360 MB/s de sha256) a escrita de um SSD SATA saía 188 MB/s em vez de ~395 MB/s. O hash passa a ser calculado fora do tempo
-  medido, como já era na leitura.
-- **`run benchmark memory` com bloco maior que a memória livre:** o bloco é alocado duas vezes (origem e destino), e no Linux um
-  `--size-mb` maior que a RAM livre não era recusado (o sistema empresta memória que não tem) e levava a máquina ao swap. Agora o
-  tamanho é conferido contra a memória livre antes de alocar, e o erro diz quanto cabe.
-- **Mensagens de erro mais claras:** uma falha ao gravar o `--file` dizia "could not write the file: No such file or directory" sem
-  dizer qual arquivo; agora diz o caminho (a pasta pessoal como `~`). Uma opção desconhecida num comando sem opções próprias dava
-  "accepts: none", como se nem `-o` valesse; agora a dica diz as opções do comando e lembra `-o` e `--no-headers`. Os arquivos do
-  `--file` passam a sair com fim de linha LF também no Windows (antes, CRLF), como o arquivo de medições.
-- **Clock da GPU sem plugin de uso (Linux):** uma GPU integrada sem plugin que leia o uso (HD Graphics 520) saía toda `-` no
-  `get usage`, embora o kernel mostre o clock dela a qualquer usuário. Quando nenhum plugin informa o clock, ele vem do sysfs do
-  dispositivo PCI (o `act_freq` da placa ou do GT, que dá 0 com a GPU dormindo, ou o nível de DPM marcado com `*`). Uma GPU em
-  suspensão (runtime suspend) não é lida, para não acordá-la.
-- **`explain devices` sem o resto do `scan devices`:** descrevia cada device, mas não `schema`, `os`, `memory` (e os módulos), `disks`,
-  `audio`, os campos de `warnings` nem a resposta do `scan devices --file`. Agora descreve todos, e o teste que confere o explain
-  contra o contrato passa a cobrir o inventário inteiro.
-- **Comando depois de `--` ignorado:** a linha de uso anunciava `[-- command...]`, mas nenhum comando roda um, e `get devices -- ls`
-  listava os devices e descartava o `ls` sem aviso. Agora só um comando que roda outro aceita o `--`; os demais dão erro, e a linha
-  de uso só mostra `[-- command...]` quando algum comando o aceita.
-- **Tab depois do recurso:** o completar só conhecia o verbo e o recurso; `run benchmark <Tab>` oferecia `benchmark` de novo, e
-  `explain <Tab>` e `completion <Tab>` não ofereciam nada. Agora o Tab completa os nomes fixos do comando (`ai`, `disk`,
-  `memory`, só como primeiro nome), as opções depois de um `-`, os formatos depois de `-o`, os recursos do `explain` e os shells do
-  `completion`, no bash e no PowerShell. Depois de uma opção que pede valor (`--file`, `--folder`, `--log`), o bash completa arquivos.
-- **`get usage` de um device que não existe:** `get usage gpu.9` respondia "(nothing)" com código 0, enquanto `get device gpu.9`
-  e `get capability gpu.9` dizem `unknown device`. Agora dá o mesmo erro, conferido contra o inventário: um device que existe mas
-  ficou sem leitura (a fonte de uso falhou) sai sem linha e com um aviso no stderr, não como desconhecido.
-- **`get runs` com um nome que não está no log:** respondia "(nothing)" com código 0, como se a execução ainda não tivesse
-  começado, enquanto o `logs run` já dizia `unknown run`. Agora os dois dão o mesmo erro. Quem consultava `get runs <nome>` antes
-  do primeiro evento da execução passa a receber código 2; para esperar o início, use `logs run <nome> --follow`.
-- **`logs run --follow` de uma execução perdida:** um processo que morre sem evento de fim nunca grava esse evento, e o
-  `--follow` esperava para sempre. Quando a execução fica `lost` (como o `get runs` já mostra), ele imprime o que há e termina
-  com erro (`run lost: process <pid> is gone without an end event`, código 2). Uma execução só fica `lost` quando nem o vigia
-  (o processo que gravou o início) nem o filho estão vivos: um filho que saiu enquanto um neto ainda escreve não conta mais como
-  perdido. O `--follow` lê só os eventos da execução que segue.
-- **`nvidia-smi` dos drivers antigos (Windows):** drivers anteriores aos DCH (369.09, GeForce GT 740M) instalam o `nvidia-smi` em
-  `Program Files\NVIDIA Corporation\NVSMI`, fora do PATH e do System32. A placa ficava sem o backend `cuda`, sem banda declarada,
-  sem temperatura no `get usage` e com a dica de instalar o driver que já tinha. O inventário e o uso ao vivo procuram também ali.
-- **GPU NVIDIA Kepler (3.x) sem TOPS declarado:** a arquitetura faltava na tabela por SM. Como a Maxwell, não tem aritmética fp16
-  nem produto int8: o fp16 conta a taxa fp32 (192 núcleos × 2 por SM) e o int8 fica `null` (a GeForce GT 740M sai com 0,79 TOPS fp16).
-- **Dica de um chip que o runtime instalado não lista:** com o OpenVINO instalado (ele mede a CPU), a HD Graphics 4400, que ele
-  não lista, continuava com a dica de instalar o OpenVINO. Quando o runtime da dica já respondeu por outro chip da máquina, a dica
-  diz que ele está instalado mas não lista este (pode não suportar essa geração).
-- **`declared_source` cobre todos os números declarados:** uma GPU integrada ou NPU sem runtime recebia a banda da RAM do sistema e
-  saía com `declared_source: null`; com o catálogo de um runtime, a origem falava só dos TOPS. Quando a banda vem da RAM, a origem
-  diz isso (`memory bandwidth: the system RAM …`), também na CPU.
-- **PCIe de um chip sem link (Linux):** uma GPU integrada que o sysfs descreve com `Unknown` e largura `255` (HD Graphics 520)
-  saía com `max_pcie_lane_count: 255`. Só vale uma largura real (1, 2, 4, 8, 12, 16 ou 32); o resto vira `null`, como a geração.
-- **Dica de um chip cujo runtime não mede:** uma placa que já lista um runtime (`cuda:0`, pelo `nvidia-smi`) mas sem Python que
-  meça recebe a dica desse runtime: instalar o PyTorch com CUDA (um build que ainda suporte a placa) e apontar
-  `set backend-python cuda <python>`. Cada runtime que mede declara o módulo e o que instalar.
-- **`set backend-python` confere o que recebe:** recusa um backend que não existe (antes, `xyz` era gravado e nunca usado) e um
-  Python que não tem o módulo do backend (`openvino`, `torch`, `onnxruntime`), dizendo o que instalar. O `cuda` passa a ser
-  aceito (o PyTorch dele também podia morar noutro ambiente).
-- **`explain runs`:** os campos de `logs run` sobrescreviam os de `get runs`, e saíam `status: end event only` e `error_class:
-  see explain runs`. Um campo mantém o significado do primeiro comando que o define, e o `error_class` dos eventos lista as classes.
-- **TOPS declarados com duas casas decimais:** o driver CUDA e o catálogo do OpenVINO arredondavam para uma casa, e um chip
-  pequeno virava 0,7 ou 0,0; agora todos usam duas, como a CPU (a GeForce 930M sai com 0,72 TOPS fp16).
-- **Banda declarada da RAM no Linux sem root:** os módulos de memória vinham só do `dmidecode`, que pede root, e a banda da
-  CPU (e da GPU integrada e da NPU, que usam a RAM) saía `null`. Agora vêm da tabela DMI que o udev do systemd já lê e deixa
-  legível para todos (`/run/udev/data/+dmi:id`, senão `udevadm info`); slot vazio fica de fora.
-- **GPU NVIDIA Maxwell (5.x) sem TOPS declarado:** a GeForce 930M (5.0) saía com `-`, porque a tabela por arquitetura
-  começava na 6.0. A 5.0 e a 5.2 não têm fp16 rápido nem produto escalar int8: o fp16 roda como fp32 (128 núcleos × 2 por SM)
-  e o int8 fica `null`; a 5.3 (Tegra X1) faz fp16 no dobro do fp32.
-- **`run benchmark ai` com OpenVINO não estoura mais a memória:** numa CPU com cache grande (504 MB de L3, matriz de 1024 MB),
-  a medida passava de 13 GB de RAM e o sistema a matava, e a linha do chip dizia só "timeout or crash". O teste int4 e a matriz
-  da banda deixaram de fazer cópias inteiras (1024 MB: de mais de 13,6 GB para 9,4 GB), e só entram os tamanhos cuja medida
-  cabe na RAM livre; se nenhum couber, a medida não começa e o chip traz `problem` e `hint` dizendo quanto falta
-  ([ADR-0014](docs/adr/0014-medida-cabe-na-ram-livre.md)).
-- **CPU de servidor em máquina virtual (Linux):** sem `cpufreq` (comum em VM), o `base_clock_mhz` saía `null` e, com ele,
-  o TOPS declarado da CPU. Agora vem do `cpufreq`, senão do `@ N GHz` do nome, senão (só dentro de um hipervisor) do `cpu MHz`
-  fixo do `/proc/cpuinfo`; numa máquina física esse último continua fora, porque é o clock do momento.
-- **`precisions` com `fp16`:** uma CPU com `avx512_fp16` calcula fp16 nativamente e passa a listar `fp16`.
-- **`run benchmark ai` sem runtime diz o motivo na tabela:** a linha do chip saía só com `-` e `checked: False`; o motivo
-  estava só no `-o json`, e a dica mandava olhar o `hint` do `get devices`, vazio para a CPU. A tabela ganha as colunas
-  `problem` e `hint`, e a dica diz qual runtime mede aquele tipo de chip e como apontar para ele (`set backend-python`).
-- **`get runs`, `get health` e `logs run` com um `--log` que não existe são erro:** antes respondiam `healthy: True` com zero
-  execuções, como se estivesse tudo bem. Agora saem com código 2, `error: log not found` e a dica para conferir o caminho;
-  `logs run --follow` continua podendo esperar o log nascer.
-- **Valores de várias linhas não quebram mais as tabelas:** um traceback em `problem` espalhava as linhas por baixo das outras
-  colunas. Na tabela, as linhas se juntam com ` | ` na mesma linha; o `-o json` mantém o texto como está.
-- **`run benchmark memory` e `disk` gravam com `--file`:** aceitavam a opção e não gravavam nada. Agora gravam o resultado,
-  como o `ai`, e uma opção de outro benchmark (`--seconds` no `memory`, `--size-mb` ou `--folder` no `ai`) é erro com a lista
-  das opções que aquele benchmark aceita, em vez de ser ignorada em silêncio.
-- **`explain backend-python` e `explain python-search` descrevem os campos:** os dois `set` devolvem a configuração
-  (`file`, `backend_python`, `python_search`), mas o `explain` deles saía sem nenhum campo.
-- **TOPS declarados de placas Turing sem Tensor Cores:** a capacidade 7.5 também é a dos chips Turing sem Tensor Cores (TU116 e
-  TU117: GeForce GTX 16xx, MX450, MX550, T400 a T2000), que eram declarados pela taxa dos Tensor Cores. A GeForce MX450 saía com
-  45,16 TOPS int8 e 22,58 fp16, quatro vezes a taxa dos seus núcleos (11,29 e 5,64); mediu 2,73 e 0,46. Com menos de 30 SMs, uma
-  placa 7.5 conta a taxa dos núcleos: fp16 ao dobro do fp32 e int8 pelo produto escalar de 4 vias, e o `declared_source` diz
-  `without tensor cores`.
-- **Tab no `run benchmark`:** `run benchmark disk -<Tab>` oferecia as opções de todos os benchmarks (`--backend`, `--seconds`), que
-  o `disk` então recusava. Depois do nome, o Tab oferece só as opções daquele benchmark, no PowerShell e no bash.
-- **Descrição do `max_pcie_lane_count`:** dizia "the most PCIe lanes of its link", mas o campo é o máximo que o chip suporta: a
-  GeForce MX450 de um notebook mostra 16 e a placa-mãe a liga em x4, o que o Windows não informa no inventário. O `explain` diz
-  isso e aponta o `pcie_lane_count` do `get usage`, sob carga.
-- **`describe device` e `logs run` com mais de um nome:** `describe device gpu.0 gpu.1` mostrava só o `gpu.0` e descartava o
-  `gpu.1` sem aviso (código 0), e `logs run a b` fazia o mesmo com as execuções. Um segundo nome passa a ser erro, com a dica de
-  como ver vários (`get devices <ids> -o wide`, `get runs <runs> --log ...`).
-- **`set backend-python` com palavras a mais:** um caminho com espaço e sem aspas (`C:\Program Files\...`) chega ao comando em duas
-  palavras, e o erro dizia `missing backend or python`, embora os dois estivessem lá. Palavras a mais têm o seu próprio erro, e a
-  dica pede aspas no caminho.
-- **`completion` sem o shell:** dizia `unsupported shell: ` (um nome vazio); agora diz `missing shell`, como o `explain` sem
-  recurso.
-- **Cache L2 pequeno no `check` do CUDA:** o texto da banda arredondava o L2 em MB inteiros, e a MX450 (512 KB) aparecia com
-  "twice the 0 MB L2". Um cache abaixo de 1 MB mostra a fração (`0.5 MB`).
+### Changed
+- **LLM tokens/s in a band of three sizes per chip (contract version 2, ADR-0021):** the sizes were the same five on every chip
+  (3B to 70B), and a 2 GB card came out all `null`. The ladder goes from 0.5B to 671B (0.5, 1, 1.5, 3, 7, 14, 32, 70, 120, 235,
+  405 and 671), and each chip carries the three largest that fit its memory (or the three smallest, `null` when they do not
+  fit). Fields outside the band are absent, and `0.5` is written `0_5` (`llm_0_5b_int4_tok_s`). The table of `run benchmark ai`
+  has one column per size that some chip has, instead of the fixed 7B column.
+- **Commands that answered with exit code 0 now fail with exit code 2:**
+  - `get runs <name>` for a run that is not in the log (`unknown run`, as `logs run` already said). To wait for a run to start,
+    use `logs run <name> --follow`.
+  - `get usage <device>` for a device that does not exist (`unknown device`). A device that exists but got no reading has no
+    row and a warning on stderr.
+  - `get runs`, `get health` and `logs run` with a `--log` that does not exist (`log not found`; they used to answer
+    `healthy: True` with zero runs). `logs run --follow` can still wait for the log to appear.
+  - `describe device` and `logs run` with more than one name (the second one was dropped silently).
+  - `run benchmark memory` and `disk` with a device (it was dropped silently): only the AI benchmark measures chips.
+  - `run benchmark` with an option of another benchmark (`--seconds` on `memory`, `--size-mb` or `--folder` on `ai`).
+  - `run benchmark ai <chip> --backend <runtime>` when that runtime does not measure the chip.
+  - a command after `--` (`get devices -- ls` listed the devices and dropped the `ls`).
+- **`set backend-python` checks what it gets:** it refuses a backend that does not exist and a Python that lacks the backend's
+  module (`openvino`, `torch`, `onnxruntime`), saying what to install.
+- **TOPS with two decimals everywhere:** the declared TOPS (CUDA driver, OpenVINO catalogue) and the TOPS measured through CUDA
+  were rounded to one decimal, and a small chip came out as 0.7 or 0.0. Below 0.1, a measured value keeps two significant
+  digits (0.0034 instead of 0.0).
+- **The table of `run benchmark ai` shows `problem` and `hint`:** the reason a chip was not measured was only in `-o json`.
+- **`run benchmark disk --folder` creates the missing folder** (and the folders above it) and keeps it, as `--file` already did;
+  it used to stop with `folder not found`. A path that cannot become a folder gives `could not create the folder`; a file given
+  as a folder gives `not a folder`.
+- **Files written by `--file` end lines with LF on Windows too** (they used CRLF), like the measurements file.
+- **Windows and Linux with the same support (ADR-0019, supersedes ADR-0011):** neither is the main system any more.
 
-### Testado neste hardware
-VM Linux x86-64 de nuvem: Xeon Family 6 Model 173 (4 vCPUs, AMX int8/bf16, AVX-512 com FP16, VNNI), 504 MB de L3 do
-host, 16 GB de RAM, sem swap, sem GPU nem NPU, sem `cpufreq` e sem DMI (sem módulos de RAM); Python 3.13, OpenVINO 2026.5 num
-venv separado (`set backend-python openvino`).
-- **Suíte:** 375 testes passaram, 17 pulados (os de Windows e os que pedem PyTorch). A varredura de todos os comandos
-  na máquina real virou teste de integração e roda no CI (Windows e Linux); contra o código anterior a estas correções, ela
-  acusa 6 falhas.
-- **Todos os comandos:** 95 verificações, nenhuma falha. São os 13 comandos de `api-resources` mais `version`, `help`,
-  `completion` e `explain` de cada recurso, em `table`, `wide` e `json`; cada JSON e cada arquivo gravado (`scan devices`,
-  benchmarks) foram conferidos contra `contract.json`, e os caminhos de erro (comando, dispositivo, opção e formato
-  desconhecidos, `--log` ausente) saíram com código 2 e `{error, hint}`.
-- **Inventário:** `cpu.0` com `base_clock_mhz` 2300, `cache_mb` 504.0, `precisions` fp32, fp16, bf16, int8; backend `openvino`.
-- **Capacidade declarada:** 18,84 TOPS int8 e 9,42 TOPS fp16 (4 núcleos × 2,3 GHz × AMX).
-- **`run benchmark memory`:** 23,6 GB/s de cópia (47,2 GB/s de leitura + escrita), 4 threads, conferido por sha256.
-- **`run benchmark disk`:** 863 MB/s de escrita e 1495 MB/s de leitura sem cache do SO, conferido por sha256.
-- **`run benchmark ai` (OpenVINO na CPU, matriz de 1024 MB):** int8 5,32 TOPS, fp16 3,71 TOPS, banda 48,9 GB/s, int4 9,6 GB/s
-  de pesos; teto de 29,6 tokens/s para 3B, 12,7 para 7B e 6,4 para 14B em int4; score 754, tudo conferido. Entre rodadas o
-  int8 variou de 5,3 a 5,8 TOPS e a banda de 38 a 49 GB/s (VM compartilhada).
+### Fixed
+
+**AI benchmark (`run benchmark ai`, `get capability`)**
+- **Hints name only what can measure the chip:**
+  - a chip with no runtime was told to install "cuda or directml or openvino"; the hint now names only the runtimes that can
+    measure it (an Intel GPU: DirectML or OpenVINO; an NVIDIA card: CUDA or DirectML; an x86 CPU: OpenVINO);
+  - with `--backend`, the hint names only the runtimes asked for;
+  - a GPU that only has Vulkan (bandwidth, no score) gets a hint, in `get devices` too, naming what would give it TOPS and a
+    score;
+  - an NVIDIA card below compute capability 5.0 was told to install a PyTorch that does not run on it; the hint says no PyTorch
+    build measures it through CUDA and points to its other runtimes;
+  - a chip that the installed runtime does not list is told so, instead of being told to install it;
+  - a card that lists a runtime but has no Python that measures gets that runtime's hint (install PyTorch with CUDA, then
+    `set backend-python cuda <python>`).
+- **DirectML measured the wrong GPU on a laptop with two GPUs:** the adapter order in DXGI changes from one process to another,
+  and each GPU came out with the numbers of the other. The adapter is now found by its LUID.
+- **A slow chip no longer hangs the measurement (ADR-0020):** a card that takes 40 s per inference ran for over an hour and was
+  killed with no answer. The script has a deadline: what does not fit is left out with a note, and the answer carries what was
+  measured.
+- **The OpenVINO measurement no longer runs out of memory (ADR-0014):** on a CPU with a large cache (504 MB of L3) it passed
+  13 GB of RAM and the system killed it. Only the sizes that fit the free RAM are measured; when none fits, the chip carries
+  `problem` and `hint` saying how much is missing.
+- **A chip without native int8 failed for no reason (ADR-0017):** it came out `checked: false` with `problem: null`, and so did
+  the whole machine. The precision the chip does not run natively is left out, `check` says which, and the row stays checked;
+  an int8 that ran and was wrong still fails.
+- **`fp16_runs_as` on NVIDIA cards without native fp16:** a card below compute capability 5.3 (Kepler and Maxwell) said `fp16`
+  although the measured number is the fp32 one. It now says `fp32`, as DirectML and OpenVINO do.
+- **`runs_as` of single tests:** an int8 refused by cuBLAS stayed `int8` with no result (now `null`); the bandwidth rows of the
+  NPU said `f16` (now `fp16`); an emulated int8 was listed twice in the `check` of OpenVINO (now one note per test).
+- **Declared TOPS of older NVIDIA cards:**
+  - Kepler (3.x) and Maxwell (5.0, 5.2) cards had none: fp16 counts the fp32 rate and int8 is `null`;
+  - Turing cards without Tensor Cores (GTX 16xx, MX450, MX550, T400 to T2000) were declared at four times their rate; they now
+    count the rate of their cores, and `declared_source` says `without tensor cores`;
+  - a laptop card that powers down a few seconds after being queried lost its declared numbers in `get capability`;
+  - a card whose old driver has no `compute_cap` in `nvidia-smi` came out without `instructions` and `precisions`.
+- **`declared_source` covers every declared number:** when the bandwidth comes from the system RAM (an integrated GPU, an NPU,
+  the CPU), the source says so; it used to be `null` or to mention only the TOPS.
+- **L2 cache below 1 MB in the `check` of CUDA:** it read "twice the 0 MB L2"; it now shows the fraction (`0.5 MB`).
+
+**AI runtimes**
+- **OpenVINO tried to send telemetry when the library probed or measured it (ADR-0023):** every runtime Python the library runs
+  now has `OPENVINO_TELEMETRY_OPTOUT=1`, and the DirectML script calls `disable_telemetry_events()` of ONNX Runtime; a value the
+  environment already sets is kept.
+- **`nvidia-smi` of old drivers (Windows):** drivers older than the DCH ones install it outside `PATH`, and the card came out
+  without the `cuda` backend, without declared bandwidth, without temperature in `get usage` and with the hint to install the
+  driver it already had.
+
+**Memory and disk benchmarks**
+- **`memory`: the block follows the CPU cache (ADR-0016):** a block close to the cache measured the cache, not the RAM, with no
+  warning. Below 8× the largest cache the result carries a note, and the default block grows up to that limit (at most
+  1024 MB, within the free memory). With almost no free RAM the measurement does not start (it used to report 0 GB/s, checked).
+- **`memory`: a `--size-mb` larger than the free memory is refused** before allocating, and the error says how much fits (on
+  Linux it used to send the machine into swap).
+- **`disk`: the write speed was underestimated:** the sha256 was computed inside the timed write (188 MB/s instead of
+  ~395 MB/s on a slow CPU).
+- **`disk`: a folder in memory (tmpfs, ramfs)** carries a note saying it measured the RAM, not a disk. A mount over another one
+  on the same point and the octal escapes of `/proc/mounts` are read correctly.
+- **`disk`: a folder without permission** gave the raw `PermissionError` and exit code 1; it is now the usual folder error
+  (exit code 2).
+- **`--file`:** `memory` and `disk` accepted it and wrote nothing; the path is tested before the work, so a benchmark no longer
+  runs for minutes to fail when writing; an empty `--file=` is no longer ignored; a failure to write names the file.
+- **`--size-mb` and `--seconds` with a wrong value:** `--size-mb -5` said `invalid --size-mb: True`. A negative number is read
+  as the value, and the message shows what was typed or says the value is missing.
+- **Help of `run benchmark`:** it lists the options of each benchmark (`--size-mb` was shown for `disk` only).
+
+**Inventory**
+- **Windows without WMI/CIM (a sandbox) and the NPU through DXCore:** when every CIM query comes back empty, the warning is
+  `cim` instead of only `cim.disks`, and the GPUs keep the memory read from the registry and their PCIe link. DXCore reads the
+  PCI model and the dedicated and shared memory (`shared_memory: true` on the NPU), and the plugins recognise the vendor by the
+  PCI model or the name when `vendor` is missing.
+- **Integrated GPU on Linux without a runtime (ADR-0022):** it came out as a dedicated GPU, without the RAM bandwidth in
+  `get capability`. A GPU right on the PCI root bus, with no memory of its own, is now `shared_memory`, as on Windows (not in a
+  virtual machine, where dedicated cards sit on the virtual bus).
+- **`shared_memory` of the CPU changed when OpenVINO was installed:** a runtime no longer changes it, and `explain devices` says
+  the field belongs to GPUs and NPUs.
+- **Server CPU in a virtual machine (Linux):** without `cpufreq`, `base_clock_mhz` was `null`, and with it the declared TOPS of
+  the CPU. It now comes from `cpufreq`, else from the `@ N GHz` of the name, else (inside a hypervisor only) from
+  `/proc/cpuinfo`.
+- **Declared RAM bandwidth on Linux without root:** the memory modules came only from `dmidecode`, which needs root. They now
+  come from the DMI table that udev already makes readable to everyone.
+- **`precisions` lists `fp16`** on a CPU with `avx512_fp16`.
+- **PCIe of a chip without a link (Linux):** an integrated GPU came out with `max_pcie_lane_count: 255`; a width that is not
+  real is `null`.
+- **Description of `max_pcie_lane_count`:** it is the most the chip supports, not the width of the link; `explain` says so and
+  points to `pcie_lane_count` in `get usage`.
+
+**Runs and usage**
+- **Run time with `sensors`:** reading the temperatures takes seconds on Windows, and that time went into `elapsed_s` (a 0.9 s
+  run came out as 5.7 s).
+- **`problem` of a command that exited with an error:** it showed only the last output, or nothing. The message starts with
+  `exit code N`, followed by the end of the output.
+- **`logs run --follow` of a lost run:** it waited forever. It now prints what there is and ends with an error (`run lost`,
+  exit code 2). A run is `lost` only when neither the watcher nor the child is alive, and `--follow` reads only the events of
+  the run it follows and prints its JSON in ASCII, like the rest of the console.
+
+**Console**
+- **`--output=<format>`** is accepted like `--output <format>`, as `--option=value` already was for the other options.
+- **Paths with `~` and relative paths:** `--folder '~/x'` gave `folder not found`, and the two `set` commands wrote a relative
+  path that only worked from that folder. `--folder`, `--file`, `--log` and the two `set` commands accept `~` and use and write
+  the absolute path.
+- **An unknown option on a command with no options of its own** said "accepts: none"; the hint lists the options of the command
+  and reminds `-o` and `--no-headers`.
+- **Values with several lines no longer break the tables:** the lines are joined with ` | `; `-o json` keeps the text as it is.
+- **`explain`:** `explain benchmark` described `device`, `checked` and `check` with the text of the AI benchmark; `explain
+  devices` did not describe the rest of `scan devices` (`schema`, `os`, `memory`, `disks`, `audio`, `warnings`);
+  `explain runs` mixed the fields of `logs run` with those of `get runs`; `explain backend-python` and `explain python-search`
+  showed no field.
+- **`set backend-python` with extra words:** a path with a space and no quotes said `missing backend or python`; extra words
+  have their own error, and the hint asks for quotes.
+- **`completion` without the shell** said `unsupported shell: `; it now says `missing shell`.
+
+**Package**
+- **Third-party notices:** `udevadm`, the Windows power and process components and the build and CI tools were missing.
 
 ## [0.3.1] - 2026-12-13
 
-### Adicionado
-- **Plugin do Claude Code:** o repositório é um marketplace (`.claude-plugin/marketplace.json`); `/plugin marketplace add
-  assisjrs/hw-ai-probe` e `/plugin install hw-ai-probe@hw-ai-probe` instalam a skill. Ela passa a morar em
-  `plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md`, onde o `gh skill install` e o `npx skills add` também a acham.
-- **README na página do PyPI:** selos do PyPI e do CI e a instalação como plugin do Claude Code (o pacote não muda).
+### Added
+- **Claude Code plugin:** the repository is a marketplace (`.claude-plugin/marketplace.json`); `/plugin marketplace add
+  assisjrs/hw-ai-probe` and `/plugin install hw-ai-probe@hw-ai-probe` install the skill. It now lives in
+  `plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md`, where `gh skill install` and `npx skills add` find it too.
+- **README on the PyPI page:** PyPI and CI badges and the installation as a Claude Code plugin (the package does not change).
 
 ## [0.3.0] - 2026-12-13
 
-### Adicionado
-- **`get skill [--file <caminho>]`:** a skill para agentes vai no pacote; o comando mostra o texto (em `-o json`: `name`,
-  `description`, `content`) ou grava onde você mandar, sem rede. No repositório, a skill fica em `skills/hw-ai-probe/SKILL.md`,
-  o padrão Agent Skills, para `gh skill install` e `npx skills add` copiarem só ela.
-- **`Console.command(..., text=)`:** um comando que devolve um documento declara o campo de texto, que a tabela imprime como está.
+### Added
+- **`get skill [--file <path>]`:** the skill for agents ships in the package; the command shows the text (in `-o json`: `name`,
+  `description`, `content`) or writes it where you say, with no network. In the repository, the skill is in
+  `skills/hw-ai-probe/SKILL.md`, the Agent Skills layout, so that `gh skill install` and `npx skills add` copy only it.
+- **`Console.command(..., text=)`:** a command that returns a document declares the text field, which the table prints as it is.
 
-### Mudado
-- **API Python em inglês:** todo o código passa a inglês — pacotes, módulos, funções, classes, constantes, parâmetros,
-  comentários e docstrings. Os principais: `hw_ai_probe.inventory` (`collect()` no lugar de `levantar()`), `commands`,
+### Changed
+- **Python API in English:** all the code moves to English: packages, modules, functions, classes, constants, parameters,
+  comments and docstrings. The main ones: `hw_ai_probe.inventory` (`collect()` in place of `levantar()`), `commands`,
   `contract` (`validate()`), `power`, `ai` (`measure()`), `measurements` (`now()`, `from_local()`, `load()`, `write()`,
   `register()`), `processes` (`parents_of()`), `sentinel` (`Run`, `watch_process()`, `events()`, `health()`), `usage`,
-  `gpu_usage` (`read_now()`, `read_devices()`), `console` (`Console.command()`, `Console.run()`, `Error`). O parâmetro
-  `inventario=` de `usage.read` passa a `inventory=`. O arquivo do contrato passa a `contract.json`, e as saídas
-  `python: uso_gpu.*` do contrato, a `python: gpu_usage.read_now()` e `read_devices()`.
+  `gpu_usage` (`read_now()`, `read_devices()`), `console` (`Console.command()`, `Console.run()`, `Error`). The `inventario=`
+  parameter of `usage.read` becomes `inventory=`. The contract file becomes `contract.json`, and the `python: uso_gpu.*` outputs
+  of the contract become `python: gpu_usage.read_now()` and `read_devices()`.
 
-### Corrigido
-- **Saída redirecionada no Windows:** com a saída num arquivo ou em outro programa, o Python escrevia em cp1252: o JSON saía
-  com bytes que não são UTF-8 e o `explain` travava no caractere `→`. O JSON sai em ASCII (acentos como `\u00e9`) e o texto
-  redirecionado, em UTF-8.
-- **CPU sem o NumPy:** FMA, F16C e BMI2 vêm do `cpuid` (folhas 1 e 7); sem o NumPy faltavam, e o fp16 declarado da CPU caía
-  pela metade (ADR-0009).
-- **Classe de erro `timeout` por engano:** uma saída com "passed" seguido de número ("checks passed 10/12") era
-  classificada como `timeout`.
-- **`explain` incompleto:** `explain runs` não explicava `pid`, `pid_started_at` e `heartbeat_max_s` dos eventos; `explain health`,
-  os campos das execuções dentro de `problems`; `explain benchmark`, os campos de `result` (memória e disco), da referência e
-  da máquina (`best_score`, `total_score` e os totais de TOPS).
-- **Avisos de terceiros:** faltava o backend `metal` (o `system_profiler` do macOS).
+### Fixed
+- **Redirected output on Windows:** with the output going to a file or to another program, Python wrote in cp1252: the JSON came
+  out with bytes that are not UTF-8, and `explain` stopped at the `→` character. The JSON comes out in ASCII (accents as
+  `é`) and the redirected text in UTF-8.
+- **CPU without NumPy:** FMA, F16C and BMI2 come from `cpuid` (leaves 1 and 7); without NumPy they were missing, and the declared
+  fp16 of the CPU fell by half (ADR-0009).
+- **`timeout` error class by mistake:** an output with "passed" followed by a number ("checks passed 10/12") was classified as
+  `timeout`.
+- **Incomplete `explain`:** `explain runs` did not explain `pid`, `pid_started_at` and `heartbeat_max_s` of the events;
+  `explain health`, the fields of the runs inside `problems`; `explain benchmark`, the fields of `result` (memory and disk), of
+  the reference and of the machine (`best_score`, `total_score` and the TOPS totals).
+- **Third-party notices:** the `metal` backend was missing (the `system_profiler` of macOS).
 
-## [0.2.0] - 2026-12-13
+## 0.2.0 - 2026-12-13
 
-Esta versão aprofunda a capacidade de IA: novos formatos de teste, medidas mais estáveis, a expectativa de tokens por segundo de
-um LLM e um retrato mais fiel da CPU. A fórmula do score mudou: os scores de chips com mais de 8 GB não se comparam com os da
-0.1.0.
+This version deepens the AI capability: new test shapes, steadier measurements, the expected tokens per second of an LLM and a
+more faithful picture of the CPU. The score formula changed: the scores of chips with more than 8 GB do not compare with those
+of 0.1.0.
 
-### Adicionado
-- **Atenção de transformer no benchmark de IA:** mede a atenção (32 cabeças, 512 tokens) em fp16, a peça central dos LLMs.
-- **Geração de LLM com pesos int4:** mede quantos GB/s de pesos comprimidos cada chip lê, fora do score; só conta quando o
-  modelo compilado mostra os pesos em int4 (ADR-0010).
-- **fp16 com acumulação em fp16 pela CUDA:** a matmul em fp16 é medida também acumulando em fp16, o modo que o declarado das
-  placas de consumo supõe; aparece nos testes, fora do número do chip, que é o da acumulação em fp32 (ADR-0006).
-- **Opções da linha de comando:** `--version`, `--help` depois de qualquer comando, `--opcao=valor`, e uma opção desconhecida
-  passa a ser erro (código 2) com a lista das aceitas.
-- **Autocompletar** para os dois nomes, `hw-ai-probe` e `hw`; `__version__` no pacote.
-- **Autoria:** nome no LICENSE e em `authors`/`maintainers` do `pyproject.toml` (sem e-mail), como nos projetos abertos.
-- **Publicação pela Release do GitHub:** a versão do pacote vem da etiqueta da release; pré-lançamento vai para o TestPyPI
-  (desligada até o repositório ser público).
-- **Fonte de energia na medida de IA:** `power_source` diz se a máquina estava na tomada ou na bateria; na bateria, o comando
-  avisa que os números podem sair 30–60% menores.
-- **Teto de tokens por segundo:** `llm_3b_int4_tok_s` a `llm_70b_int4_tok_s` por chip, pela banda medida; `null` quando o
-  modelo não cabe na memória do chip (com 1 GB de folga para o contexto, as ativações e o runtime).
-- **TOPS somados da máquina:** `total_int8_tops`, `total_fp16_tops` e os declarados.
-- **CPU híbrida:** núcleos de desempenho e eficientes no inventário; o maior cache do processador (`cache_mb`).
-- **Instruções da CPU pelo `cpuid`:** o AVX-VNNI aparece no Windows; AVX-512 e AMX só contam se o sistema os habilitou, o
-  que a lib lê pela API do Windows (ADR-0009).
-- **Aviso no `get usage`:** quando os contadores do Windows não respondem, a saída de erro diz por quê.
-- **Suporte oficial escrito:** Windows x64 primeiro, Linux depois, Python 3.10 ou mais novo (ADR-0011).
+### Added
+- **Transformer attention in the AI benchmark:** it measures attention (32 heads, 512 tokens) in fp16, the central piece of LLMs.
+- **LLM generation with int4 weights:** it measures how many GB/s of compressed weights each chip reads, outside the score; it
+  only counts when the compiled model shows the weights in int4 (ADR-0010).
+- **fp16 with fp16 accumulation through CUDA:** the fp16 matmul is also measured accumulating in fp16, the mode the declared
+  number of consumer cards assumes; it appears in the tests, outside the number of the chip, which is the one with fp32
+  accumulation (ADR-0006).
+- **Command line options:** `--version`, `--help` after any command, `--option=value`, and an unknown option becomes an error
+  (exit code 2) with the list of the accepted ones.
+- **Tab completion** for both names, `hw-ai-probe` and `hw`; `__version__` in the package.
+- **Authorship:** the name in LICENSE and in `authors`/`maintainers` of `pyproject.toml` (no e-mail), as in open projects.
+- **Publishing through the GitHub Release:** the package version comes from the release tag; a pre-release goes to TestPyPI
+  (off until the repository is public).
+- **Power source in the AI measurement:** `power_source` says whether the machine was on the outlet or on battery; on battery,
+  the command warns that the numbers can come out 30–60% lower.
+- **Tokens per second ceiling:** `llm_3b_int4_tok_s` to `llm_70b_int4_tok_s` per chip, from the measured bandwidth; `null` when
+  the model does not fit the memory of the chip (with 1 GB to spare for the context, the activations and the runtime).
+- **Summed TOPS of the machine:** `total_int8_tops`, `total_fp16_tops` and the declared ones.
+- **Hybrid CPU:** performance and efficient cores in the inventory; the largest cache of the processor (`cache_mb`).
+- **CPU instructions through `cpuid`:** AVX-VNNI appears on Windows; AVX-512 and AMX only count if the system enabled them,
+  which the library reads through the Windows API (ADR-0009).
+- **Warning in `get usage`:** when the Windows counters do not answer, the error output says why.
+- **Official support in writing:** Windows x64 first, Linux next, Python 3.10 or newer (ADR-0011).
 
-### Mudado
-- **Nome:** a lib se chamava elo-hardware e passa a ser **hw-ai-probe**: o pacote, o import (`hw_ai_probe`), os comandos
-  (`hw-ai-probe` e o apelido `hw`), a pasta de configuração (`~/.hw-ai-probe`), as variáveis (`HW_AI_PROBE_*`) e os esquemas
-  (`hw-ai-probe/inventory/v3`, `hw-ai-probe/measurements/v2`).
-- **Score de IA:** a memória soma um ponto a cada vez que dobra acima de 8 GB, no lugar do teto de 32 GB (ADR-0008). Todos os
-  scores de chips com mais de 8 GB mudam.
-- **Soma da máquina por domínio de memória:** CPU, GPU integrada e NPU dividem a RAM, então da soma entra o melhor deles,
-  mais cada placa dedicada (ADR-0008).
-- **Banda de memória:** medida em vários tamanhos acima do dobro do cache; vale o melhor (ADR-0007).
-- **Vazão de cada teste:** a mediana de três janelas no mesmo tempo total (ADR-0006).
-- **Página do `cpuid`:** nasce gravável e vira só leitura e execução antes de rodar (W^X), o que evita alarme de antivírus e
-  de políticas corporativas.
+### Changed
+- **Name:** the library was called elo-hardware and becomes **hw-ai-probe**: the package, the import (`hw_ai_probe`), the
+  commands (`hw-ai-probe` and the `hw` alias), the configuration folder (`~/.hw-ai-probe`), the variables (`HW_AI_PROBE_*`) and
+  the schemas (`hw-ai-probe/inventory/v3`, `hw-ai-probe/measurements/v2`).
+- **AI score:** the memory adds one point each time it doubles above 8 GB, in place of the 32 GB ceiling (ADR-0008). All the
+  scores of chips with more than 8 GB change.
+- **Machine sum per memory domain:** CPU, integrated GPU and NPU share the RAM, so the sum takes the best of them, plus each
+  dedicated card (ADR-0008).
+- **Memory bandwidth:** measured at several sizes above twice the cache; the best one counts (ADR-0007).
+- **Throughput of each test:** the median of three windows in the same total time (ADR-0006).
+- **`cpuid` page:** it is born writable and becomes read-and-execute only before running (W^X), which avoids alarms from
+  antivirus and corporate policies.
 
-### Corrigido
-- **Fonte de energia no Linux:** reconhece também as fontes USB_DCP, USB_CDP, USB_ACA e USB_PD_PPS, ignora entradas de periféricos
-  (`scope` igual a `Device`: mouse, base, controle) e, numa máquina sem bateria própria (um desktop), diz `ac` em vez de `battery`.
-- **Árvore de processos sem `/proc`** (macOS): devolve vazio em vez de falhar.
-- **`logs run`** de uma execução que terminou bem violava o contrato (o campo `status` do evento de fim).
-- **PyTorch no mesmo ambiente da lib** não era achado, e a busca nos ambientes esquecia o `torch` quando o OpenVINO era
-  procurado antes: a CUDA ficava sem medida.
-- **Inventário coletado duas vezes** no `get capability` e no `run benchmark ai <id>`.
-- **Atenção na NPU:** era reprovada por uma soma da conferência que dava infinito; a conferência soma um eixo por vez e a atenção
-  passa a contar (ADR-0006).
-- **int8 pela CUDA:** a matriz B ia em ordem de linha e a medida caía num caminho lento da biblioteca de matrizes; com o
-  layout certo, uma RTX de notebook passa de ~22 para ~80 TOPS (ADR-0006).
-- **Cache do processador:** a estrutura do Windows era lida com o alinhamento errado e dava 4 MB no lugar de 24.
-- **Medida pela CUDA:** o resultado se perdia no fim da medida.
-- **Banda da placa pela CUDA:** os tamanhos não dependem mais do cache da CPU.
-- **Liberação de memória:** os testes de banda e de int4 liberam o modelo também quando falham no meio.
-- **Núcleos de baixo consumo no Linux:** passam a contar como eficientes.
+### Fixed
+- **Power source on Linux:** it also recognises the USB_DCP, USB_CDP, USB_ACA and USB_PD_PPS sources, ignores entries of
+  peripherals (`scope` equal to `Device`: mouse, dock, controller) and, on a machine with no battery of its own (a desktop),
+  says `ac` instead of `battery`.
+- **Process tree without `/proc`** (macOS): it returns empty instead of failing.
+- **`logs run`** of a run that ended well broke the contract (the `status` field of the end event).
+- **PyTorch in the same environment as the library** was not found, and the search in the environments forgot `torch` when
+  OpenVINO was looked for first: CUDA was left without a measurement.
+- **Inventory collected twice** in `get capability` and in `run benchmark ai <id>`.
+- **Attention on the NPU:** it failed because of a sum in the check that gave infinity; the check sums one axis at a time and
+  the attention now counts (ADR-0006).
+- **int8 through CUDA:** the B matrix went in row order and the measurement fell into a slow path of the matrix library; with
+  the right layout, a laptop RTX goes from ~22 to ~80 TOPS (ADR-0006).
+- **Processor cache:** the Windows structure was read with the wrong alignment and gave 4 MB instead of 24.
+- **Measurement through CUDA:** the result was lost at the end of the measurement.
+- **Card bandwidth through CUDA:** the sizes no longer depend on the cache of the CPU.
+- **Memory release:** the bandwidth and int4 tests release the model also when they fail halfway.
+- **Low-power cores on Linux:** they now count as efficient.
 
-## [0.1.0] - 2026-12-12
+## 0.1.0 - 2026-12-12
 
-Primeira versão: inventário, uso ao vivo, benchmarks conferidos e capacidade de IA, com console em inglês e saída em JSON
-validada por contrato.
+First version: inventory, live usage, checked benchmarks and AI capability, with an English console and JSON output validated
+by a contract.
 
-### Adicionado
-- **Inventário agnóstico de marca:** CPU, memória, discos, GPUs e NPUs como `tipo.número`, com os runtimes de IA que podem usar
-  cada dispositivo e o que instalar quando nenhum pode (ADR-0004); no Windows pelo CIM, pelo registro, pelo DXGI e pelo DXCore,
-  no Linux por `/proc` e `/sys`; avisos quando uma fonte falha.
-- **Uso ao vivo (`get usage`):** memória, CPU, cada GPU e NPU, temperatura, clock e o link PCIe atual.
-- **Benchmarks de memória e disco** só com a biblioteca padrão, conferidos por sha256.
-- **Capacidade de IA (`get capability`, `run benchmark ai`):** TOPS declarados e medidos em int8 e fp16 por todos os runtimes
-  de cada chip, banda de memória, latência e o score do chip e da máquina (ADR-0006).
-- **Sentinela de execuções:** início, sinais de vida, fim e erro em JSONL; execuções travadas e perdidas.
-- **Plugins de runtime** (CUDA, OpenVINO, DirectML, Vulkan, ROCm, Metal) em processo isolado (ADR-0002).
-- **Contrato das saídas** com nomes e unidades iguais em todos os comandos (ADR-0005).
-- **Console `<verbo> <recurso>`** com `api-resources`, `explain`, `completion` e saída em tabela ou JSON.
+### Added
+- **Brand-agnostic inventory:** CPU, memory, disks, GPUs and NPUs as `type.number`, with the AI runtimes that can use each
+  device and what to install when none can (ADR-0004); on Windows through CIM, the registry, DXGI and DXCore, on Linux through
+  `/proc` and `/sys`; warnings when a source fails.
+- **Live usage (`get usage`):** memory, CPU, each GPU and NPU, temperature, clock and the current PCIe link.
+- **Memory and disk benchmarks** with the standard library only, checked by sha256.
+- **AI capability (`get capability`, `run benchmark ai`):** declared and measured TOPS in int8 and fp16 through all the runtimes
+  of each chip, memory bandwidth, latency and the score of the chip and of the machine (ADR-0006).
+- **Run sentinel:** start, heartbeats, end and error in JSONL; stalled and lost runs.
+- **Runtime plugins** (CUDA, OpenVINO, DirectML, Vulkan, ROCm, Metal) in an isolated process (ADR-0002).
+- **Output contract** with the same names and units in every command (ADR-0005).
+- **`<verb> <resource>` console** with `api-resources`, `explain`, `completion` and output as a table or JSON.
 
+[Unreleased]: https://github.com/assisjrs/hw-ai-probe/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/assisjrs/hw-ai-probe/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/assisjrs/hw-ai-probe/releases/tag/v0.3.0

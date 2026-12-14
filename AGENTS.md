@@ -22,8 +22,10 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
     measured evidence and where it lives in the code. A new decision is a new ADR from `0000-modelo.md`, added to the index; an
     accepted ADR is not rewritten: a change is a new ADR that supersedes it ("Substituído por ADR-NNNN").
   - *CHANGELOG.md* (Keep a Changelog format) lists what changed for whoever uses the library, per version:
-    Adicionado, Mudado, Corrigido, Removido. Add the entry under "Não lançado" in the same change. Keep the text concise,
-    focused on the user of the library, with only the detail that matters to them.
+    Added, Changed, Fixed, Removed. Add the entry under "Unreleased" in the same change. Keep the text concise, focused on the
+    user of the library, with only the detail that matters to them: the symptom and what happens now, not the investigation.
+    A fix that changes what a caller receives (an exit code, a value, a column) goes under Changed; inside Fixed, the entries
+    are grouped by area.
   - *Commit messages* describe the change technically. The `Co-Authored-By` trailer is allowed (tool attribution,
     not conversation).
   - None of them exposes conversations (with people, assistants or tools: who asked, who reviewed, quotes) or personal data,
@@ -34,10 +36,11 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   - *ADR numbering:* the next free number, never reused; `0000` is the template. *CHANGELOG scope:* what a user of the library
     notices (features, behaviour, output fields, fixes, removals); tests, CI and internal refactors stay out, and the hardware
     something was tested on goes to `docs/reference-machines/`, not to the CHANGELOG. *Release:* rename
-    "Não lançado" to `[X.Y.Z] - AAAA-MM-DD`, open a new empty "Não lançado", and publish a GitHub Release whose tag is
-    `vX.Y.Z` (a pre-release with `vX.Y.ZrcN` is a TestPyPI rehearsal) and whose notes are that CHANGELOG section. The version comes
-    from the tag: `.github/workflows/publish.yml` writes it into `VERSION` before building, so nobody edits the number by hand.
-    It publishes only when the repository variable `PUBLISH_PYPI` is `true` and the suite passes.
+    "Unreleased" to `[X.Y.Z] - YYYY-MM-DD`, open a new empty "Unreleased", update the links at the end of the file, and
+    publish a GitHub Release whose tag is `vX.Y.Z` (a pre-release with `vX.Y.ZrcN` is a TestPyPI rehearsal) and whose notes are
+    that CHANGELOG section. The version comes from the tag: `.github/workflows/publish.yml` writes it into `VERSION` before
+    building, so nobody edits the number by hand. It publishes only when the repository variable `PUBLISH_PYPI` is `true` and
+    the suite passes.
   - `tests/guards/test_adrs.py` checks only what something else relies on (unique numbers, title, status, date, index,
     references); the sections follow `0000-modelo.md`. The content rules above (no conversation, no personal data) have no
     test: the agent checks them before each commit (see Privacy and safety).
@@ -123,7 +126,7 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
 - **Language.** The code is in English: module, function, class and variable names, comments, docstrings, and everything a
   user or a machine sees (commands, help, errors, hints, JSON keys and values, package metadata). The project is moving to
   English as its first language, gradually: new documents for people are written in English (`docs/reference-machines/`); the
-  ones still in Portuguese (README.md, the ADRs, CHANGELOG.md) stay in Portuguese until each one is moved over.
+  ones still in Portuguese (README.md, the ADRs) stay in Portuguese until each one is moved over.
 - **Console style:** see "Command style" below; new commands follow it exactly.
 - **Three attempts.** When a fix does not work, try at most three times; then choose the best working option, move on and
   report what was left.
@@ -207,7 +210,7 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
 3. Write the code; run the test; run the whole suite.
 4. Update README.md (both parts) and the skill if behaviour or commands changed (`explain` text too): edit
    `hw_ai_probe/agent_skill.md` and copy it over `plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md` (a guard checks they are equal).
-5. Add the change to CHANGELOG.md ("Não lançado"); if it is an architectural decision, write the ADR (or the ADR that
+5. Add the change to CHANGELOG.md ("Unreleased"); if it is an architectural decision, write the ADR (or the ADR that
    supersedes the old one) and point to it from the code.
 6. Commit with a message that says what changed and why, after reading the test results.
 

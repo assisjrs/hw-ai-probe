@@ -15,6 +15,7 @@ not something the library computes.
 | [i7-6500U · GeForce 930M · HD Graphics 520](i7-6500u-930m-hd-520-ubuntu-26-04.md) | low-end (2016 laptop) | Ubuntu 26.04 | CPU, NVIDIA Maxwell GPU, Intel integrated GPU | 2026-12-14 |
 | [Core Ultra 7 155H · GeForce RTX 4060 Laptop · Arc Graphics](core-ultra-7-155h-rtx-4060-laptop-arc-windows-11.md) | mid-high (2024 laptop) | Windows 11 | hybrid CPU, NVIDIA Ada GPU, Intel integrated GPU, Intel NPU | 2026-12-14 |
 | [i7-11390H · GeForce MX450 · Iris Xe](i7-11390h-mx450-iris-xe-windows-11.md) | lower middle (2021 thin laptop) | Windows 11 | CPU with AVX-512 VNNI, NVIDIA Turing GPU without tensor cores, Intel integrated GPU | 2026-12-14 |
+| [Xeon (family 6, model 173) · cloud virtual machine](xeon-family-6-model-173-cloud-vm-linux.md) | server CPU in a virtual machine (no GPU) | Linux | CPU with AMX and AVX-512 FP16 | 2026-12-13 |
 
 ## Adding or updating a machine
 
