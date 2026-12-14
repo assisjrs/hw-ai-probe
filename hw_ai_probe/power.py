@@ -85,7 +85,7 @@ def profile(system=None):
     """the power profile now: (name, where it was read) or None (unknown). Windows: only the power plan; the power mode of Windows 11
     (an overlay on the plan, set by the slider) is not read, so 'balanced' can hide a slider on best performance or on efficiency"""
     if (system or os.name) == 'nt': return from_windows_scheme(windows_scheme())
-    return linux_profile() if os.path.isdir('/sys') else None
+    return linux_profile()                           # None where the files do not exist (no /sys: macOS and others)
 
 
 def source():

@@ -164,15 +164,17 @@ def test_a_failed_directml_measurement_says_what_to_do(monkeypatch):
 def test_a_slow_directml_run_is_itself_the_measure(monkeypatch):
     """one matmul 4096 takes ~6 s on a 2013 integrated GPU: a checking run longer than SLOW_RUN_FACTOR times the test time is the
     measure, without the time windows that would repeat it (ADR-0020)"""
-    import time
+    from test_ai import _fake_clock
     mod = _script(monkeypatch)
     def never(*a): raise AssertionError('repeated a run that was already slower than the whole test')
     monkeypatch.setattr(mod, '_throughput', never); monkeypatch.setattr(mod, '_latency_ms', never)
     out, best, notes = {'tests': []}, {'fp16': None, 'int8': None}, []
-    run = lambda: time.sleep(0.05)
+    advance = _fake_clock(monkeypatch, mod)
+    run = lambda: advance(0.05)
     mod._test('matmul 4096', 'fp16', 'fp32', out, best, notes, lambda: (run, 'ref'), lambda y, ref: (True, 0.0, 'ok'), 1e10, 0.001)
     t = out['tests'][0]
-    assert t['checked'] and 0 < t['throughput_tops'] <= 0.2 and t['latency_ms'] >= 50 and any('timed by that run' in n for n in notes)
+    assert t['checked'] and t['throughput_tops'] == 0.2 and abs(t['latency_ms'] - 50) < 0.01      # numpy is a fake here: no approx
+    assert any('timed by that run' in n for n in notes)
 
 
 def test_past_its_time_limit_the_directml_script_starts_no_test(monkeypatch):

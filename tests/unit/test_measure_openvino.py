@@ -145,22 +145,22 @@ def test_a_run_slower_than_the_test_is_itself_the_measure(mod, monkeypatch):
     """on a discrete card through OpenVINO one inference of matmul 4096 took 40 s: the time windows (a warm-up round and one round
     per window, 4 requests each) took 643 s for one test, and the whole measure passed an hour and was killed with no answer. A run
     that already took longer than the whole test is the measure: no windows, no second compile for the latency (ADR-0020)"""
-    import time
+    from test_ai import _fake_clock
     np = pytest.importorskip('numpy')
     monkeypatch.setattr(mod, 'FORMATS', (('matmul 8', ('mm', 8, 8, 8)),)); monkeypatch.setattr(mod, 'FP16_ONLY', ('mm',))
     monkeypatch.setattr(mod, '_model', lambda A, W, compute, axes, int8: A @ W)
     monkeypatch.setattr(mod, 'ov', types.SimpleNamespace())             # no AsyncInferQueue: the time windows must not run
-    runs, compiled = [], []
+    runs, compiled, advance = [], [], _fake_clock(monkeypatch, mod)
     class Slow(_Compiled):
         def __init__(self, y): super().__init__(None); self.y = y
         def create_infer_request(self):
-            def infer(inputs): runs.append(1); time.sleep(0.1); return [self.y.max(1), self.y.sum(1)]
+            def infer(inputs): runs.append(1); advance(0.1); return [self.y.max(1), self.y.sum(1)]
             return types.SimpleNamespace(infer=infer)
     core = types.SimpleNamespace(compile_model=lambda model, dev, config: compiled.append(config) or Slow(model))
     out = {'checked': {}, 'check': []}
     mod._compute(core, 'GPU.1', np.random.default_rng(0), 0.01, out)
     t = out['tests'][0]
-    assert t['checked'] and len(runs) == 1 and len(compiled) == 1 and t['latency_ms'] >= 100
+    assert t['checked'] and len(runs) == 1 and len(compiled) == 1 and t['latency_ms'] == pytest.approx(100, abs=0.01)
     assert 'fp16 matmul 8: one run took' in out['check'][0] and 'timed by that run' in out['check'][0]
 
 

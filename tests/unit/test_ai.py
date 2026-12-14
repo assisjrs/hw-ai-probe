@@ -624,6 +624,15 @@ def _measure_script(monkeypatch, name, fakes):
     return mod
 
 
+def _fake_clock(monkeypatch, mod):
+    """the script's clock moves only when the returned advance(seconds) is called: Windows' time.sleep(0.1) can end before 0.1 s of
+    perf_counter (99.885 ms on a CI runner), and a test of 'a run of 100 ms' then failed by chance"""
+    import time
+    now = [time.perf_counter()]
+    monkeypatch.setattr(mod, 'time', types.SimpleNamespace(perf_counter=lambda: now[0]))
+    return lambda seconds: now.__setitem__(0, now[0] + seconds)
+
+
 def test_the_measurement_scripts_pass_the_same_device_to_every_step(monkeypatch):
     """a reassignment in main once swapped the card index for a list, and the whole CUDA measurement was lost at the end: each step
     receives the device that came in"""
@@ -801,13 +810,14 @@ def test_cuda_a_run_slower_than_the_test_is_the_measure_and_past_the_limit_nothi
     ns = types.SimpleNamespace
     torch = {'cuda': ns(synchronize=lambda: None, empty_cache=lambda: None), 'nn': ns(functional=ns())}
     mod = _measure_script(monkeypatch, '_measure_cuda.py', {'torch': torch, 'torch.nn': torch['nn'], 'torch.nn.functional': ns()})
-    runs = []
-    def slow(a, b): runs.append(1); time.sleep(0.1); return 0
+    runs, advance = [], _fake_clock(monkeypatch, mod)
+    def slow(a, b): runs.append(1); advance(0.1); return 0
     out, best, notes = {'tests': []}, {'fp16': None, 'int8': None}, []
     mod._test('slow', 'fp16', out, best, notes, lambda: (1, 2), slow, 10 ** 9, lambda c, a, b: (True, 0.0, 'ok'), 0.01)
     t = out['tests'][0]
-    assert t['checked'] and len(runs) == 1 and t['latency_ms'] >= 100 and any('one run took' in n and 'timed by that run' in n for n in notes)
-    monkeypatch.setattr(mod, 'DEADLINE', time.perf_counter() - 1); monkeypatch.setattr(mod, 'BUDGET_S', 450)
+    assert t['checked'] and len(runs) == 1 and t['latency_ms'] == pytest.approx(100, abs=0.01)
+    assert any('one run took' in n and 'timed by that run' in n for n in notes)
+    monkeypatch.setattr(mod, 'DEADLINE', mod.time.perf_counter() - 1); monkeypatch.setattr(mod, 'BUDGET_S', 450)
     mod._test('late', 'fp16', out, best, notes, lambda: pytest.fail('nothing may start past the limit'), slow, 1, lambda c, a, b: (True, 0.0, 'ok'), 0.01)
     assert len(out['tests']) == 1 and notes[-1] == 'fp16 late: left out (the measure reached its 450 s limit)'
 
