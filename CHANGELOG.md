@@ -12,6 +12,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **`explain devices` sem o resto do `scan devices`:** descrevia cada device, mas não `schema`, `os`, `memory` (e os módulos), `disks`,
+  `audio`, os campos de `warnings` nem a resposta do `scan devices --file`. Agora descreve todos, e o teste que confere o explain
+  contra o contrato passa a cobrir o inventário inteiro.
 - **Comando depois de `--` ignorado:** a linha de uso anunciava `[-- command...]`, mas nenhum comando roda um, e `get devices -- ls`
   listava os devices e descartava o `ls` sem aviso. Agora só um comando que roda outro aceita o `--`; os demais dão erro, e a linha
   de uso só mostra `[-- command...]` quando algum comando o aceita.

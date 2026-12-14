@@ -85,18 +85,21 @@ def test_explain_fields_exist_in_the_contract():
     con = main.console()
     for resource, output in (('devices', 'get devices'), ('usage', 'get usage'), ('benchmark', 'run benchmark memory'), ('runs', 'get runs'),
                            ('health', 'get health'), ('config', 'get config')):
-        combined = {'benchmark': ('run benchmark disk', 'run benchmark ai'), 'runs': ('logs run',)}.get(resource, ())   # explain joins the commands of the resource
+        combined = {'benchmark': ('run benchmark disk', 'run benchmark ai'), 'runs': ('logs run',),
+                    'devices': ('inventory', 'scan devices --file')}.get(resource, ())   # explain joins the commands of the resource
         fields = contract.fields(output).union(*(contract.fields(j) for j in combined))
-        leftover = set(con.explain(resource)['fields']) - fields - {'warnings'}       # warnings: from the inventory (scan devices)
+        leftover = set(con.explain(resource)['fields']) - fields
         assert not leftover, (resource, leftover)
 
 
 def test_every_output_field_has_an_explain_entry():
-    """explain usage once showed up without 'name': every contract field of an output has its own line in explain"""
+    """explain usage once showed up without 'name', and explain devices without what scan devices returns (os, memory, disks,
+    audio…): every contract field of an output has its own line in explain"""
     from hw_ai_probe import __main__ as main
     con = main.console()
-    for resource, outputs in (('devices', ('get devices',)), ('usage', ('get usage',)), ('capability', ('get capability',)),
-                            ('runs', ('get runs', 'logs run')), ('health', ('get health',)), ('config', ('get config',)), ('skill', ('get skill',)),
+    for resource, outputs in (('devices', ('get devices', 'inventory', 'scan devices --file')), ('usage', ('get usage',)),
+                            ('capability', ('get capability',)), ('runs', ('get runs', 'logs run')), ('health', ('get health',)), ('config', ('get config',)), ('skill', ('get skill',)),
                             ('benchmark', ('run benchmark memory', 'run benchmark disk', 'run benchmark ai'))):
         missing = set().union(*(contract.fields(s) for s in outputs)) - set(con.explain(resource)['fields'])
         assert not missing, (resource, missing)
+
