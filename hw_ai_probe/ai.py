@@ -191,11 +191,12 @@ def plugin_measure_hints():
     return {name: mod.MEASURE_HINT for name, mod in _backends.discover() if hasattr(mod, 'measure') and getattr(mod, 'MEASURE_HINT', None)}
 
 
-def _no_runtime_hint(d, hints):
+def _no_runtime_hint(d, hints, backends=None):
     """what to do when no runtime measures the chip: the device hint (what to install for it); else what the runtimes it already
-    lists need in order to measure (hints: {backend: MEASURE_HINT}); else the runtimes that measure its type"""
+    lists need in order to measure (hints: {backend: MEASURE_HINT}); else the runtimes that measure its type. backends: only the
+    runtimes the run was asked to use (None = all)"""
     if d.get('hint'): return d['hint']
-    listed = list(dict.fromkeys(hints[b['name']] for b in d.get('backends') or [] if b['name'] in hints))
+    listed = list(dict.fromkeys(hints[b['name']] for b in d.get('backends') or [] if b['name'] in hints and (not backends or b['name'] in backends)))
     if listed: return '; or '.join(listed)
     found = measuring_backends(d['type']); backend = found[0] if len(found) == 1 else '<backend>'
     return (f"install {' or '.join(found) or 'an AI runtime'} in a Python environment and point the library to it: "
@@ -278,7 +279,7 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
         empty = {**base, **EMPTY_ROW, 'score': None, 'checked': False, 'check': None, 'problem': None, 'hint': None}
         measures = _measure_all(d, ctx, meters, seconds, backends)
         if not measures:
-            rows.append({**empty, 'problem': 'no AI runtime that can measure this device', 'hint': _no_runtime_hint(d, hints)})
+            rows.append({**empty, 'problem': 'no AI runtime that can measure this device', 'hint': _no_runtime_hint(d, hints, backends)})
             continue
         candidates = [_from_runtime(empty, b, m) for b, m in measures]
         # the fully checked runtime beats a partial one, even with a higher score; then, the highest score

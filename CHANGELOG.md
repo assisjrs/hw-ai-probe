@@ -12,6 +12,8 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **Dica de runtime com `--backend`:** sem runtime que medisse o chip, `run benchmark ai gpu.0 --backend cuda` mandava também instalar
+  e configurar o OpenVINO, que já estava configurado e tinha ficado de fora pela opção. A dica cita só os runtimes pedidos.
 - **Chip sem int8 nativo saía reprovado sem motivo:** uma GPU com int8 emulado ou indisponível saía `checked: false` com `problem:
   null`, e a máquina inteira também, embora cada número mostrado tivesse conferido. A precisão que o chip não roda nativamente fica
   de fora, o `check` diz qual e com que runtime, e a linha continua conferida; um int8 que rodou e errou continua reprovando

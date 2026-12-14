@@ -706,3 +706,16 @@ def test_a_chip_without_native_int8_still_checks_and_says_why():
     nothing = {**_m(None, None, None, [int8_test(runs_as='int8', error_pct=None)]), 'checked': {'int8': False, 'fp16': False, 'bandwidth': False}}
     r = ai.measure(_inventory(), None, ['cpu.0'], meters={'openvino': lambda c, a, s: nothing}, declared_from=lambda inv: [])
     assert r['devices'][0]['checked'] is False                       # with nothing measured there is nothing that checked
+
+
+def test_the_hint_without_a_runtime_names_only_the_runtimes_asked_for():
+    """--backend cuda on a GPU that cuda could not measure answered 'install PyTorch ...; or install OpenVINO ... set backend-python
+    openvino', though OpenVINO was configured and left out by the option: the hint names only the runtimes the run could use"""
+    hints = {'cuda': 'install PyTorch with CUDA', 'openvino': 'install OpenVINO'}
+    r = ai.measure(_inventory(), None, ['gpu.0'], meters={'cuda': lambda c, a, s: None, 'openvino': lambda c, a, s: None},
+                   declared_from=lambda inv: [], measure_hints=hints, backends=['cuda'])
+    g = r['devices'][0]
+    assert g['problem'] and g['hint'] == 'install PyTorch with CUDA'
+    r = ai.measure(_inventory(), None, ['gpu.0'], meters={'cuda': lambda c, a, s: None, 'openvino': lambda c, a, s: None},
+                   declared_from=lambda inv: [], measure_hints=hints)
+    assert 'PyTorch' in r['devices'][0]['hint'] and 'OpenVINO' in r['devices'][0]['hint']      # without --backend, every runtime of the chip
