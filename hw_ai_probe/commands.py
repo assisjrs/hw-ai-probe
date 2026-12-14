@@ -31,11 +31,12 @@ DEVICE_FIELDS = {
     'bus': 'in disks: how it is connected (nvme, sata, usb, mmc, virtio…; unknown if the system does not say)',
     'audio': 'scan devices: each sound device {name, vendor}',
     'file': 'scan devices --file: the file written', 'device_count': 'scan devices --file: how many devices it holds'}
-MEASURE_FIELDS = {'benchmark': 'memory, disk or ai', 'device': 'what was measured (memory, disk, or a chip id in the ai rows)', 'result': 'the measures (each name ends with its unit)',
-                 'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed',
+MEASURE_FIELDS = {'benchmark': 'memory, disk or ai', 'device': 'what was measured: memory, disk, or the chip id (cpu.0, gpu.0, npu.0) in the ai rows', 'result': 'the measures (each name ends with its unit)',
+                 'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed (ai: every measured number passed its check)',
                  'power_source': 'ai only: ac (plugged in), battery (the measurements can be 30-60% lower) or null (unknown)',
-                 'check': 'what was checked (or why it failed)', 'folder': 'disk only: the folder used (the user folder shown as ~)',
-                 'note': 'caveats about the measure',
+                 'check': 'what was checked and the errors found (or why it failed)', 'folder': 'disk only: the folder used (the user folder shown as ~)',
+                 'note': 'caveats about the measure (memory: a block too small to measure the RAM on this machine; disk: a read through '
+                         'the system cache, or a folder held in memory)',
                  # inside result: memory
                  'copy_gb_s': 'memory: copy speed (read + write of a block)', 'read_write_gb_s': 'memory: read and write speed',
                  'block_mb': 'memory: size of the block copied', 'repetition_count': 'memory: how many times the block was copied',
@@ -159,7 +160,7 @@ def register(con, collect):
     @con.command('run', 'benchmark', 'quick benchmark: memory | disk --folder <folder> (optional --size-mb N) | ai [device...] '
                  '(--backend <runtime[,runtime]> to measure with those only, --seconds N per test; TOPS, bandwidth and the AI score of each '
                  'chip and the machine; heavy: it warms every chip, so run it when the GPU is idle); --file <f.json> writes the result; '
-                 'always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **AI_FIELDS}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)),
+                 'always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **{k: v for k, v in AI_FIELDS.items() if k not in MEASURE_FIELDS}}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)),
                  names=BENCHMARKS)
     def _run(names, options, rest):
         if not names or names[0] not in BENCHMARKS:

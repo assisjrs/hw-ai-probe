@@ -211,3 +211,13 @@ def test_memory_and_disk_refuse_a_device_name(capsys, monkeypatch, tmp_path):
         exit_code, out, _ = run_cmd(capsys, 'run', 'benchmark', *argv, '-o', 'json')
         e = json.loads(out)
         assert exit_code == 2 and e['error'] == f'run benchmark {argv[0]} takes no device: {argv[1]}' and 'run benchmark ai' in e['hint']
+
+
+def test_explain_benchmark_describes_the_shared_fields_for_every_benchmark(capsys):
+    """device, checked and check came out with the AI text ('the generic id (cpu.0, gpu.0, npu.0)'), wrong for memory and disk,
+    whose device is 'memory' or 'disk': the shared fields describe every benchmark; the notes say what they warn about"""
+    exit_code, out, _ = run_cmd(capsys, 'explain', 'benchmark', '-o', 'json')
+    f = json.loads(out)['fields']
+    assert exit_code == 0 and all(w in f['device'] for w in ('memory', 'disk', 'cpu.0'))
+    assert 'ai' in f['checked'] and 'automatic check' in f['checked'] and 'errors' in f['check']
+    assert all(w in f['note'] for w in ('cache', 'held in memory'))

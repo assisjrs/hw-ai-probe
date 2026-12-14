@@ -12,6 +12,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **`explain benchmark`:** `device`, `checked` e `check` saíam com o texto do benchmark de IA (`device`: "the generic id (cpu.0,
+  gpu.0, npu.0)"), errado para o `memory` e o `disk`, cujo device é `memory` ou `disk`. Os campos comuns descrevem todos os
+  benchmarks, e o `note` diz sobre o que avisa.
 - **Device no `run benchmark memory` e `disk`:** `run benchmark memory gpu.0` media a RAM e descartava o `gpu.0` sem aviso. Só o
   benchmark de IA mede chips; nos outros, um device é erro que aponta o `run benchmark ai <device>`.
 - **`--size-mb` e `--seconds` com valor errado:** `--size-mb -5` dizia `invalid --size-mb: True`, porque o `-5` era lido como outra
