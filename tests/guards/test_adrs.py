@@ -2,7 +2,9 @@
 a date. This test checks only what something else relies on: unique numbering, title with the number, valid status and date, the index with the
 same status and every ADR-NNNN reference (in code, tests and documents) pointing to an ADR that exists. The text sections
 follow the template (0000-modelo.md) and are left to review."""
-import datetime, os, re, subprocess
+import datetime, os, re
+
+from repo_files import repo_files
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 FOLDER = os.path.join(ROOT, 'docs', 'adr')
@@ -57,9 +59,8 @@ def test_each_adr_has_the_right_form():
 
 def test_every_adr_reference_exists():
     existing = set(adrs())
-    paths = subprocess.run(['git', '-C', ROOT, 'ls-files', '-co', '--exclude-standard'], capture_output=True, text=True, encoding='utf-8').stdout.split('\n')
     broken = []
-    for a in filter(None, paths):
+    for a in repo_files(ROOT):
         if not a.endswith(('.py', '.md', '.toml', '.json', '.yml')): continue
         text = open(os.path.join(ROOT, a), encoding='utf-8', errors='replace').read()
         broken += [f'{a}: ADR-{n}' for n in REFERENCE.findall(text) if n not in existing and n != '0000']

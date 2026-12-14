@@ -3,6 +3,8 @@ pointers from AI tools to AGENTS.md. Only what can break from an innocent change
 pyproject mirror are left to review (twine check and the CI package job verify the built package)."""
 import os, re
 
+from repo_files import repo_files
+
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 BACKENDS = os.path.join(ROOT, 'hw_ai_probe', 'inventory', 'backends')
 
@@ -93,14 +95,18 @@ SKILL_PATH = 'plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md'
 def test_the_published_skill_is_the_packaged_one():
     """the package ships hw_ai_probe/agent_skill.md (get skill reads it); the repository publishes the same skill inside the Claude
     Code plugin, at plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md, which gh skill and npx skills also find (the Agent Skills layout,
-    nested under a prefix). The two must be the same file. Only one discoverable SKILL.md, or the tools copy the wrong folder"""
+    nested under a prefix). The two must be the same file"""
     assert _text(SKILL_PATH) == _text('hw_ai_probe/agent_skill.md'), f'{SKILL_PATH} and hw_ai_probe/agent_skill.md differ: copy the edited one over the other'
-    import subprocess
-    files = subprocess.run(['git', '-C', ROOT, 'ls-files', '-co', '--exclude-standard'], capture_output=True, text=True).stdout.split('\n')
-    skills = sorted(f for f in files if os.path.basename(f).lower() == 'skill.md')
-    assert skills in ([], [SKILL_PATH]), f'one discoverable SKILL.md only, or the tools copy the wrong folder: {skills}'
     data = re.search(r'^\[tool\.setuptools\.package-data\]\s*$(.*?)(?=^\[|\Z)', _text('pyproject.toml'), re.M | re.S).group(1)
     assert '"agent_skill.md"' in data, 'pyproject package-data must ship hw_ai_probe/agent_skill.md'
+
+
+def test_only_one_skill_md_is_discoverable():
+    """gh skill and npx skills look for SKILL.md files in the repository and copy the folder of the one they find: a second one
+    (anywhere the next push would publish) can make them install the wrong folder. The packaged copy is named agent_skill.md for
+    this reason. Its own test, so that without git only this check is skipped"""
+    skills = sorted(f for f in repo_files(ROOT) if os.path.basename(f).lower() == 'skill.md')
+    assert skills == [SKILL_PATH], f'one discoverable SKILL.md only, or the tools copy the wrong folder: {skills}'
 
 
 def test_the_claude_code_marketplace_installs_only_the_plugin_folder():
