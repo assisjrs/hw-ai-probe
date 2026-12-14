@@ -23,8 +23,21 @@ def test_cuda_reads_the_query_tool():
 
 def test_cuda_retries_without_the_capability_field():
     def run_cmd(cmd, timeout=60): return None if 'compute_cap' in cmd[1] else '0, Old GPU, 4096, 470.1\n'
-    r = cuda.detect(ctx(run_cmd=run_cmd, find=lambda n: '/x/' + n))
+    r = cuda.detect(ctx(run_cmd=run_cmd, find=lambda n: '/x/' + n), attributes=lambda: {})
     assert r[0]['name'] == 'Old GPU' and r[0]['instructions'] == [] and r[0]['precisions'] == ['fp32']
+
+
+def test_cuda_takes_the_capability_from_the_driver_when_the_tool_has_no_field():
+    """the nvidia-smi of driver 369.09 (GeForce GT 740M) has no compute_cap: the card came out with no instructions, while the
+    declared TOPS of the same plugin already read 3.5 from the driver API. The capability comes from there, matched by PCI order
+    (nvidia-smi numbers by PCI order, the driver puts the fastest card first)"""
+    A = cuda.ATTRIBUTES
+    def run_cmd(cmd, timeout=60): return None if 'compute_cap' in cmd[1] else '0, Card A, 2048, 369.09\n1, Card B, 4096, 369.09\n'
+    driver = {0: {A['cc_major']: 6, A['cc_minor']: 1, A['pci_domain']: 0, A['pci_bus']: 9, A['pci_device']: 0},      # fastest, later on PCI
+              1: {A['cc_major']: 3, A['cc_minor']: 5, A['pci_domain']: 0, A['pci_bus']: 8, A['pci_device']: 0}}
+    r = cuda.detect(ctx(run_cmd=run_cmd, find=lambda n: '/x/' + n), attributes=lambda: driver)
+    assert [x['instructions'] for x in r] == [['sm_35'], ['sm_61']]
+    assert r[0]['precisions'] == ['fp32'] and r[1]['precisions'] == ['fp32', 'fp16', 'int8']
 
 
 def test_cuda_finds_the_tool_of_older_drivers_outside_path(monkeypatch):
@@ -35,7 +48,7 @@ def test_cuda_finds_the_tool_of_older_drivers_outside_path(monkeypatch):
     old = os.path.join('C:\\PF', 'NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe')
     cmds = []
     def run_cmd(cmd, timeout=60): cmds.append(cmd); return None if 'compute_cap' in cmd[1] else '0, GeForce GT 740M, 2048, 369.09\n'
-    r = cuda.detect(ctx(system='Windows', run_cmd=run_cmd, find=lambda n: n if n == old else None))
+    r = cuda.detect(ctx(system='Windows', run_cmd=run_cmd, find=lambda n: n if n == old else None), attributes=lambda: {})
     assert r[0]['name'] == 'GeForce GT 740M' and r[0]['backend'] == {'name': 'cuda', 'index': 0} and cmds[0][0] == old
     assert cuda.detect(ctx(system='Linux', run_cmd=run_cmd, find=lambda n: n if n == old else None)) is None   # a Windows folder only
 
