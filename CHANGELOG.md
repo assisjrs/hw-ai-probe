@@ -57,6 +57,10 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   capacidade de computação 5.0, e uma GeForce GT 740M (`sm_35`) recebia a sugestão do `cu126`. Abaixo de 5.0, a dica diz que
   nenhuma build do PyTorch mede a placa com CUDA e aponta os outros runtimes que ela tem (por exemplo `--backend directml`). Um plugin pode dar a
   dica de medida por dispositivo (`measure_hint`).
+- **Uma placa NVIDIA de notebook perdia os TOPS e a banda declarados no `get capability`:** com o driver 425.31, a GeForce GT 740M
+  desliga alguns segundos depois do `cuInit`, e os atributos de clock passam a falhar (`CUDA_ERROR_UNKNOWN`). O inventário os lia
+  a tempo, e o `get capability`, lendo de novo depois, ficava sem eles. Os atributos do driver agora são lidos uma vez por
+  processo.
 - **DirectML media a GPU errada num notebook com duas GPUs:** a ordem dos adaptadores no DXGI muda de um processo para outro (a
   preferência de GPU de cada programa a altera). O inventário, no processo do `hw`, via a GeForce GT 740M como adaptador 0, e o
   Python da medida via a HD Graphics 4400 como 0: cada GPU saía com os números da outra. O plugin passa ao script o LUID do

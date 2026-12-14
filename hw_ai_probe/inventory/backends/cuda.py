@@ -1,5 +1,5 @@
 """CUDA: asks nvidia-smi (without it, the plugin vanishes). Gives name, memory, driver and compute capability; the precisions come from it."""
-import ntpath, os, platform, subprocess
+import functools, ntpath, os, platform, subprocess
 
 NAME = 'cuda'
 OLD_DRIVER_SMI = ('NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe')    # under Program Files: drivers before the DCH ones (e.g. 369.09) put it here, outside PATH
@@ -142,11 +142,21 @@ MEASURE_TIME_S = 600
 TORCH_PROBE = 'import json, torch; print(json.dumps({"cuda": torch.cuda.is_available()}))'
 
 
-def _driver_attributes():
-    """{index: {attribute: value}} through the driver API (nvcuda.dll / libcuda.so.1, which come with the driver); without a driver, {}"""
+def _load_driver():
+    """the driver API library (nvcuda.dll / libcuda.so.1, which come with the driver), or None"""
     import ctypes
-    try: lib = ctypes.WinDLL('nvcuda.dll') if os.name == 'nt' else ctypes.CDLL('libcuda.so.1')
-    except OSError: return {}
+    try: return ctypes.WinDLL('nvcuda.dll') if os.name == 'nt' else ctypes.CDLL('libcuda.so.1')
+    except OSError: return None
+
+
+@functools.lru_cache(maxsize=1)
+def _driver_attributes():
+    """{index: {attribute: value}} through the driver API; without a driver, {}. Read once per process: on a hybrid laptop the
+    card powers down a few seconds after cuInit and the clock attributes then fail (CUDA_ERROR_UNKNOWN, GT 740M with driver
+    425.31); the attributes are fixed, so the first reading serves the rest"""
+    import ctypes
+    lib = _load_driver()
+    if lib is None: return {}
     I, PI = ctypes.c_int, ctypes.POINTER(ctypes.c_int)                             # the driver API signatures
     for name, args in (('cuInit', [ctypes.c_uint]), ('cuDeviceGetCount', [PI]), ('cuDeviceGet', [PI, I]), ('cuDeviceGetAttribute', [PI, I, I])):
         f = getattr(lib, name); f.argtypes = args; f.restype = I
