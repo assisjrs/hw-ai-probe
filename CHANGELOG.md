@@ -17,6 +17,14 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   apagado. Um caminho que não pode virar pasta (um arquivo, sem permissão) dá `could not create the folder` com a dica.
 
 ### Corrigido
+- **`nvidia-smi` dos drivers antigos (Windows):** drivers anteriores aos DCH (369.09, GeForce GT 740M) instalam o `nvidia-smi` em
+  `Program Files\NVIDIA Corporation\NVSMI`, fora do PATH e do System32. A placa ficava sem o backend `cuda`, sem banda declarada,
+  sem temperatura no `get usage` e com a dica de instalar o driver que já tinha. O inventário e o uso ao vivo procuram também ali.
+- **GPU NVIDIA Kepler (3.x) sem TOPS declarado:** a arquitetura faltava na tabela por SM. Como a Maxwell, não tem aritmética fp16
+  nem produto int8: o fp16 conta a taxa fp32 (192 núcleos × 2 por SM) e o int8 fica `null` (a GeForce GT 740M sai com 0,79 TOPS fp16).
+- **`declared_source` cobre todos os números declarados:** uma GPU integrada ou NPU sem runtime recebia a banda da RAM do sistema e
+  saía com `declared_source: null`; com o catálogo de um runtime, a origem falava só dos TOPS. Quando a banda vem da RAM, a origem
+  diz isso (`memory bandwidth: the system RAM …`), também na CPU.
 - **PCIe de um chip sem link (Linux):** uma GPU integrada que o sysfs descreve com `Unknown` e largura `255` (HD Graphics 520)
   saía com `max_pcie_lane_count: 255`. Só vale uma largura real (1, 2, 4, 8, 12, 16 ou 32); o resto vira `null`, como a geração.
 - **Dica de um chip cujo runtime não mede:** uma placa que já lista um runtime (`cuda:0`, pelo `nvidia-smi`) mas sem Python que

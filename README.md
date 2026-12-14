@@ -363,7 +363,7 @@ Um backend aparece em `backends` do dispositivo quando o que ele exige está ins
 
 | Backend | Aparece com | Mede a IA (`run benchmark ai`) com |
 |---|---|---|
-| `cuda` (NVIDIA) | o driver da NVIDIA (traz o `nvidia-smi`); o PyTorch **não** é preciso para aparecer | PyTorch com CUDA (uma placa antiga pede um build que ainda a suporte: a Maxwell, `sm_50`, roda no `cu126`) |
+| `cuda` (NVIDIA) | o driver da NVIDIA (traz o `nvidia-smi`; nos drivers antigos do Windows ele fica fora do PATH, em `Program Files\NVIDIA Corporation\NVSMI`, que também é procurada); o PyTorch **não** é preciso para aparecer | PyTorch com CUDA (uma placa antiga pede um build que ainda a suporte: a Maxwell, `sm_50`, roda no `cu126`) |
 | `openvino` (CPU, GPU e NPU Intel) | o módulo `openvino` | o próprio OpenVINO |
 | `directml` (GPUs no Windows) | `onnxruntime` com o `DmlExecutionProvider` | — (só inventário) |
 | `vulkan` | o `vulkaninfo` (Vulkan SDK ou driver) | — |

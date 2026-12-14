@@ -119,8 +119,11 @@ def plugin_capabilities(ctx=None):
     return out
 
 
+RAM_BANDWIDTH_SOURCE = 'memory bandwidth: the system RAM (speed × 8 bytes per listed module)'
+
+
 def declared(inv, plugins=None, ctx=None):
-    """one row per CPU, GPU and NPU: the declared TOPS and bandwidth, the source and the memory for AI"""
+    """one row per CPU, GPU and NPU: the declared TOPS and bandwidth, the source of every declared number and the memory for AI"""
     entries = (plugins or (lambda: plugin_capabilities(ctx)))()
     ram = (inv.get('memory') or {}).get('memory_mb'); ram_bw = ram_bandwidth(inv.get('memory'))
     out = []
@@ -130,9 +133,11 @@ def declared(inv, plugins=None, ctx=None):
         if d['type'] == 'cpu':
             e = {**declared_cpu(d), 'declared_source': 'estimate: physical cores × base clock × operations per cycle of its instruction sets'}
         bandwidth = e.get('declared_memory_bandwidth_gb_s') or (ram_bw if d['type'] == 'cpu' or d.get('shared_memory') or d['type'] == 'npu' else None)
+        from_ram = bandwidth is not None and not e.get('declared_memory_bandwidth_gb_s')
+        source = '; '.join(s for s in (e.get('declared_source'), RAM_BANDWIDTH_SOURCE if from_ram else None) if s) or None
         out.append({'device': d['id'], 'name': d.get('name'), 'declared_int8_tops': e.get('declared_int8_tops'),
                     'declared_fp16_tops': e.get('declared_fp16_tops'), 'declared_memory_bandwidth_gb_s': bandwidth,
-                    'declared_source': e.get('declared_source'), 'memory_mb': _ai_memory(d, ram)})
+                    'declared_source': source, 'memory_mb': _ai_memory(d, ram)})
     return out
 
 

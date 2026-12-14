@@ -23,6 +23,20 @@ def test_translates_nvidia_smi(nvidia_smi):
                                    'memory_used_mb': 2048, 'memory_mb': 8188, 'utilization_pct': 35}     # the usage %
 
 
+def test_the_live_reading_uses_the_same_nvidia_smi_as_the_inventory(monkeypatch):
+    """the inventory finds nvidia-smi outside PATH (older drivers); the live reading called the bare name and found nothing"""
+    from hw_ai_probe.inventory import common
+    from hw_ai_probe.inventory.backends import cuda
+    monkeypatch.setenv('ProgramW6432', 'C:\\PF')
+    old = os.path.join('C:\\PF', 'NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe')
+    monkeypatch.setattr(common, '_default_find', lambda n: n if n == old else None)
+    monkeypatch.setattr(cuda.platform, 'system', lambda: 'Windows')
+    called = []
+    monkeypatch.setattr('subprocess.run', lambda cmd, **kw: called.append(cmd[0]) or types.SimpleNamespace(stdout='', returncode=0))
+    cuda.usage_data()
+    assert called and set(called) == {old}
+
+
 def test_without_nvidia_smi_the_gpu_is_empty(nvidia_smi):
     from hw_ai_probe import gpu_usage
     nvidia_smi.error = FileNotFoundError('nvidia-smi')

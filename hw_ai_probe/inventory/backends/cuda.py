@@ -1,7 +1,8 @@
 """CUDA: asks nvidia-smi (without it, the plugin vanishes). Gives name, memory, driver and compute capability; the precisions come from it."""
-import ntpath, os, subprocess
+import ntpath, os, platform, subprocess
 
 NAME = 'cuda'
+OLD_DRIVER_SMI = ('NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe')    # under Program Files: drivers before the DCH ones (e.g. 369.09) put it here, outside PATH
 MEASURED_TYPES = ('gpu',)                 # run benchmark ai: the cards CUDA sees
 MODULE = 'torch'                  # the module that measures (the inventory only needs nvidia-smi)
 MEASURE_HINT = ('install PyTorch with CUDA in a Python environment (a build that still supports the card: e.g. pip install torch '
@@ -30,8 +31,16 @@ def hint(d):
     return 'install the NVIDIA driver (it brings nvidia-smi)' if d['type'] == 'gpu' and 'nvidia' in (d.get('vendor') or '').lower() else None
 
 
+def _smi_path(find, system):
+    """nvidia-smi: on PATH or in System32 (find); on Windows also in the folder of older drivers. None when it is nowhere"""
+    found = find('nvidia-smi')
+    if found or system != 'Windows': return found
+    program_files = os.environ.get('ProgramW6432') or os.environ.get('ProgramFiles') or 'C:\\Program Files'   # the 64-bit one, even from a 32-bit Python
+    return find(os.path.join(program_files, *OLD_DRIVER_SMI))
+
+
 def detect(ctx):
-    exe = ctx.find('nvidia-smi')
+    exe = _smi_path(ctx.find, ctx.system)
     if not exe: return None
     output, with_cap = _query(ctx, exe, FIELDS), True
     if not output: output, with_cap = _query(ctx, exe, FIELDS.rsplit(',', 1)[0]), False         # old drivers have no compute_cap
@@ -54,8 +63,11 @@ def _num(s):
     except ValueError: return None           # '[N/A]' on Windows WDDM: no per-process memory
 
 def _smi(query):
-    """the nvidia-smi rows for a live query (--query-gpu=… or --query-compute-apps=…), already split; without it, []"""
-    try: output = subprocess.run(['nvidia-smi', query, '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5).stdout
+    """the nvidia-smi rows for a live query (--query-gpu=… or --query-compute-apps=…), already split; without it, [].
+    The same nvidia-smi as the inventory; not found, the bare name (the call fails and the reading is empty)"""
+    from hw_ai_probe.inventory import common
+    exe = _smi_path(common._default_find, platform.system()) or 'nvidia-smi'
+    try: output = subprocess.run([exe, query, '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError): return []
     return [[x.strip() for x in l.split(',')] for l in (output or '').strip().splitlines()]
 
@@ -86,10 +98,10 @@ def usage_data():
 
 # ---------------- the AI capability (declared by the driver, no dependency; measured by PyTorch, if present) ----------------
 # dense operations per cycle per SM, by architecture (compute capability): (int8, fp16 on the tensor cores; without them, the core rate)
-# 5.0 and 5.2 (Maxwell) have no fp16 arithmetic nor int8 dot product: the fp16 runs as fp32 (128 cores × 2) and the int8 is unknown;
-# 5.3 (Tegra X1) does fp16 at twice fp32; 6.1 (consumer Pascal) does native fp16 at 1/64 of fp32 (4 per cycle per SM; PyTorch in
-# half uses this rate); 10.0 (datacenter Blackwell, B200: ~2.25 PFLOPS dense fp16 on 148 SMs) is also in the table
-RATE_PER_SM = {(5, 0): (None, 256), (5, 2): (None, 256), (5, 3): (None, 512), (6, 0): (None, 256), (6, 1): (1024, 4), (7, 0): (512, 1024), (7, 2): (512, 1024), (7, 5): (2048, 1024),
+# 3.x (Kepler) and 5.0 and 5.2 (Maxwell) have no fp16 arithmetic nor int8 dot product: the fp16 runs as fp32 (192 or 128 cores × 2)
+# and the int8 is unknown; 5.3 (Tegra X1) does fp16 at twice fp32; 6.1 (consumer Pascal) does native fp16 at 1/64 of fp32 (4 per
+# cycle per SM; PyTorch in half uses this rate); 10.0 (datacenter Blackwell, B200: ~2.25 PFLOPS dense fp16 on 148 SMs) is also in the table
+RATE_PER_SM = {(3, 0): (None, 384), (3, 2): (None, 384), (3, 5): (None, 384), (3, 7): (None, 384), (5, 0): (None, 256), (5, 2): (None, 256), (5, 3): (None, 512), (6, 0): (None, 256), (6, 1): (1024, 4), (7, 0): (512, 1024), (7, 2): (512, 1024), (7, 5): (2048, 1024),
                (8, 0): (4096, 2048), (8, 6): (2048, 1024), (8, 7): (2048, 1024), (8, 9): (2048, 1024), (9, 0): (8192, 4096),
                (10, 0): (16384, 8192), (12, 0): (2048, 1024)}
 ATTRIBUTES = {'sm': 16, 'clock_khz': 13, 'memory_khz': 36, 'bus_bits': 37, 'cc_major': 75, 'cc_minor': 76,
