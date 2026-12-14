@@ -18,7 +18,7 @@ development tools. Each one follows its own license, which applies to whoever in
 | vulkaninfo (Vulkan SDK / Khronos) | backend `vulkan` | runs the program | Apache-2.0 |
 | wgpu (wgpu-py and wgpu-native) | the GPU bandwidth measurement through Vulkan (`run benchmark ai`) | runs a script in the Python that has `wgpu` | BSD-2-Clause (wgpu-py); MIT or Apache-2.0 (wgpu-native) |
 | rocm-smi (AMD ROCm) | backend `rocm` | runs the program | MIT |
-| Windows: PowerShell, `Get-CimInstance`, registry, DXGI, DXCore, performance counters (PDH), device manager (cfgmgr32), power management (powrprof), `taskkill` | inventory, usage and power on Windows; stopping a watched run | calls operating system components | Windows components (Microsoft) |
+| Windows: PowerShell, `Get-CimInstance`, registry, kernel32, DXGI, DXCore, performance counters (PDH), device manager (cfgmgr32), power management (powrprof), `taskkill` | inventory, usage and power on Windows; stopping a watched run | calls operating system components | Windows components (Microsoft) |
 | Linux: `/proc`, `/sys`, `lspci` (pciutils), `udevadm` (systemd) | inventory, usage and power on Linux; the memory modules (DMI table) | reads system files; runs `lspci` and `udevadm`, when present | `lspci`: GPL-2.0; `udevadm`: GPL-2.0-or-later (only run, not linked) |
 | macOS: `sysctl`, `system_profiler` | inventory on macOS and backend `metal` | runs system programs | macOS components (Apple) |
 
@@ -32,4 +32,5 @@ development tools. Each one follows its own license, which applies to whoever in
 | GitHub Actions: `actions/checkout`, `actions/setup-python`, `actions/upload-artifact`, `actions/download-artifact` | CI and publishing workflows | MIT |
 | `pypa/gh-action-pypi-publish` | publishing to PyPI and TestPyPI | BSD-3-Clause |
 
-Whoever adds a plugin, a dependency or a new tool adds its line here.
+Whoever adds a plugin, a dependency or a new tool adds its line here; a guard in `tests/guards/test_package.py` checks that every
+module, program and library the code calls, and every build and CI tool, is named here.
