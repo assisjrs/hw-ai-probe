@@ -12,6 +12,8 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **`get usage` de um device que não existe:** `get usage gpu.9` respondia "(nothing)" com código 0, enquanto `get device gpu.9`
+  e `get capability gpu.9` dizem `unknown device`. Agora dá o mesmo erro.
 - **`get runs` com um nome que não está no log:** respondia "(nothing)" com código 0, como se a execução ainda não tivesse
   começado, enquanto o `logs run` já dizia `unknown run`. Agora os dois dão o mesmo erro.
 - **`logs run --follow` de uma execução perdida:** um processo que morre sem evento de fim nunca grava esse evento, e o

@@ -255,7 +255,9 @@ def register_usage(con):
                                       'null when unknown'}, options=())
     def _usage(names, options, rest):
         from hw_ai_probe import usage
-        return [x for x in usage.read(warn=_warn) if not names or x['device'] in names]   # a source that fails warns on stderr
+        rows = usage.read(warn=_warn); missing = [n for n in names if n not in {x['device'] for x in rows}]   # a source that fails warns on stderr
+        if missing: raise Error(f'unknown device: {missing[0]}', f'list the ids with: {con.name} get usage')
+        return [x for x in rows if not names or x['device'] in names]
 
 
 CONFIG_FIELDS = {'file': 'the configuration file', 'backend_python': 'backend → the Python that has its module',

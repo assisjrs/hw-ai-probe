@@ -60,6 +60,18 @@ def test_get_usage_in_the_console(capsys, monkeypatch):
     assert code == 0 and json.loads(out)[0]['device'] == 'memory'
 
 
+def test_get_usage_of_a_device_that_does_not_exist_is_an_error(capsys, monkeypatch):
+    """get usage gpu.9 answered '(nothing)' with exit 0, while get device gpu.9 and get capability gpu.9 say 'unknown device'.
+    The same error here; a device that exists still filters"""
+    from hw_ai_probe import __main__ as main
+    monkeypatch.setattr(usage, 'read', lambda **kw: [{'device': 'memory', 'name': 'system memory'}, {'device': 'gpu.0', 'name': 'g'}])
+    code = main.console(collect=lambda: {}).run(['get', 'usage', 'gpu.0', '-o', 'json'])
+    assert code == 0 and [x['device'] for x in json.loads(capsys.readouterr().out)] == ['gpu.0']
+    code = main.console(collect=lambda: {}).run(['get', 'usage', 'gpu.0', 'gpu.9', '-o', 'json'])
+    e = json.loads(capsys.readouterr().out)
+    assert code == 2 and e['error'] == 'unknown device: gpu.9' and 'get usage' in e['hint']
+
+
 # ---------------- off Windows, the GPU through the plugins (the goal is to answer everything in a vendor-agnostic way) ----------------
 def test_off_windows_each_gpu_and_npu_of_the_inventory_with_the_plugin_usage(monkeypatch):
     from hw_ai_probe.inventory import common
