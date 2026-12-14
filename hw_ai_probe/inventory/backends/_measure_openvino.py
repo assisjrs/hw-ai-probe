@@ -218,7 +218,7 @@ def _compute(core, dev, rng, seconds, out):
             ref_max, ref_sum = ref.max(axis=tuple(axes)), ref.sum(axis=tuple(axes))
             test = {'test': format_name, 'precision': prec, 'runs_as': None, 'throughput_tops': None, 'bandwidth_gb_s': None, 'latency_ms': None, 'error_pct': None,
                      'checked': False}
-            out['tests'].append(test)
+            out['tests'].append(test); emulated = []                     # the precisions each int8 try ran in: one note per test
             for extra in (({}, F32_OUTPUT) if int8 else ({'INFERENCE_PRECISION_HINT': 'f16'},)):
                 t = time.perf_counter()
                 try: cm = core.compile_model(_model(A, W, compute, axes, int8), dev, {'PERFORMANCE_HINT': 'THROUGHPUT', **extra})
@@ -230,7 +230,7 @@ def _compute(core, dev, rng, seconds, out):
                 test['error_pct'] = round(error * 100, 3) if np.isfinite(error) else None
                 test['runs_as'] = _execution(cm)
                 if int8 and test['runs_as'] not in (None, 'int8'):            # emulated: it is not int8, it does not count
-                    notes.append(f'int8 {format_name}: emulated in {test["runs_as"]} (not counted)'); del cm; continue
+                    emulated.append(test['runs_as']); del cm; continue
                 if error > TOLERANCE[prec]:
                     notes.append(f'{prec} {format_name}: relative error {error:.4f} (limit {TOLERANCE[prec]}), output {_precision(cm)}')
                     del cm; continue
@@ -249,6 +249,7 @@ def _compute(core, dev, rng, seconds, out):
                 test.update(throughput_tops=tops, latency_ms=latency, checked=True)
                 if best[prec] is None or tops > best[prec][0]: best[prec] = (tops, format_name, test['runs_as'])
                 break
+            if emulated and not test['checked']: notes.append(f'int8 {format_name}: emulated in {", then ".join(emulated)} (not counted)')
     for prec in ('fp16', 'int8'):
         out['checked'][prec] = best[prec] is not None
         if best[prec]: out[f'{prec}_tops'] = best[prec][0]

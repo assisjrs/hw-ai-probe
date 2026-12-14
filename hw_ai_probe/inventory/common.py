@@ -149,6 +149,14 @@ class Ctx:
 
     def filepath(self, rel): return os.path.join(self.root, *rel.split('/'))
 
+    def resolve(self, rel):
+        """the real path of rel (its links followed), relative to the root and with '/'; None when it does not exist or leaves the root"""
+        root, real = os.path.realpath(self.root), os.path.realpath(self.filepath(rel))
+        try: inside = os.path.commonpath([root, real]) == root
+        except ValueError: return None                                      # Windows: another drive
+        if not os.path.exists(real) or not inside: return None
+        return os.path.relpath(real, root).replace(os.sep, '/')
+
     def read(self, rel):
         try:
             with open(self.filepath(rel), encoding='utf-8', errors='replace') as f: return f.read()
@@ -262,7 +270,7 @@ def integrate(devs, findings):
         for k in ('vendor', 'name', 'model', 'driver_version', 'firmware_version', 'memory_mb'):
             if d[k] in (None, '') and a.get(k) not in (None, ''): d[k] = a[k]
         for k in ('instructions', 'precisions'): d[k] = _merge(d[k], a.get(k) or [])
-        if a.get('shared_memory'): d['shared_memory'] = True
+        if a.get('shared_memory') and d['type'] != 'cpu': d['shared_memory'] = True   # a GPU/NPU on system memory; the CPU's is the collector's
         d['identified'] = True
         d['backends'].append(dict(a['backend']))
 

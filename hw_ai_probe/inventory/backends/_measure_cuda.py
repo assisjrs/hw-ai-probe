@@ -124,6 +124,7 @@ def _test(name, prec, out, best, notes, create, compute, ops, check, seconds, co
         t.update(throughput_tops=tops, latency_ms=latency, checked=True); notes.append(f'{prec} {name}: {tops} TOPS, {text}')
         if counts_for_chip and (best[prec] is None or tops > best[prec][0]): best[prec] = (tops, name)
     except Exception as e:                                                  # noqa: BLE001 — out of memory or torch without the operation
+        if t['error_pct'] is None: t['runs_as'] = None                       # it did not run: no execution precision to report
         notes.append(f'{prec} {name}: not available ({str(e).splitlines()[0][:80]})')
     finally:
         del data; torch.cuda.empty_cache()
@@ -237,6 +238,7 @@ def _bandwidth(d, g, seconds, sizes, out, card):
             t.update(bandwidth_gb_s=gb_s, checked=True); notes.append(f'{label}: {gb_s} GB/s, relative error {error:.4f}')
             if best is None or gb_s > best[0]: best = (gb_s, label)
         except Exception as e:                                              # noqa: BLE001 — out of memory for this size
+            if t['error_pct'] is None: t['runs_as'] = None                   # it did not run: no execution precision to report
             notes.append(f'{label}: failed ({str(e).splitlines()[0][:80]})')
         finally:
             W = v = y = None; torch.cuda.empty_cache()
@@ -247,7 +249,8 @@ def _bandwidth(d, g, seconds, sizes, out, card):
 
 def main(i, seconds, sizes=(128, 256, 512), budget_s=None):
     _set_limit(budget_s); d = torch.device(f'cuda:{i}'); torch.cuda.init(); g = torch.Generator().manual_seed(0)
-    out = {'checked': {}, 'check': [], 'precision': 'f16', 'compile_s': None}
+    out = {'checked': {}, 'check': [], 'precision': 'f16', 'compile_s': None,
+           'compute_capability': list(torch.cuda.get_device_capability(i))}   # the plugin decides what runs natively (cuda.MIN_PRECISION)
     before = _used_mb(i)
     _compute(d, g, seconds, out)
     _bandwidth(d, g, seconds, sizes, out, i)
