@@ -806,6 +806,54 @@ def test_a_chip_without_any_runtime_is_told_only_the_runtimes_that_can_measure_i
     assert 'openvino' in amd_cpu
 
 
+def _bandwidth_only(gb_s=71.7):
+    """what a runtime that measures the bandwidth only answers (Vulkan, ADR-0024)"""
+    return {'measured': ['bandwidth'], 'checked': {'bandwidth': True}, 'memory_bandwidth_gb_s': gb_s, 'check': 'ok', 'precision': None,
+            'tests': [{'test': 'matrix x vector 256 MB', 'precision': 'fp16', 'runs_as': 'fp32', 'bandwidth_gb_s': gb_s, 'checked': True}]}
+
+
+def test_a_runtime_that_measures_the_bandwidth_only_is_not_failed_for_the_compute_it_never_tried():
+    """an integrated GPU measured only through Vulkan: the bandwidth it measured checked, so the row is checked; int8 and fp16 stay
+    null (no score: nothing is made up) and the LLM ceilings come from that bandwidth"""
+    inv = _inventory(); inv['devices'][2]['backends'] = [{'name': 'vulkan', 'index': 0}]
+    r = ai.measure(inv, None, ['gpu.1'], meters={'vulkan': lambda ctx, target, seconds: _bandwidth_only()}, declared_from=lambda inv: [])
+    row = r['devices'][0]
+    assert row['backend'] == 'vulkan' and row['checked'] is True and row['memory_bandwidth_gb_s'] == 71.7
+    assert row['int8_tops'] is None and row['fp16_tops'] is None and row['score'] is None
+    assert 'not measured by vulkan' in row['check']
+    assert any(v for k, v in row.items() if k.startswith('llm_'))
+
+
+def test_a_runtime_that_did_not_try_the_compute_does_not_hide_one_that_measured_it():
+    """the Arc measured by OpenVINO (a score) and by Vulkan (bandwidth only): the OpenVINO row stays, even when an OpenVINO test
+    missed its check, because the Vulkan row has no compute to offer; its tests are still listed"""
+    inv = _inventory(); inv['devices'][2]['backends'] = [{'name': 'openvino', 'device': 'GPU.0'}, {'name': 'vulkan', 'index': 0}]
+    partial = {'checked': {'fp16': True, 'int8': False, 'bandwidth': True}, 'fp16_tops': 3.1, 'memory_bandwidth_gb_s': 48.6, 'precision': 'f16',
+               'tests': [{'test': 'matmul 4096', 'precision': 'int8', 'runs_as': 'int8', 'error_pct': 90.0, 'checked': False}]}
+    r = ai.measure(inv, None, ['gpu.1'], meters={'openvino': lambda c, t, s: partial, 'vulkan': lambda c, t, s: _bandwidth_only()},
+                   declared_from=lambda inv: [])
+    assert r['devices'][0]['backend'] == 'openvino' and r['devices'][0]['score'] is not None
+    assert {t['backend'] for t in r['tests']} == {'openvino', 'vulkan'}
+
+
+def test_a_runtime_that_measured_compute_wins_over_vulkan_even_without_a_score():
+    """a weak integrated GPU: DirectML checked its fp16 but every bandwidth size ran out of memory (no score, not fully checked),
+    and Vulkan checked the bandwidth. The row must keep the measured compute, not the runtime that never tried it"""
+    inv = _inventory(); inv['devices'][2]['backends'] = [{'name': 'directml', 'index': 0}, {'name': 'vulkan', 'index': 0}]
+    no_bandwidth = {'checked': {'fp16': True, 'bandwidth': False}, 'fp16_tops': 3.1, 'precision': 'f16',
+                    'tests': [{'test': 'matmul 4096', 'precision': 'int8', 'runs_as': None, 'error_pct': None, 'checked': False}]}
+    r = ai.measure(inv, None, ['gpu.1'], meters={'directml': lambda c, t, s: no_bandwidth, 'vulkan': lambda c, t, s: _bandwidth_only()},
+                   declared_from=lambda inv: [])
+    assert r['devices'][0]['backend'] == 'directml' and r['devices'][0]['fp16_tops'] == 3.1
+
+
+def test_a_gpu_that_lists_vulkan_without_wgpu_is_told_to_install_it():
+    """a GPU with only Vulkan, and no Python with wgpu: the row says what Vulkan needs in order to measure"""
+    inv = _inventory(); inv['devices'][2]['backends'] = [{'name': 'vulkan', 'index': 0}]
+    r = ai.measure(inv, None, ['gpu.1'], meters={'vulkan': lambda c, t, s: None}, declared_from=lambda inv: [])
+    assert 'pip install wgpu numpy' in r['devices'][0]['hint'] and 'set backend-python vulkan' in r['devices'][0]['hint']
+
+
 def test_every_measuring_plugin_says_its_module_and_what_to_install():
     """each plugin that measures declares the module its Python needs (MODULE, used by set backend-python and the search) and the
     hint for when no Python has it (MEASURE_HINT, naming that backend in set backend-python)"""

@@ -140,6 +140,17 @@ def host_bandwidth_sizes(ctx, target):
                   'hint': 'close programs to free memory and run it again'}
 
 
+LARGEST_GPU_CACHE_MB = 128          # the largest last-level cache of a GPU (RX 6900: 128 MB Infinity Cache); DirectML and Vulkan do not report it
+
+
+def gpu_bandwidth_sizes(ctx, target):
+    """host_bandwidth_sizes kept to the sizes at least twice the largest GPU cache (a 64 MB matrix fits in the cache of a card and
+    its 'bandwidth' would win); when none of those fits in the RAM, the largest that fits (ADR-0007, ADR-0015)"""
+    sizes, no_room = host_bandwidth_sizes(ctx, target)
+    if no_room: return None, no_room
+    return [t for t in sizes if t >= 2 * LARGEST_GPU_CACHE_MB] or [max(sizes)], None
+
+
 def _target(b): return b.get('index') if 'index' in b else b.get('device')
 
 
@@ -343,6 +354,12 @@ def _from_runtime(base, backend, m):
     if missing:
         row['check'] = '; '.join(x for x in (f"{', '.join(missing)}: not run natively by this chip with {backend} (left out, not a "
                                                f"failed check)", row.get('check')) if x)
+    if m.get('measured') is not None:                                   # a runtime that takes only some measures (Vulkan; ADR-0024)
+        untried = [CHECK_BY_TEST[k] for k in MEASURES if CHECK_BY_TEST[k] not in m['measured']]
+        missing += untried
+        if untried:
+            row['check'] = '; '.join(x for x in (f"{', '.join(untried)}: not measured by {backend} (it measures "
+                                                   f"{', '.join(m['measured'])} only)", row.get('check')) if x)
     # every measure checked, or left out because the chip does not run it natively; a test that did not run also fails
     row['checked'] = any(ok.get(CHECK_BY_TEST[k]) for k in MEASURES) and all(
         ok.get(CHECK_BY_TEST[k]) or CHECK_BY_TEST[k] in missing for k in MEASURES)
@@ -352,10 +369,11 @@ def _from_runtime(base, backend, m):
 
 def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, seconds=SECONDS_PER_MEASURE, power_source_fn=None,
             measure_hints=None, backends=None, power_profile_fn=None, temperatures_fn=None):
-    """measures each chip with every runtime of it that can measure and keeps the fully checked result (a partial one loses, even
-    with a higher score; then, the highest score); joins the declared values and the score. backends: only these runtimes measure,
-    and a chip without any of them is left out (None = all); measure_hints: {backend: what to install, a text or a function of the
-    device} for a chip none of whose runtimes could measure (None = plugin_measure_hints()); temperatures_fn: the sensors read while each chip is measured
+    """measures each chip with every runtime of it that can measure and keeps, in order: a result with a score, then one with
+    checked compute, then the fully checked one (a partial one loses, even with a higher score), then the highest score; joins the
+    declared values and the score. backends: only these runtimes measure, and a chip without any of them is left out (None = all);
+    measure_hints: {backend: what to install, a text or a function of the device} for a chip none of whose runtimes could measure
+    (None = plugin_measure_hints()); temperatures_fn: the sensors read while each chip is measured
     ([{'device', 'temperature_c'}]; None = usage.temperatures with this inventory)"""
     t0 = time.perf_counter()
     meters = meters if meters is not None else plugin_meters()
@@ -382,8 +400,10 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
             rows.append({**empty, 'problem': 'no AI runtime that can measure this device', 'hint': _no_runtime_hint(d, hints, backends)})
             continue
         candidates = [_from_runtime(empty, b, m) for b, m in measures]
-        # the fully checked runtime beats a partial one, even with a higher score; then, the highest score
-        chosen = max(candidates, key=lambda x: (x['checked'], x['score'] is not None, x['score'] or 0))
+        # a runtime with a score beats one without; then one with checked compute (TOPS) beats one that measured none (Vulkan,
+        # ADR-0024); then the fully checked runtime beats a partial one, even with a higher score; then, the highest score
+        chosen = max(candidates, key=lambda x: (x['score'] is not None, bool(x.get('int8_tops') or x.get('fp16_tops')), x['checked'],
+                                                x['score'] or 0))
         others = [f"{x['backend']}: {x['problem']}" for x in candidates if x is not chosen and x.get('problem')]
         if others: chosen['check'] = '; '.join([*([chosen['check']] if chosen.get('check') else []), *others])
         bandwidths = [chosen.get('memory_bandwidth_gb_s')] + [t.get('bandwidth_gb_s') for b, m in measures if b == chosen['backend']

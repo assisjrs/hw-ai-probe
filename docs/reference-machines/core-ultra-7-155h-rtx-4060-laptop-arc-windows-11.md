@@ -29,7 +29,7 @@ Each runtime lives in its own Python environment; the library found them with `s
 | OpenVINO 2026.5.0 + NumPy 2.5.5, Python 3.12.16 | yes | all four chips: `CPU`, `GPU.0` (the Arc), `GPU.1` (the RTX 4060, through its OpenCL driver) and `NPU` |
 | ONNX Runtime 1.24.4 with DirectML + NumPy 2.5.5 + ONNX 1.23.2, Python 3.12.16 | yes, in an environment of its own added to the search folders (`set python-search <folder> --add`) | both GPUs: `directml:1` the RTX 4060, `directml:0` the Arc (the DXGI order of this laptop) |
 
-Vulkan is listed as a backend of both GPUs (`vulkan:0` the Arc, `vulkan:1` the RTX); the library does not measure with it.
+| wgpu 0.33.0 + NumPy 2.5.5, Python 3.12.16 | yes, in an environment of its own in the same search folder | both GPUs through Vulkan (`vulkan:0` the Arc, `vulkan:1` the RTX, from `vulkaninfo`); bandwidth only (ADR-0024) |
 
 ## Expected vs found
 
@@ -49,6 +49,8 @@ Vulkan is listed as a backend of both GPUs (`vulkan:0` the Arc, `vulkan:1` the R
 | `run benchmark disk --folder <new folder>` (also `--size-mb 1024 --file <f.json>`); without `--folder`; `memory --folder` | MB/s of a checked write and unbuffered read, the folder created; the two errors with hints | as expected; the test file is removed, the folder stays |
 | `run benchmark ai` | each chip measured by a runtime, or a row that says what to install | all four chips measured and checked in 404 s (below). Without any runtime: every chip unmeasured in 2 s, with `problem` and `hint`; before the fix, the hint of the Arc offered CUDA (see Problems) |
 | `run benchmark ai gpu.0 gpu.1 --backend directml` | both GPUs measured by DirectML only; a wrong result is rejected by the check | both measured and checked in 64 s, each with its own numbers (the RTX at 71 °C while measured: the adapter goes by its LUID, see CHANGELOG.md, "Não lançado"); on the Arc, the two fp16 matmuls gave wrong results and were rejected (below) |
+| `run benchmark ai gpu.0 gpu.1 --backend vulkan` | the bandwidth of each GPU, checked; no TOPS and no score, but `checked: true` and the LLM ceilings | as expected, in 25 s (below) |
+| `run benchmark ai gpu.1` with OpenVINO, DirectML and Vulkan installed | every runtime measures; the chip keeps a runtime that measured compute | as expected: OpenVINO kept (score 783), the DirectML and Vulkan tests listed in `tests` |
 | `run benchmark ai` errors (`--backend bogus`, `gpu.9`, `--seconds abc`), `run benchmark bogus` | `error:` + `hint:`, exit code 2 | as expected |
 | `get runs`, `get health`, `logs run` | the state of each run; `out_of_memory`, `nonzero_exit` and `timeout` classified; temperatures with `sensors`; a run whose process is gone becomes `lost` | as expected: a run that ends well (`ok`, 0.9 s, `gpu.0:53`), one that raises a CUDA out-of-memory (`out_of_memory`), a command that printed `working` and exited with 3 (`exit code 3: working`), a command stopped after 2 s (`timeout`, exit code 124), and a run whose process exited without an end event (`running` for the first 60 s, then `lost`) |
 | errors (unknown option, output format, verb, resource, device, run; `--` with a command; a missing or absent `--log`) | `error:` + `hint:`, exit code 2 (`-o json`: `{"error", "hint"}`) | as expected |
@@ -117,6 +119,18 @@ the best score (2254 against 1394). On the Arc, DirectML's bandwidth (71.1 GB/s 
 OpenVINO's (48.6 GB/s), but its int8 is 30× slower and its fp16 matmul is wrong; OpenVINO keeps the best score (787 against 460).
 DirectML reports neither `int8_runs_as` nor `release_s`, as documented.
 
+### Vulkan (`--backend vulkan`, ADR-0024)
+
+Run the same day in 25 s, matrix × vector in fp32 in a compute shader, checked against NumPy (relative error 0.0000):
+
+| Chip | 256 MB | 512 MB | Bandwidth kept | Declared | Other runtimes | LLM ceilings (tok/s) |
+|---|---|---|---|---|---|---|
+| `gpu.0` RTX 4060 | 225.8 GB/s | 241.8 GB/s | 241.8 GB/s (94%) | 256.0 | CUDA 248.2, DirectML 228.8 | 1.5B 293.1, 3B 146.5, 7B 62.8 |
+| `gpu.1` Arc | 68.7 GB/s | 68.7 GB/s | 68.7 GB/s (77%) | 89.6 | OpenVINO 48.6, DirectML 71.1 | 3B 41.6, 7B 17.8, 14B 8.9 |
+
+Both rows are `checked: true` with int8 and fp16 `null` ("not measured by vulkan") and no score. On the Arc, Vulkan holds about
+69 GB/s at both sizes, where OpenVINO and DirectML fell to 7 and 23 GB/s at some sizes.
+
 ### LLM size band (ADR-0021)
 
 Ceilings in tokens/s, int4, from each chip's best checked bandwidth (the three largest sizes that fit its memory with 1 GB
@@ -151,8 +165,8 @@ Fixed (see CHANGELOG.md, "Não lançado"):
 
 Open:
 
-- In `get devices` the Arc has no hint when only Vulkan is present, because Vulkan counts as a backend (it runs AI elsewhere), but
-  `run benchmark ai` cannot measure with it; the hint to install a measuring runtime appears only in the benchmark row.
+- In `get devices` the Arc has no hint when only Vulkan is present, because Vulkan counts as a backend. `run benchmark ai` now
+  measures its bandwidth with Vulkan when wgpu is installed (ADR-0024), and otherwise its row says to install wgpu.
 - No CPU temperature: the ACPI thermal zone this library reads on Windows (`MSAcpi_ThermalZoneTemperature`) is not supported by
   this laptop's firmware, so `get usage` and every `peak_cpu_temperature_c` are null. This is the documented behaviour; it means
   the CPU and the two chips that share its die (Arc, NPU) have no temperature here. Other sources tried without administrator
