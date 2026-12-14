@@ -103,14 +103,15 @@ class Console:
         self._cmds = {}        # (verb, resource or alias) -> {f, help, resource, aliases, columns, fields, options}
         self._order = []
 
-    def command(self, verb, resource, help_text, aliases=(), columns=None, fields=None, options=None, text=None, names=()):
+    def command(self, verb, resource, help_text, aliases=(), columns=None, fields=None, options=None, text=None, names=(), takes_command=False):
         """columns: those of the default table (-o wide and json show all of them); fields: {field: what it is}, for explain; options: the
         options the command accepts (with '_' in place of '-'): an option outside them is an error; None = accepts any; text: the field
         that holds a document, printed as is in table mode (JSON keeps the whole object); names: the fixed names the command takes
-        (offered by Tab completion)"""
+        (offered by Tab completion); takes_command: it runs the command given after -- (any other command refuses one)"""
         def register_fn(f):
             c = {'f': f, 'help': help_text, 'resource': resource, 'aliases': tuple(aliases), 'columns': columns, 'fields': dict(fields or {}),
-                 'options': None if options is None else tuple(options), 'text': text, 'names': tuple(names)}
+                 'options': None if options is None else tuple(options), 'text': text, 'names': tuple(names),
+                 'takes_command': takes_command}
             for r in (resource, *aliases): self._cmds[(verb, r)] = c
             self._order.append((verb, resource)); return f
         return register_fn
@@ -126,7 +127,8 @@ class Console:
         cmds = '\n'.join(f'  {v} {r}'.ljust(width + 4) + self._cmds[(v, r)]['help'] for v, r in self._order)
         fixed = '\n'.join(f'  {c}'.ljust(width + 4) + a for c, a in self.BUILTIN_COMMANDS)
         return (f'{self.name} {self.version} — {self.description}\n\nUsage: {self.name} <verb> <resource> [name...] [--option value] '
-                f'[-o table|wide|json] [--no-headers] [-- command...]\n\n{cmds}\n{fixed}')
+                f'[-o table|wide|json] [--no-headers]{" [-- command...]" if any(c["takes_command"] for c in self._cmds.values()) else ""}'
+                f'\n\n{cmds}\n{fixed}')
 
     def explain(self, resource):
         """the fields of a resource (by name, singular or alias), merging those of all its commands"""
@@ -207,6 +209,8 @@ class Console:
             if outside:
                 accepted = ', '.join(f'--{o.replace("_", "-")}' for o in c['options']) or 'none'
                 raise Error(f'unknown option: --{outside[0].replace("_", "-")}', f'{self.name} {verb} {c["resource"]} accepts: {accepted}')
+        if rest and not c['takes_command']:
+            raise Error(f'unexpected command after --: {" ".join(rest)}', f'{self.name} {verb} {c["resource"]} takes no command after --')
         data = c['f'](names, op, rest)
         if c['text'] and fmt != 'json' and isinstance(data, dict) and c['text'] in data: return data[c['text']].rstrip('\n'), fmt, None, header
         return data, fmt, (None if fmt == 'wide' else c['columns']), header

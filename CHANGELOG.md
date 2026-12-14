@@ -12,6 +12,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **Comando depois de `--` ignorado:** a linha de uso anunciava `[-- command...]`, mas nenhum comando roda um, e `get devices -- ls`
+  listava os devices e descartava o `ls` sem aviso. Agora só um comando que roda outro aceita o `--`; os demais dão erro, e a linha
+  de uso só mostra `[-- command...]` quando algum comando o aceita.
 - **Tab depois do recurso:** o completar só conhecia o verbo e o recurso; `run benchmark <Tab>` oferecia `benchmark` de novo, e
   `explain <Tab>` e `completion <Tab>` não ofereciam nada. Agora o Tab completa os nomes fixos do comando (`ai`, `disk`,
   `memory`), as opções depois de um `-`, os formatos depois de `-o`, os recursos do `explain` e os shells do `completion`, no bash e

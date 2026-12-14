@@ -24,7 +24,7 @@ def con():
         if not names: raise Error('missing chip name', 'list the names with: test get chips')
         return {'id': names[0], 'backends': ['cuda', 'vulkan'], 'detail': options.get('detail', False)}
 
-    @c.command('exec', 'chip', 'runs a command on the chip', options=('timeout',))
+    @c.command('exec', 'chip', 'runs a command on the chip', options=('timeout',), takes_command=True)
     def _exec(names, options, rest):
         return {'chip': names[0], 'timeout': options.get('timeout'), 'command': rest}
 
@@ -193,6 +193,22 @@ def test_completion_covers_the_name_and_the_aliases(capsys):
     ps, sh = c.completion('powershell'), c.completion('bash')
     assert "-CommandName 'test-full', 'tc'" in ps
     assert sh.rstrip().endswith('complete -F _test_full test-full tc')
+
+
+def test_a_command_after_double_dash_is_an_error_where_nothing_runs_it(con, capsys):
+    """get devices -- ls ran the listing and dropped 'ls' in silence: only a command that runs one takes what comes after --"""
+    exit_code, out, _ = _run_cmd(con, capsys, 'get', 'chips', '-o', 'json', '--', 'ls')
+    e = json.loads(out)
+    assert exit_code == 2 and e['error'] == 'unexpected command after --: ls' and 'takes no command' in e['hint']
+    exit_code, out, _ = _run_cmd(con, capsys, 'exec', 'chip', 'gpu0', '-o', 'json', '--', 'ls')
+    assert exit_code == 0 and json.loads(out)['command'] == ['ls']
+
+
+def test_the_usage_line_shows_double_dash_only_when_a_command_takes_it(con):
+    """the usage line promised [-- command...] in a program where no command runs one"""
+    assert '[-- command...]' in con.help()
+    c = Console('prog', '1.0', 'x'); c.command('get', 'chips', 'list')(lambda n, o, r: [])
+    assert '[-- command...]' not in c.help() and '[--no-headers]' in c.help()
 
 
 def _completion_console():
