@@ -84,6 +84,10 @@ def _parse_argv(argv):
         if a in ('-o', '--output'):                                     # always the format (the output file is --file)
             if k + 1 >= len(argv): raise Error('missing format after -o', f'use -o {" or -o ".join(FORMATS)}')
             fmt = argv[k + 1]; k += 2; continue
+        if a.startswith('--output='):
+            fmt = a.split('=', 1)[1]
+            if not fmt: raise Error('missing format after -o', f'use -o {" or -o ".join(FORMATS)}')
+            k += 1; continue
         if a.startswith('--') and '=' in a:                                # --key=value
             name, value = a[2:].split('=', 1); op[name.replace('-', '_')] = value; k += 1; continue
         if a.startswith('--'):
@@ -247,7 +251,7 @@ class Console:
         output, errors = _utf8(output or sys.stdout), _utf8(errors or sys.stderr)
         argv = list(sys.argv[1:] if argv is None else argv)
         before = argv[:argv.index('--')] if '--' in argv else argv          # the chosen format also applies to a parsing error
-        fmt = 'json' if any(before[i] in ('-o', '--output') and before[i + 1:i + 2] == ['json'] for i in range(len(before))) else 'table'
+        fmt = 'json' if ('--output=json' in before or any(before[i] in ('-o', '--output') and before[i + 1:i + 2] == ['json'] for i in range(len(before)))) else 'table'
         try:
             data, fmt, columns, header_row = self._execute(argv)
         except Error as e:

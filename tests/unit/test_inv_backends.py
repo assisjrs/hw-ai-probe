@@ -320,3 +320,28 @@ def test_the_driver_attributes_are_read_once_per_process(monkeypatch):
         assert calls['readings'] == 1
     finally:
         cuda._driver_attributes.cache_clear()
+
+
+def test_plugins_recognise_vendor_by_pci_model_or_name_when_vendor_is_missing():
+    """without CIM (sandbox), vendor is None: plugins fall back to PCI vendor ID (model) or device name, while respecting an explicit other vendor"""
+    from hw_ai_probe.inventory.common import new_device
+    intel_model = new_device('npu', name='Accelerator', model='pci:8086:7d1d')
+    intel_name = new_device('npu', name='Intel(R) AI Boost')
+    other_vendor = new_device('npu', name='Intel(R) AI Boost', model='pci:8086:7d1d', vendor='OtherVendor')
+    assert 'OpenVINO' in (openvino.hint(intel_model) or '') and openvino.can_measure(intel_model)
+    assert 'OpenVINO' in (openvino.hint(intel_name) or '') and openvino.can_measure(intel_name)
+    assert openvino.hint(other_vendor) is None and not openvino.can_measure(other_vendor)
+
+    nv_model = new_device('gpu', name='Display', model='pci:10de:28a0')
+    nv_name = new_device('gpu', name='NVIDIA GeForce RTX 4060')
+    nv_other = new_device('gpu', name='NVIDIA GeForce RTX 4060', model='pci:10de:28a0', vendor='OtherVendor')
+    assert 'nvidia-smi' in (cuda.hint(nv_model) or '') and cuda.can_measure(nv_model)
+    assert 'nvidia-smi' in (cuda.hint(nv_name) or '') and cuda.can_measure(nv_name)
+    assert cuda.hint(nv_other) is None and not cuda.can_measure(nv_other)
+
+    amd_model = new_device('gpu', name='Display', model='pci:1002:744c')
+    amd_name = new_device('gpu', name='AMD Radeon RX 7900')
+    amd_other = new_device('gpu', name='AMD Radeon RX 7900', model='pci:1002:744c', vendor='OtherVendor')
+    assert 'ROCm' in (rocm.hint(amd_model) or '')
+    assert 'ROCm' in (rocm.hint(amd_name) or '')
+    assert rocm.hint(amd_other) is None

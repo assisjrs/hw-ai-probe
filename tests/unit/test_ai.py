@@ -1080,3 +1080,17 @@ def test_an_unwritable_file_is_an_error_before_measuring(monkeypatch, capsys, tm
     target = tmp_path / 'new' / 'ai.json'
     assert main.console(collect=_inventory).run(['run', 'benchmark', 'ai', 'cpu.0', '--file', str(target)]) != 0   # the measure failed
     assert target.parent.is_dir() and list(target.parent.iterdir()) == []      # tried, nothing left behind
+
+
+def test_a_gpu_with_only_a_bandwidth_runtime_also_hints_compute_runtimes():
+    """a GPU listing only vulkan (without wgpu) used to hint only wgpu, hiding that OpenVINO or DirectML can measure TOPS and score;
+    with --backend vulkan the hint stays focused on vulkan only"""
+    inv = _inventory(); inv['devices'][2]['vendor'] = 'Intel Corporation'
+    inv['devices'][2]['backends'] = [{'name': 'vulkan', 'index': 0}]
+    r = ai.measure(inv, None, ['gpu.1'], meters={'vulkan': lambda c, t, s: None}, declared_from=lambda inv: [])
+    h = r['devices'][0]['hint']
+    assert 'pip install wgpu numpy' in h and 'set backend-python vulkan' in h
+    assert 'openvino' in h and 'directml' in h and 'TOPS' in h and 'score' in h and 'cuda' not in h
+    r_only = ai.measure(inv, None, ['gpu.1'], meters={'vulkan': lambda c, t, s: None}, declared_from=lambda inv: [], backends=['vulkan'])
+    h_only = r_only['devices'][0]['hint']
+    assert 'pip install wgpu numpy' in h_only and 'openvino' not in h_only and 'directml' not in h_only

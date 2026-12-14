@@ -147,3 +147,69 @@ def test_warnings_come_out_in_stable_order():
     c = fake_ctx(); c.dxgi = breaks; c.dxcore = breaks
     sources = [w['source'] for w in inventory.collect(c)['warnings']]
     assert sources == sorted(sources)
+
+
+def test_all_cim_sections_empty_with_only_registry_gpu_mem_warns_cim():
+    """when WMI is blocked, PowerShell still returns a non-empty JSON with gpu_mem from the registry and empty CIM lists:
+    the warning must still be 'cim' (not only 'cim.disks'), and the DXGI fallback keeps registry memory_mb and unique PCIe link"""
+    ps = {'gpu': [], 'gpu_mem': [{'name': 'Fake Discrete 8G', 'mem': 8585740288}],
+          'accel': [], 'mem_total': None, 'mem_modules': [], 'disks': [], 'disks_win32': [], 'audio': []}
+    c = _without_cim(); c.find = lambda n: None
+    c.run_cmd = lambda cmd, timeout=60: json.dumps(ps) if cmd[0] == 'powershell' else None
+    c.dxgi = lambda: [{'index': 0, 'name': 'Fake Discrete 8G', 'vendor_id': '10de', 'device_id': '28a0',
+                       'dedicated_mb': 7956, 'shared_mb': 16000, 'software': False, 'luid': '0x0_0xa'}]
+    c.dxcore = lambda: [{'luid': '0x0_0xa', 'name': 'Fake Discrete 8G', 'integrated': False, 'hardware': True}]
+    c.pcie = lambda: {'PCI\\VEN_10DE&DEV_28A0&SUBSYS_2&REV_A1\\4&2': {'max_generation': 4, 'max_lane_count': 8}}
+    inv = inventory.collect(c)
+    assert 'cim' in _sources(inv) and 'cim.disks' not in _sources(inv)
+    gpu = next(d for d in inv['devices'] if d['name'] == 'Fake Discrete 8G')
+    assert gpu['memory_mb'] == 8188 and gpu['max_pcie_generation'] == 4 and gpu['max_pcie_lane_count'] == 8
+
+
+def test_without_cim_two_identical_gpus_do_not_guess_pcie_link():
+    """two GPUs with the same PCI vendor:device without pnp_device_id must not guess which link belongs to which"""
+    c = _without_cim(); c.find = lambda n: None
+    c.dxgi = lambda: [{'index': 0, 'name': 'Twin GPU', 'vendor_id': '10de', 'device_id': '28a0',
+                       'dedicated_mb': 7956, 'shared_mb': 16000, 'software': False, 'luid': '0x0_0xa'},
+                      {'index': 1, 'name': 'Twin GPU', 'vendor_id': '10de', 'device_id': '28a0',
+                       'dedicated_mb': 7956, 'shared_mb': 16000, 'software': False, 'luid': '0x0_0xb'}]
+    c.pcie = lambda: {'PCI\\VEN_10DE&DEV_28A0\\4&1': {'max_generation': 4, 'max_lane_count': 16},
+                      'PCI\\VEN_10DE&DEV_28A0\\4&2': {'max_generation': 3, 'max_lane_count': 8}}
+    gpus = [d for d in inventory.collect(c)['devices'] if d['type'] == 'gpu']
+    assert len(gpus) == 2 and all(g['max_pcie_generation'] is None and g['max_pcie_lane_count'] is None for g in gpus)
+
+
+def test_dxcore_npu_sets_model_and_shared_memory():
+    """an NPU from DXCore carries PCI model and shared_memory (from integrated or shared memory), and receives the OpenVINO hint without CIM"""
+    c = _without_cim(); c.find = lambda n: None
+    c.dxcore = lambda: [
+        {'luid': '0x0_0xa', 'name': 'Fake Discrete 8G', 'integrated': False, 'hardware': True},
+        {'luid': '0x0_0xb', 'name': 'Fake Graphics', 'integrated': True, 'hardware': True},
+        {'luid': '0x0_0xc1', 'name': 'NPU Integrated Flag', 'integrated': True, 'hardware': True,
+         'vendor_id': '8086', 'device_id': '7d1d', 'dedicated_mb': 0, 'shared_mb': 18361},
+        {'luid': '0x0_0xc2', 'name': 'Intel(R) AI Boost', 'integrated': None, 'hardware': True,
+         'vendor_id': '8086', 'device_id': '7d1d', 'dedicated_mb': 0, 'shared_mb': 18361},
+        {'luid': '0x0_0xc3', 'name': 'Dedicated NPU', 'integrated': None, 'hardware': True,
+         'dedicated_mb': 4096, 'shared_mb': 18361},
+    ]
+    npus = {d['name']: d for d in inventory.collect(c)['devices'] if d['type'] == 'npu'}
+    assert npus['NPU Integrated Flag']['model'] == 'pci:8086:7d1d' and npus['NPU Integrated Flag']['shared_memory'] is True
+    assert npus['Intel(R) AI Boost']['model'] == 'pci:8086:7d1d' and npus['Intel(R) AI Boost']['shared_memory'] is True
+    assert 'OpenVINO' in (npus['Intel(R) AI Boost']['hint'] or '')
+    assert npus['Dedicated NPU']['shared_memory'] is False
+
+
+def test_a_cim_npu_takes_shared_memory_from_its_dxcore_adapter():
+    """an NPU that CIM lists came out with shared_memory false, though it runs on the system RAM: DXCore says so (no dedicated
+    memory, shared memory), matched by the PCI model even when the names differ. One with its own memory stays false"""
+    from test_inv_windows import PS
+    ps = json.loads(json.dumps(PS)); ps['accel'] = [{'Name': 'NPU Compute Accelerator Device', 'Manufacturer': 'Fake', 'PNPClass': 'ComputeAccelerator',
+                                                    'PNPDeviceID': 'PCI\\VEN_8086&DEV_7D1D'}]
+    def npu(dedicated_mb):
+        c = _without_cim(); before = fake_ctx().run_cmd
+        c.run_cmd = lambda cmd, timeout=60: json.dumps(ps) if cmd[0] == 'powershell' else before(cmd, timeout)
+        c.dxcore = lambda: DXCORE[:3] + [{'luid': '0x0_0xc', 'name': 'Fake AI Boost', 'integrated': None, 'hardware': True,
+                                          'vendor_id': '8086', 'device_id': '7d1d', 'dedicated_mb': dedicated_mb, 'shared_mb': 18361}]
+        return next(d for d in inventory.collect(c)['devices'] if d['type'] == 'npu')
+    assert npu(0)['shared_memory'] is True
+    assert npu(4096)['shared_memory'] is False

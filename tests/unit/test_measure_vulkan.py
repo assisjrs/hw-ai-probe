@@ -49,7 +49,17 @@ def test_vulkan_measures_the_device_in_the_python_that_has_wgpu():
     cmd = calls[1]
     assert cmd[1] == '-I' and cmd[2].endswith('_measure_vulkan.py')
     assert cmd[3:] == ['1', '2.0', '256', str(ai.measure_limit_s(vulkan.MEASURE_TIME_S)), 'pci:10de:28a0', '0']
-    assert r == {'checked': {}}
+    assert r == {'checked': {}, 'measured': ['bandwidth']}
+
+
+def test_the_vulkan_answer_says_it_measures_the_bandwidth_only():
+    """the plugin adds what Vulkan measures (its MEASURES, the one place that says it), so a chip is not failed for the compute
+    it never tried (ADR-0024); a problem stays a problem"""
+    from hw_ai_probe.inventory.backends import vulkan
+    assert vulkan.MEASURES == ('bandwidth',)
+    assert vulkan.measure(_ctx([], output='{"checked": {"bandwidth": true}}'), 0, 2.0)['measured'] == ['bandwidth']
+    problem = vulkan.measure(_ctx([], output='{"problem": "x", "hint": "y"}'), 0, 2.0)
+    assert problem == {'problem': 'x', 'hint': 'y'}
 
 
 def test_vulkan_takes_only_a_python_that_also_has_numpy():
@@ -205,13 +215,13 @@ def test_past_its_time_limit_the_vulkan_script_starts_no_test(monkeypatch):
     assert out['tests'] == [] and out['checked'] == {'bandwidth': False} and out['check'][0].count('left out') == 2
 
 
-def test_the_vulkan_script_says_it_measures_the_bandwidth_only(monkeypatch):
-    """the answer says which measures this runtime takes, so a chip is not failed for the compute it never tried (ADR-0024)"""
+def test_the_vulkan_script_answers_no_compute(monkeypatch):
+    """the script measures the bandwidth only: no float type and no int8 precision in its answer"""
     mod = _script(monkeypatch)
     monkeypatch.setattr(mod, '_device', lambda index, model, ordinal: ('device', 'GPU name'))
     monkeypatch.setattr(mod, '_bandwidth', lambda device, seconds, sizes, out: out['checked'].update(bandwidth=True))
     r = mod.main(0, 0.01, [256], None, 'pci:10de:28a0', 0)
-    assert r['measured'] == ['bandwidth'] and r['checked'] == {'bandwidth': True}
+    assert r['checked'] == {'bandwidth': True} and 'measured' not in r
     assert r['precision'] is None and r['int8_runs_as'] is None
     json.dumps(r)
 

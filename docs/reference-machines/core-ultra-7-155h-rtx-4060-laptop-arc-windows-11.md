@@ -28,7 +28,6 @@ Each runtime lives in its own Python environment; the library found them with `s
 | PyTorch 2.7.1 + CUDA 12.8, NumPy 2.3.5, Python 3.12.16 | yes (the first environment with `torch` in the search folder) | `gpu.0` as `cuda:0` |
 | OpenVINO 2026.5.0 + NumPy 2.5.5, Python 3.12.16 | yes | all four chips: `CPU`, `GPU.0` (the Arc), `GPU.1` (the RTX 4060, through its OpenCL driver) and `NPU` |
 | ONNX Runtime 1.24.4 with DirectML + NumPy 2.5.5 + ONNX 1.23.2, Python 3.12.16 | yes, in an environment of its own added to the search folders (`set python-search <folder> --add`) | both GPUs: `directml:1` the RTX 4060, `directml:0` the Arc (the DXGI order of this laptop) |
-
 | wgpu 0.33.0 + NumPy 2.5.5, Python 3.12.16 | yes, in an environment of its own in the same search folder | both GPUs through Vulkan (`vulkan:0` the Arc, `vulkan:1` the RTX, from `vulkaninfo`); bandwidth only (ADR-0024) |
 
 ## Expected vs found
@@ -133,14 +132,14 @@ Both rows are `checked: true` with int8 and fp16 `null` ("not measured by vulkan
 
 ### LLM size band (ADR-0021)
 
-Ceilings in tokens/s, int4, from each chip's best checked bandwidth (the three largest sizes that fit its memory with 1 GB
-left):
+Ceilings in tokens/s, int4, from each chip's best checked bandwidth (the higher of `memory_bandwidth_gb_s` and any checked
+`int4 LLM decode` test of that runtime; the three largest sizes that fit its memory with 1 GB left):
 
 | Chip | Memory | Bandwidth | Band | tok/s |
 |---|---|---|---|---|
 | `cpu.0` | 32213 MB | 74.0 GB/s | 7B, 14B, 32B | 19.2, 9.6, 4.2 |
 | `gpu.0` RTX 4060 Laptop | 8188 MB | 248.2 GB/s | 1.5B, 3B, 7B | 300.8, 150.4, 64.5 |
-| `gpu.1` Arc | 18432 MB | 48.6 GB/s | 3B, 7B, 14B | 41.8, 17.9, 8.9 |
+| `gpu.1` Arc | 18432 MB | 48.6 GB/s (68.9 GB/s int4 decode) | 3B, 7B, 14B | 41.8, 17.9, 8.9 |
 | `npu.0` AI Boost | 16106 MB | 48.5 GB/s | 3B, 7B, 14B | 29.4, 12.6, 6.3 |
 
 ## Declared capability
@@ -161,13 +160,14 @@ Fixed (see CHANGELOG.md, "Não lançado"):
   `fp16`.
 - Without any runtime, the hint for the Arc (`gpu.1`) in `run benchmark ai` was "install cuda or directml or openvino", and CUDA
   cannot run on it. Each measuring plugin now says which chips it accepts (`can_measure`), and the hint names only those runtimes:
-  DirectML or OpenVINO for the Arc. Since Vulkan measures the bandwidth (ADR-0024) and the Arc lists it, its hint is now the one
-  for Vulkan: install wgpu and NumPy.
+  DirectML or OpenVINO for the Arc. Since Vulkan measures the bandwidth (ADR-0024) and the Arc lists it, its hint suggests `wgpu`
+  and NumPy for bandwidth, and also points to `directml` or `openvino` for TOPS and score.
 
 Open:
 
 - In `get devices` the Arc has no hint when only Vulkan is present, because Vulkan counts as a backend. `run benchmark ai` now
-  measures its bandwidth with Vulkan when wgpu is installed (ADR-0024), and otherwise its row says to install wgpu.
+  measures its bandwidth with Vulkan when wgpu is installed (ADR-0024), and otherwise its row suggests `wgpu` for bandwidth and
+  `directml` or `openvino` for TOPS and score.
 - No CPU temperature: the ACPI thermal zone this library reads on Windows (`MSAcpi_ThermalZoneTemperature`) is not supported by
   this laptop's firmware, so `get usage` and every `peak_cpu_temperature_c` are null. This is the documented behaviour; it means
   the CPU and the two chips that share its die (Arc, NPU) have no temperature here. Other sources tried without administrator

@@ -9,7 +9,9 @@ def test_every_runtime_rounds_the_compute_tops_the_same_way():
     """CUDA rounded the TOPS to one decimal and OpenVINO to two: an attention test of 0.03 TOPS came out as 0.0 TOPS, checked. Each
     script that measures compute rounds its TOPS with TOPS_DECIMALS, and the value is the same in all of them (Vulkan measures the
     bandwidth only, ADR-0024)"""
-    compute = [p for p in SCRIPTS if "'measured'" not in p.read_text(encoding='utf-8')]   # without 'measured', it takes every measure
+    from hw_ai_probe import ai
+    bandwidth_only = ai._bandwidth_only_backends()                       # the plugins whose MEASURES has no compute
+    compute = [p for p in SCRIPTS if p.stem[len('_measure_'):] not in bandwidth_only]
     assert len(compute) >= 2
     values = {}
     for path in compute:

@@ -1,13 +1,19 @@
 """The adapters through Windows DXCore, by ctypes, with no dependency. What only it says:
   · whether the adapter is INTEGRATED (the system's own signal; the 'little dedicated memory' rule gets APUs with reserved memory wrong);
-  · the compute-only accelerators (the NPU), which DXGI does not list, with the name and the LUID (the same as the performance counters).
-  list_all() → [{'luid', 'name', 'integrated' (None if the driver does not say), 'hardware'}] (outside Windows, without DXCore or on failure: [])
+  · the compute-only accelerators (the NPU), which DXGI does not list, with the name, PCI ids, memory and LUID (the same as the performance counters).
+  list_all() → [{'luid', 'name', 'vendor_id', 'device_id', 'dedicated_mb', 'shared_mb', 'integrated' (None if the driver does not say), 'hardware'}] (outside Windows, without DXCore or on failure: [])
 The list is the one of generic machine learning adapters (it includes GPUs and NPUs); without it, the compute one."""
 import ctypes, os
+
+MB = 1048576
 
 
 class _GUID(ctypes.Structure):
     _fields_ = [('a', ctypes.c_uint32), ('b', ctypes.c_uint16), ('c', ctypes.c_uint16), ('d', ctypes.c_ubyte * 8)]
+
+
+class _HardwareID(ctypes.Structure):
+    _fields_ = [('vendor', ctypes.c_uint32), ('device', ctypes.c_uint32), ('subsys', ctypes.c_uint32), ('rev', ctypes.c_uint32)]
 
 
 def _guid(text):
@@ -24,7 +30,7 @@ ATTRIBUTES = (_guid('{b71b0d41-1088-422f-a27c-0250b7d3a988}'),            # D3D1
 RELEASE, FACTORY_CREATE_LIST, LIST_GET_ADAPTER, LIST_COUNT = 2, 3, 3, 4
 ADAPTER_PROPERTY, ADAPTER_SIZE = 6, 7
 # the properties (DXCoreAdapterProperty)
-LUID, DESCRIPTION, IS_HARDWARE, IS_INTEGRATED = 0, 2, 11, 12
+LUID, DESCRIPTION, HARDWARE_ID, DEDICATED_ADAPTER_MEMORY, SHARED_SYSTEM_MEMORY, IS_HARDWARE, IS_INTEGRATED = 0, 2, 3, 7, 9, 11, 12
 
 
 def _method(obj, index, restype, *argtypes):
@@ -41,8 +47,15 @@ def _adapter(a):
     if get_size(a, DESCRIPTION, ctypes.byref(n)) == 0 and n.value:
         buf = ctypes.create_string_buffer(n.value)
         if get(a, DESCRIPTION, n.value, buf) == 0: name = buf.value.decode('utf-8', 'replace').strip() or None
+    hwid = _HardwareID()
+    has_hwid = get(a, HARDWARE_ID, ctypes.sizeof(hwid), ctypes.byref(hwid)) == 0 and hwid.vendor
+    dedicated, shared = ctypes.c_uint64(), ctypes.c_uint64()
+    ded_mb = round(dedicated.value / MB) if get(a, DEDICATED_ADAPTER_MEMORY, 8, ctypes.byref(dedicated)) == 0 else None
+    sh_mb = round(shared.value / MB) if get(a, SHARED_SYSTEM_MEMORY, 8, ctypes.byref(shared)) == 0 else None
     is_integrated, hardware = ctypes.c_bool(), ctypes.c_bool()
     return {'luid': f'0x{luid[1]:08x}_0x{luid[0]:08x}', 'name': name,
+            'vendor_id': f'{hwid.vendor:04x}' if has_hwid else None, 'device_id': f'{hwid.device:04x}' if has_hwid else None,
+            'dedicated_mb': ded_mb, 'shared_mb': sh_mb,
             'integrated': is_integrated.value if get(a, IS_INTEGRATED, 1, ctypes.byref(is_integrated)) == 0 else None,
             'hardware': hardware.value if get(a, IS_HARDWARE, 1, ctypes.byref(hardware)) == 0 else None}
 

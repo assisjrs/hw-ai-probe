@@ -50,8 +50,9 @@ Not for: choosing where to run a task or running AI models — that is the job o
   RAM). `power_source` says ac or battery (on battery a laptop measures 30-60% less); `power_profile` the power plan or profile the
   clocks followed (on Windows the plan only, not the Windows 11 power mode slider); each chip has `peak_temperature_c` and `peak_cpu_temperature_c` (a chip near its limit slows down). Compare chips
   by the measured numbers, under the same power source and profile.
-- `llm_<N>b_int4_tok_s`: the ceiling of tokens/s for an N-billion-parameter LLM in int4 on that chip (bandwidth ÷ weights; one
-  user, whole model in that chip memory with 1 GB left for context and runtime; real programs reach ~60–85%; null = does not fit, or no checked bandwidth).
+- `llm_<N>b_int4_tok_s`: the ceiling of tokens/s for an N-billion-parameter LLM in int4 on that chip (the highest checked bandwidth of
+  that runtime — including `int4 LLM decode` when higher than `memory_bandwidth_gb_s` — ÷ weights; one user, whole model in that
+  chip memory with 1 GB left for context and runtime; real programs reach ~60–85%; null = does not fit, or no checked bandwidth).
   N comes from 0.5, 1, 1.5, 3, 7, 14, 32, 70, 120, 235, 405, 671 (0.5 is written `0_5`: `llm_0_5b_int4_tok_s`), and each chip has only
   its band of three: the largest sizes that fit its memory (the three smallest when fewer fit). A size missing from a chip is outside
   its band, not an error.

@@ -108,3 +108,14 @@ def test_a_log_that_does_not_exist_is_an_error(tmp_path, capsys, argv):
     missing = str(tmp_path / 'nothing.jsonl')
     e = _json(capsys, *argv, '--log', missing, code=2)
     assert e['error'].startswith('log not found') and '--log' in e['hint']
+
+
+def test_logs_run_follow_outputs_ascii_json(tmp_path, capsys):
+    """the rest of the console writes ASCII JSON (readable on any Windows code page): --follow must match"""
+    path = str(tmp_path / 'runs.jsonl')
+    with s.Run(path, 'accents') as r: r.heartbeat('ação concluída')
+    exit_code = console(collect=lambda: {}).run(['logs', 'run', 'accents', '--log', path, '--follow'])
+    out = capsys.readouterr().out
+    assert exit_code == 0 and out.isascii()
+    events = [json.loads(line) for line in out.splitlines()]
+    assert events[1]['message'] == 'ação concluída'

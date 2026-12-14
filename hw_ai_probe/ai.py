@@ -255,14 +255,30 @@ def plugin_measure_hints():
             if hasattr(mod, 'measure') and getattr(mod, 'MEASURE_HINT', None)}
 
 
+def _bandwidth_only_backends():
+    """backends whose plugin measures no compute (MEASURES without int8 nor fp16: no TOPS and no score, such as Vulkan; ADR-0024)"""
+    return {name for name, mod in _backends.discover() if hasattr(mod, 'measure') and getattr(mod, 'MEASURES', None) is not None
+            and not {'int8', 'fp16'} & set(mod.MEASURES)}
+
+
 def _no_runtime_hint(d, hints, backends=None):
     """what to do when no runtime measures the chip: the device hint (what to install for it); else what the runtimes it already
-    lists need in order to measure (hints: {backend: text or function of the device}); else the runtimes that can measure it.
+    lists need in order to measure (hints: {backend: text or function of the device}), plus compute runtimes when all listed
+    backends only measure bandwidth (unless filtered by --backend); else the runtimes that can measure it.
     backends: only the runtimes the run was asked to use (None = all)"""
     if d.get('hint'): return d['hint']
-    listed = list(dict.fromkeys(h(d) if callable(h) else h for h in (hints[b['name']] for b in d.get('backends') or []
-                                if b['name'] in hints and (not backends or b['name'] in backends))))
-    if listed: return '; or '.join(listed)
+    listed_names = [b['name'] for b in d.get('backends') or [] if b['name'] in hints and (not backends or b['name'] in backends)]
+    listed = list(dict.fromkeys(h(d) if callable(h) else h for h in (hints[n] for n in listed_names)))
+    if listed:
+        text = '; or '.join(listed)
+        bw_only = _bandwidth_only_backends()
+        if not backends and set(listed_names) <= bw_only:
+            compute = [n for n in measuring_backends(d) if n not in bw_only and n not in listed_names]
+            if compute:
+                backend = compute[0] if len(compute) == 1 else '<backend>'
+                text += (f"; for TOPS and score, install {' or '.join(compute)} in a Python environment and point the library to it: "
+                         f'hw-ai-probe set backend-python {backend} <python> (or set python-search <folder>)')
+        return text
     found = measuring_backends(d); backend = found[0] if len(found) == 1 else '<backend>'
     return (f"install {' or '.join(found) or 'an AI runtime'} in a Python environment and point the library to it: "
             f'hw-ai-probe set backend-python {backend} <python> (or set python-search <folder>)')
@@ -354,7 +370,7 @@ def _from_runtime(base, backend, m):
     if missing:
         row['check'] = '; '.join(x for x in (f"{', '.join(missing)}: not run natively by this chip with {backend} (left out, not a "
                                                f"failed check)", row.get('check')) if x)
-    if m.get('measured') is not None:                                   # a runtime that takes only some measures (Vulkan; ADR-0024)
+    if m.get('measured') is not None:              # a runtime that takes only some measures: its plugin's MEASURES (Vulkan; ADR-0024)
         untried = [CHECK_BY_TEST[k] for k in MEASURES if CHECK_BY_TEST[k] not in m['measured']]
         missing += untried
         if untried:
