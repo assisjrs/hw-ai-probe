@@ -83,8 +83,9 @@ def test_the_python_api_for_gpu_usage(monkeypatch):
 def test_explain_fields_exist_in_the_contract():
     from hw_ai_probe import __main__ as main
     con = main.console()
-    for resource, output in (('devices', 'get devices'), ('usage', 'get usage'), ('benchmark', 'run benchmark memory'), ('runs', 'get runs'),
-                           ('health', 'get health'), ('config', 'get config')):
+    for resource, output in (('devices', 'get devices'), ('usage', 'get usage'), ('capability', 'get capability'),
+                           ('benchmark', 'run benchmark memory'), ('runs', 'get runs'), ('health', 'get health'),
+                           ('config', 'get config'), ('skill', 'get skill')):
         combined = {'benchmark': ('run benchmark disk', 'run benchmark ai'), 'runs': ('logs run',),
                     'devices': ('inventory', 'scan devices --file')}.get(resource, ())   # explain joins the commands of the resource
         fields = contract.fields(output).union(*(contract.fields(j) for j in combined))

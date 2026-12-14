@@ -376,3 +376,17 @@ def test_a_value_with_several_lines_stays_on_its_row_in_the_table(capsys):
     assert len(lines) == 3 and lines[1].split(None, 1) == ['a', 'Traceback (most recent call last): | File "x", line 1 | MemoryError: out of memory']
     assert c.run(['get', 'runs', '-o', 'json']) == 0
     assert json.loads(capsys.readouterr().out)[0]['problem'].endswith('MemoryError: out of memory\n')
+
+
+def test_output_option_accepts_equals_form(con, capsys):
+    """--output=json (and --output=wide, --output=xml, --output=) must work the same as --output json"""
+    code, out, _ = _run_cmd(con, capsys, 'get', 'chips', 'gpu0', '--output=json')
+    assert code == 0 and json.loads(out) == [{'id': 'gpu0', 'type': 'gpu', 'memory_gb': 8}]
+    code, out, _ = _run_cmd(con, capsys, 'describe', 'chip', '--output=json')
+    assert code == 2 and json.loads(out) == {'error': 'missing chip name', 'hint': 'list the names with: test get chips'}
+    code, out, _ = _run_cmd(con, capsys, 'get', 'chips', '--output=wide')
+    assert code == 0 and 'MEMORY_GB' in out
+    code, _, err = _run_cmd(con, capsys, 'get', 'chips', '--output=xml')
+    assert code == 2 and 'unknown output format: xml' in err
+    code, _, err = _run_cmd(con, capsys, 'get', 'chips', '--output=')
+    assert code == 2 and 'missing format after -o' in err

@@ -174,8 +174,17 @@ def _pci_slot(ctx, pnp):
     return f'0000:{b:02x}:{d:02x}.{f}'
 
 
+def _link_by_model(model, links):
+    """when pnp_device_id is missing (DXGI fallback without CIM), match by PCI vendor:device if a single PCI device fits"""
+    m = re.fullmatch(r'pci:([0-9a-f]{4}):([0-9a-f]{4})', str(model or ''), re.I)
+    if not m: return {}
+    prefix = f'PCI\\VEN_{m.group(1)}&DEV_{m.group(2)}'.upper()
+    matches = [l for pnp, l in links.items() if pnp.startswith(prefix)]
+    return matches[0] if len(matches) == 1 else {}
+
+
 def _with_link(d, links):
-    l = links.get(str(d['raw'].get('pnp_device_id') or '').upper()) or {}
+    l = links.get(str(d['raw'].get('pnp_device_id') or '').upper()) or _link_by_model(d.get('model'), links)
     d.update(max_pcie_generation=l.get('max_generation'), max_pcie_lane_count=l.get('max_lane_count'))
 
 
@@ -188,12 +197,20 @@ def _driver(ctx, pnp):
             'vendor': _text(ctx.registry(f'{CLASS_KEY}\\{key}', 'ProviderName'))}
 
 
+def _gpu_memories(data):
+    return [(_text(m.get('name')), m.get('mem')) for m in _list((data or {}).get('gpu_mem'))]
+
+
+def _gpu_memory(name, memories):
+    return next((_mb_from_bytes(m) for n, m in memories if n and name and (n.lower() == name.lower() or names_match(n, name)) and _mb_from_bytes(m)), None)
+
+
 def _gpus(data):
-    memories = [(_text(m.get('name')), m.get('mem')) for m in _list(data.get('gpu_mem'))]
+    memories = _gpu_memories(data)
     out = []
     for g in _list(data.get('gpu')):
         name = _text(g.get('Name'))
-        mem = next((_mb_from_bytes(m) for n, m in memories if n and name and (n.lower() == name.lower() or names_match(n, name)) and _mb_from_bytes(m)), None)
+        mem = _gpu_memory(name, memories)
         ram = g.get('AdapterRAM')
         if mem is None and isinstance(ram, int) and 0 < ram < ADAPTER_RAM_CEILING: mem = _mb_from_bytes(ram)
         out.append(new_device('gpu', name=name, vendor=_text(g.get('AdapterCompatibility')), driver_version=_text(g.get('DriverVersion')),
@@ -229,10 +246,30 @@ def _with_dxgi(gpus, adapters, dxcore=()):
     return gpus
 
 
-def _gpus_from_dxgi(adapters):
-    """without CIM, the GPUs come from DXGI (name, PCI ids, dedicated memory); software (Basic Render) is left out"""
-    return [new_device('gpu', name=_text(a.get('name')), model=f'pci:{a.get("vendor_id")}:{a.get("device_id")}' if a.get('vendor_id') else None,
-                        raw={'source': 'dxgi'}) for a in adapters if not a.get('software')]
+def _gpus_from_dxgi(adapters, data=None):
+    """without CIM, the GPUs come from DXGI (name, PCI ids) and registry gpu_mem when present; software (Basic Render) is left out"""
+    memories = _gpu_memories(data)
+    out = []
+    for a in adapters:
+        if a.get('software'): continue
+        name = _text(a.get('name'))
+        out.append(new_device('gpu', name=name, model=f'pci:{a.get("vendor_id")}:{a.get("device_id")}' if a.get('vendor_id') else None,
+                              memory_mb=_gpu_memory(name, memories), raw={'source': 'dxgi'}))
+    return out
+
+
+def _dxcore_shared(x):
+    """true when DXCore flags the adapter as integrated, or when it has shared memory without dedicated memory"""
+    if x.get('integrated') is not None: return bool(x['integrated'])
+    return (x.get('dedicated_mb') or 0) < INTEGRATED_MB and (x.get('shared_mb') or 0) > 0
+
+
+def _shared_by_dxcore(d, dxcore):
+    """True when the DXCore adapter of this device (the same PCI model, or a matching name) says it runs on the system RAM"""
+    def same(x):
+        model = f'pci:{x["vendor_id"]}:{x["device_id"]}' if x.get('vendor_id') and x.get('device_id') else None
+        return (model and model == d.get('model')) or names_match(x.get('name'), d.get('name'))
+    return any(x.get('hardware') and _dxcore_shared(x) and same(x) for x in dxcore)
 
 
 def _dxcore_npus(dxcore, adapters, already):
@@ -244,7 +281,9 @@ def _dxcore_npus(dxcore, adapters, already):
     loose = [x for x in dxcore if x.get('hardware') and (x.get('luid') or '').lower() not in graphics
               and not any(names_match(x.get('name'), d.get('name')) for d in already)]
     unpaired = [d for d in already if d['type'] == 'npu' and not any(names_match(x.get('name'), d.get('name')) for x in dxcore)]
-    return [new_device('npu', name=_text(x.get('name')), raw={'luid': x.get('luid'), 'source': 'dxcore'}) for x in loose[len(unpaired):]]
+    return [new_device('npu', name=_text(x.get('name')),
+                       model=f'pci:{x["vendor_id"]}:{x["device_id"]}' if x.get('vendor_id') and x.get('device_id') else None,
+                       shared_memory=_dxcore_shared(x), raw={'luid': x.get('luid'), 'source': 'dxcore'}) for x in loose[len(unpaired):]]
 
 
 def _accelerators(ctx, data):
@@ -281,6 +320,7 @@ def _disks(data):
 CIM_HINT = ('the system query (PowerShell Get-CimInstance / WMI) gave no data: run outside a sandbox or with access to WMI; '
             'devices, memory and disks may be missing')
 CIM_SECTIONS = (('disks', ('disks', 'disks_win32'), 'no disk listed'),)
+CIM_KEYS = ('gpu', 'accel', 'mem_total', 'mem_modules', 'disks', 'disks_win32', 'audio')   # excludes gpu_mem (registry)
 
 
 DXGI_HINT = 'GPU memory and the DirectML order may be missing'
@@ -289,7 +329,8 @@ DXGI_HINT = 'GPU memory and the DirectML order may be missing'
 def _warn_cim(ctx, data, adapters):
     """a CIM that does not answer (or answers without a section every machine has) becomes a warning, instead of degrading silently.
     What another source covers does not warn (the GPUs through DXGI; the memory size through the direct API, which _check verifies at the end)"""
-    if not data: ctx.warn('cim', 'PowerShell Get-CimInstance gave no answer', CIM_HINT); return
+    if not data or not any(data.get(k) for k in CIM_KEYS):
+        ctx.warn('cim', 'PowerShell Get-CimInstance gave no answer', CIM_HINT); return
     for name, keys, issue in CIM_SECTIONS:
         if not any(_list(data.get(k)) for k in keys): ctx.warn(f'cim.{name}', issue, CIM_HINT)
     if not _list(data.get('gpu')) and not any(not a.get('software') for a in adapters):
@@ -310,7 +351,7 @@ def collect(ctx):
     try: dxcore = getattr(ctx, 'dxcore', lambda: [])() or []
     except Exception as e:                                              # noqa: BLE001
         dxcore = []; ctx.warn('dxcore', f'DXCore failed: {e}'[:200], 'integrated GPUs and NPUs may be missing or misread')
-    gpus = _with_dxgi(_gpus(data) or _gpus_from_dxgi(adapters), adapters, dxcore)
+    gpus = _with_dxgi(_gpus(data) or _gpus_from_dxgi(adapters, data), adapters, dxcore)
     try: links = getattr(ctx, 'pcie', lambda: {})() or {}
     except Exception as e:                                              # noqa: BLE001
         links = {}; ctx.warn('pcie', f'PCIe link query failed: {e}'[:200], 'the PCIe generation and lanes stay unknown')
@@ -318,7 +359,10 @@ def collect(ctx):
         slot = _pci_slot(ctx, g['raw'].get('pnp_device_id'))
         if slot: g['raw']['pci_slot'] = slot
         _with_link(g, links)
-    accel = _accelerators(ctx, data); accel += _dxcore_npus(dxcore, adapters, gpus + accel)
+    accel = _accelerators(ctx, data)
+    for a in accel:
+        if _shared_by_dxcore(a, dxcore): a['shared_memory'] = True        # an NPU on the system RAM, as DXCore reports it
+    accel += _dxcore_npus(dxcore, adapters, gpus + accel)
     for a in accel:
         slot = _pci_slot(ctx, a['raw'].get('pnp_device_id'))
         if slot: a['raw']['pci_slot'] = slot

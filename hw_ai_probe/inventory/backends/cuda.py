@@ -38,9 +38,18 @@ def _query(ctx, exe, fields):
     return ctx.run_cmd([exe, f'--query-gpu={fields}', '--format=csv,noheader,nounits'], 30)
 
 
+PCI_VENDOR = '10de'
+
+
+def _is_nvidia(d):
+    if d.get('vendor'): return 'nvidia' in d['vendor'].lower()
+    model = (d.get('model') or '').lower()
+    return model.startswith(f'pci:{PCI_VENDOR}:') or 'nvidia' in (d.get('name') or '').lower()
+
+
 def hint(d):
     """an NVIDIA GPU without a backend: the driver is missing (it is what brings nvidia-smi)"""
-    return 'install the NVIDIA driver (it brings nvidia-smi)' if d['type'] == 'gpu' and 'nvidia' in (d.get('vendor') or '').lower() else None
+    return 'install the NVIDIA driver (it brings nvidia-smi)' if d['type'] == 'gpu' and _is_nvidia(d) else None
 
 
 def measure_hint(d):
@@ -59,7 +68,7 @@ def measure_hint(d):
 
 def can_measure(d):
     """CUDA runs only on NVIDIA GPUs"""
-    return d['type'] == 'gpu' and 'nvidia' in (d.get('vendor') or '').lower()
+    return d['type'] == 'gpu' and _is_nvidia(d)
 
 
 def _smi_path(find, system):

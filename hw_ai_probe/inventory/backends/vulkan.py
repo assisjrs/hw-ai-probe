@@ -5,6 +5,7 @@ import json, os, re
 
 NAME = 'vulkan'
 MODULE = 'wgpu'
+MEASURES = ('bandwidth',)                 # bandwidth only: no TOPS and no score (ADR-0024)
 MEASURED_TYPES = ('gpu',)                 # run benchmark ai: every GPU with a Vulkan driver, of any vendor (no can_measure)
 MEASURE_HINT = ('install wgpu and NumPy in a Python environment (pip install wgpu numpy), '
                 'then: hw-ai-probe set backend-python vulkan <that python>')
@@ -55,6 +56,7 @@ def measure(ctx, target, seconds):
     script = os.path.join(os.path.dirname(__file__), '_measure_vulkan.py')
     output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), ','.join(str(t) for t in sizes),
                           str(ai.measure_limit_s(MEASURE_TIME_S)), model, str(ordinal)], MEASURE_TIME_S)   # -I and the limit: ADR-0020
-    try: return json.loads((output or '').strip().splitlines()[-1])
+    try: answer = json.loads((output or '').strip().splitlines()[-1])
     except (ValueError, IndexError): return {'problem': f'the Vulkan measurement on device {target} gave no answer (timeout or crash)',
                                              'hint': 'run it again; if it repeats, update the GPU driver and wgpu'}
+    return {**answer, 'measured': list(MEASURES)} if isinstance(answer, dict) and not answer.get('problem') else answer

@@ -84,7 +84,8 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
              'up to 8 GB and then 1 point each time it doubles (16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5); compute is the geometric '
              'mean of the checked int8 and fp16; no ceiling (older chips below 1000, newer above); null without measures',
     'checked': 'true when every measured number passed its check', 'check': 'what was checked and the errors found',
-    'problem': 'why the chip was not measured', 'hint': 'what to do about it',
+    'problem': 'why the chip was not measured', 'hint': 'what to do about it; on a chip measured by a runtime that measures no compute '
+                                                        '(vulkan: bandwidth only), what gives it TOPS and a score',
     'peak_temperature_c': 'the hottest reading of the sensor of the chip itself while it was measured; null when the library does not read '
                           'its sensor (today, the cards a runtime plugin reads usage from) or the chip has none: an integrated GPU '
                           'shares the CPU die, see peak_cpu_temperature_c',
@@ -107,11 +108,12 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
                   'LLM feel; null when the test did not check', 'error_pct': 'relative error of one test against the CPU reference, in % (null when the result was not finite)',
     'test': 'the shape of one test',
     **{ai.llm_key(b): f'the ceiling of tokens per second for a {b:g}-billion-parameter LLM in int4 on this chip: the best checked '
-                      f'bandwidth ÷ the weights ({b:g} × 0.5 byte × 1.1 = {b * 0.55:g} GB); one user at a time, the whole model in '
-                      'this chip memory; real programs reach about 60–85% of it; the prompt reading (prefill) is not included; '
-                      f'null when the model does not fit in the chip memory or the chip has no checked bandwidth. Each chip has only its band of {ai.LLM_BAND_SIZE} sizes '
-                      'of the ladder (0.5B to 671B): the largest that fit its memory, or the smallest when fewer fit; the table adds '
-                      'a column for each size some chip has' for b in ai.LLM_SIZES_BILLIONS}, 'machine': 'best_score and best_device (what one job alone reaches), total_score (the sum of the chips: how much runs in '
+                      f'bandwidth of the chosen runtime (the higher of memory_bandwidth_gb_s and any checked int4 decode test, so it '
+                      f'can exceed memory_bandwidth_gb_s ÷ weights) ÷ the weights ({b:g} × 0.5 byte × 1.1 = {b * 0.55:g} GB); one user at a '
+                      'time, the whole model in this chip memory; real programs reach about 60–85% of it; the prompt reading (prefill) is '
+                      f'not included; null when the model does not fit in the chip memory or the chip has no checked bandwidth. Each chip '
+                      f'has only its band of {ai.LLM_BAND_SIZE} sizes of the ladder (0.5B to 671B): the largest that fit its memory, or the '
+                      'smallest when fewer fit; the table adds a column for each size some chip has' for b in ai.LLM_SIZES_BILLIONS}, 'machine': 'best_score and best_device (what one job alone reaches), total_score (the sum of the chips: how much runs in '
                'parallel; integrated GPU, NPU and CPU share the system RAM), total_int8_tops and total_fp16_tops (the measured TOPS of '
                'the chips added up) and declared_total_int8_tops / declared_total_fp16_tops (the same for the declared)'}
 AI_COLUMNS = {'devices': lambda rows: ('device', 'name', 'backend', 'int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s', 'memory_mb',
@@ -442,7 +444,7 @@ def register_sentinel(con):
         if options.get('follow'):
             seen = 0
             while True:
-                for e in evs[seen:]: print(json.dumps(common.sanitize(e), ensure_ascii=False), flush=True)   # without the user folder here too
+                for e in evs[seen:]: print(json.dumps(common.sanitize(e)), flush=True)   # ASCII + sanitized, like the rest of the console
                 seen = len(evs)
                 if evs and evs[-1].get('event') in ('end', 'error'): return None
                 now = sentinel.state(evs) if evs else {}                                  # this run only, from the events just read

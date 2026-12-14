@@ -3,10 +3,17 @@ import json, re
 
 NAME = 'rocm'
 MB = 1048576
+PCI_VENDOR = '1002'
+
+
+def _is_amd(d):
+    if d.get('vendor'): return bool(re.search(r'\b(amd|advanced micro)', d['vendor'], re.I))
+    model = (d.get('model') or '').lower()
+    return model.startswith(f'pci:{PCI_VENDOR}:') or bool(re.search(r'\b(amd|radeon)\b', d.get('name') or '', re.I))
 
 
 def hint(d):
-    return 'install ROCm (it brings rocm-smi)' if d['type'] == 'gpu' and re.search(r'\b(amd|advanced micro)', d.get('vendor') or '', re.I) else None
+    return 'install ROCm (it brings rocm-smi)' if d['type'] == 'gpu' and _is_amd(d) else None
 
 
 def detect(ctx):

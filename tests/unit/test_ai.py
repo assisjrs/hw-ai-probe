@@ -1080,3 +1080,38 @@ def test_an_unwritable_file_is_an_error_before_measuring(monkeypatch, capsys, tm
     target = tmp_path / 'new' / 'ai.json'
     assert main.console(collect=_inventory).run(['run', 'benchmark', 'ai', 'cpu.0', '--file', str(target)]) != 0   # the measure failed
     assert target.parent.is_dir() and list(target.parent.iterdir()) == []      # tried, nothing left behind
+
+
+def test_a_gpu_with_only_a_bandwidth_runtime_also_hints_compute_runtimes():
+    """a GPU listing only vulkan (without wgpu) used to hint only wgpu, hiding that OpenVINO or DirectML can measure TOPS and score;
+    with --backend vulkan the hint stays focused on vulkan only"""
+    inv = _inventory(); inv['devices'][2]['vendor'] = 'Intel Corporation'
+    inv['devices'][2]['backends'] = [{'name': 'vulkan', 'index': 0}]
+    r = ai.measure(inv, None, ['gpu.1'], meters={'vulkan': lambda c, t, s: None}, declared_from=lambda inv: [])
+    h = r['devices'][0]['hint']
+    assert 'pip install wgpu numpy' in h and 'set backend-python vulkan' in h
+    assert 'openvino' in h and 'directml' in h and 'TOPS' in h and 'score' in h and 'cuda' not in h
+    r_only = ai.measure(inv, None, ['gpu.1'], meters={'vulkan': lambda c, t, s: None}, declared_from=lambda inv: [], backends=['vulkan'])
+    h_only = r_only['devices'][0]['hint']
+    assert 'pip install wgpu numpy' in h_only and 'openvino' not in h_only and 'directml' not in h_only
+
+
+def test_a_chip_measured_only_by_a_bandwidth_runtime_is_told_what_gives_it_tops_and_a_score():
+    """the Arc with only wgpu came out measured by Vulkan (bandwidth, no score) and with no hint: nothing said that OpenVINO or
+    DirectML would give it TOPS and a score. The row is measured (no problem), and its hint says what to add; with --backend vulkan
+    the user asked for the bandwidth only, and a chip whose compute runtime was measured needs no hint"""
+    inv = _inventory(); inv['devices'][2]['vendor'] = 'Intel Corporation'
+    inv['devices'][2]['backends'] = [{'name': 'vulkan', 'index': 0}]
+    vulkan = {'vulkan': lambda c, t, s: _bandwidth_only()}
+    row = ai.measure(inv, None, ['gpu.1'], meters=vulkan, declared_from=lambda inv: [])['devices'][0]
+    assert row['backend'] == 'vulkan' and row['problem'] is None
+    assert 'TOPS' in row['hint'] and 'score' in row['hint'] and 'openvino' in row['hint'] and 'directml' in row['hint']
+    assert 'cuda' not in row['hint'] and 'wgpu' not in row['hint']
+    only = ai.measure(inv, None, ['gpu.1'], meters=vulkan, declared_from=lambda inv: [], backends=['vulkan'])['devices'][0]
+    assert only['hint'] is None
+    inv['devices'][2]['backends'] = [{'name': 'openvino', 'device': 'GPU.0'}, {'name': 'vulkan', 'index': 0}]
+    lacks = ai.measure(inv, None, ['gpu.1'], meters={**vulkan, 'openvino': lambda c, t, s: None}, declared_from=lambda inv: [])['devices'][0]
+    assert lacks['backend'] == 'vulkan' and 'OpenVINO' in lacks['hint'] and 'set backend-python openvino' in lacks['hint']
+    failed = {'vulkan': lambda c, t, s: {'problem': 'device not seen', 'hint': 'update the GPU driver and wgpu'}}
+    broken = ai.measure(inv, None, ['gpu.1'], meters=failed, declared_from=lambda inv: [])['devices'][0]
+    assert broken['problem'] == 'device not seen' and broken['hint'] == 'update the GPU driver and wgpu'   # its own hint stays

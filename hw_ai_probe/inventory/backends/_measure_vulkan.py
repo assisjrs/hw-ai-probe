@@ -191,7 +191,7 @@ def main(index, seconds, sizes=(256,), budget_s=None, model='-', ordinal=0):
         return {'problem': f'this Python does not see the Vulkan device {index} ({model}, number {ordinal} of that model)',
                 'hint': 'update the GPU driver and wgpu; hw-ai-probe get devices shows vulkan:<n> for each GPU'}
     device, name = found
-    out = {'checked': {}, 'check': [f'device: {name}'], 'measured': ['bandwidth']}
+    out = {'checked': {}, 'check': [f'device: {name}']}
     _bandwidth(device, seconds, sizes, out)
     # no compute; wgpu frees the buffers later (no release time) and does not report the device memory
     out.update(precision=None, int8_runs_as=None, transfer_gb_s=None, release_s=None, memory_released=None)

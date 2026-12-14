@@ -28,7 +28,8 @@ Not for: choosing where to run a task or running AI models — that is the job o
      heavy on every chip, one at a time: avoid running it while other programs use the GPU; `run benchmark ai gpu.0 --backend cuda`
      measures one chip with one runtime). The runtimes that measure: `cuda` (PyTorch), `openvino`, `directml` (ONNX Runtime with
      DirectML: any GPU on Windows, including old ones the others no longer support; several minutes on a weak GPU), and `vulkan`
-     (wgpu: the memory bandwidth of any GPU with a Vulkan driver, no TOPS and so no score; `checked` covers what it measures)
+     (wgpu: the memory bandwidth of any GPU with a Vulkan driver, no TOPS and so no score; `checked` covers what it measures, and
+     the row's `hint` says which runtime would give it TOPS and a score)
    - `hw-ai-probe get health --log <runs.jsonl> -o json` · `hw-ai-probe logs run <name> --log <runs.jsonl>`
    - `hw-ai-probe get config -o json` · `hw-ai-probe set python-search <folder>` (backends living in other Python environments)
 5. On error the exit code is 2 and the JSON is `{"error": "...", "hint": "..."}`: follow the hint.
@@ -50,8 +51,9 @@ Not for: choosing where to run a task or running AI models — that is the job o
   RAM). `power_source` says ac or battery (on battery a laptop measures 30-60% less); `power_profile` the power plan or profile the
   clocks followed (on Windows the plan only, not the Windows 11 power mode slider); each chip has `peak_temperature_c` and `peak_cpu_temperature_c` (a chip near its limit slows down). Compare chips
   by the measured numbers, under the same power source and profile.
-- `llm_<N>b_int4_tok_s`: the ceiling of tokens/s for an N-billion-parameter LLM in int4 on that chip (bandwidth ÷ weights; one
-  user, whole model in that chip memory with 1 GB left for context and runtime; real programs reach ~60–85%; null = does not fit, or no checked bandwidth).
+- `llm_<N>b_int4_tok_s`: the ceiling of tokens/s for an N-billion-parameter LLM in int4 on that chip (the highest checked bandwidth of
+  that runtime — including `int4 LLM decode` when higher than `memory_bandwidth_gb_s` — ÷ weights; one user, whole model in that
+  chip memory with 1 GB left for context and runtime; real programs reach ~60–85%; null = does not fit, or no checked bandwidth).
   N comes from 0.5, 1, 1.5, 3, 7, 14, 32, 70, 120, 235, 405, 671 (0.5 is written `0_5`: `llm_0_5b_int4_tok_s`), and each chip has only
   its band of three: the largest sizes that fit its memory (the three smallest when fewer fit). A size missing from a chip is outside
   its band, not an error.

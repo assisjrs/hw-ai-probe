@@ -45,15 +45,24 @@ def _raw_in_other_python(ctx):
     return r if isinstance(r, list) else None
 
 
+PCI_VENDOR = '8086'
+
+
+def _is_intel(d):
+    if d.get('vendor'): return 'intel' in d['vendor'].lower()
+    model = (d.get('model') or '').lower()
+    return model.startswith(f'pci:{PCI_VENDOR}:') or bool(re.search(r'\bintel\b', d.get('name') or '', re.I))
+
+
 def hint(d):
     """what to install when the Intel device has no backend"""
-    if 'intel' not in (d.get('vendor') or '').lower(): return None
+    if not _is_intel(d): return None
     return 'install OpenVINO (pip install openvino) in a Python environment, then: hw-ai-probe set backend-python openvino <that python>'
 
 
 def can_measure(d):
     """OpenVINO runs on x86 CPUs of any vendor and on Intel GPUs and NPUs"""
-    return d['type'] == 'cpu' or 'intel' in (d.get('vendor') or '').lower()
+    return d['type'] == 'cpu' or _is_intel(d)
 
 
 def detect(ctx):
