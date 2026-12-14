@@ -37,6 +37,10 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - **Windows e Linux com o mesmo suporte (ADR-0019, substitui o ADR-0011):** nenhum dos dois é mais o sistema principal.
 
 ### Corrigido
+- **DirectML media a GPU errada num notebook com duas GPUs:** a ordem dos adaptadores no DXGI muda de um processo para outro (a
+  preferência de GPU de cada programa a altera). O inventário, no processo do `hw`, via a GeForce GT 740M como adaptador 0, e o
+  Python da medida via a HD Graphics 4400 como 0: cada GPU saía com os números da outra. O plugin passa ao script o LUID do
+  adaptador, que é o mesmo em todo processo, e o script mede o adaptador com esse LUID na ordem do seu próprio processo.
 - **Placa NVIDIA de driver antigo sem `instructions`:** o `nvidia-smi` do driver 369.09 (GeForce GT 740M) não tem o campo
   `compute_cap`, e a placa saía sem `sm_xx`, embora o TOPS declarado do mesmo plugin já lesse a 3.5 pela API do driver. Sem o campo,
   a capacidade vem da API do driver (pela ordem PCI, a mesma do `nvidia-smi`), e as `precisions` seguem dela.

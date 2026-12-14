@@ -34,6 +34,15 @@ def detect(ctx):
              'backend': {'name': NAME, 'index': a['index']}} for a in adapters]
 
 
+def _luid(ctx, index):
+    """the LUID of the adapter with this DXGI index in this process (the inventory's order), or None. The DXGI order is per process
+    on a hybrid laptop (each program's GPU preference changes it); the LUID is the same in every process, so the measuring script
+    finds its own index from it"""
+    try: adapters = getattr(ctx, 'dxgi', lambda: [])() or []
+    except Exception: return None                                  # noqa: BLE001
+    return next((a.get('luid') for a in adapters if a.get('index') == index), None)
+
+
 def measure(ctx, target, seconds):
     """measures the adapter `target` (the DirectML index) in the Python that has ONNX Runtime with DirectML; without that Python, or
     without an adapter index (no DXGI: DirectML listed for every GPU), None"""
@@ -45,7 +54,8 @@ def measure(ctx, target, seconds):
     if no_room: return no_room
     sizes = [t for t in sizes if t >= 2 * LARGEST_GPU_CACHE_MB] or [max(sizes)]   # above the GPU's own cache too (ADR-0007, ADR-0015)
     script = os.path.join(os.path.dirname(__file__), '_measure_directml.py')
-    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), ','.join(str(t) for t in sizes), str(ai.measure_limit_s(MEASURE_TIME_S))],
+    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), ','.join(str(t) for t in sizes), str(ai.measure_limit_s(MEASURE_TIME_S)),
+                          _luid(ctx, target) or '-'],
                          MEASURE_TIME_S)   # -I: no plugins folder on the path; the limit lets the script answer in time (ADR-0020)
     try: return json.loads((output or '').strip().splitlines()[-1])
     except (ValueError, IndexError): return {'problem': f'the DirectML measurement on adapter {target} gave no answer (timeout or crash)',
