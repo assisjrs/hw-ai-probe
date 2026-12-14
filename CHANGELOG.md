@@ -177,8 +177,9 @@ output contract goes to version 2 (measurement conditions, LLM token ceilings pe
 - **Values with several lines no longer break the tables:** the lines are joined with ` | `; `-o json` keeps the text as it is.
 - **`explain`:** `explain benchmark` described `device`, `checked` and `check` with the text of the AI benchmark; `explain
   devices` did not describe the rest of `scan devices` (`schema`, `os`, `memory`, `disks`, `audio`, `warnings`);
-  `explain runs` mixed the fields of `logs run` with those of `get runs`; `explain backend-python` and `explain python-search`
-  showed no field.
+  `explain runs` mixed the fields of `logs run` with those of `get runs` and did not say when a run is `stalled` or `lost`;
+  `explain usage` said `memory_mb` was the one of `get devices` (it is what the system lets programs use now, and can be
+  smaller); `explain backend-python` and `explain python-search` showed no field.
 - **`set backend-python` with extra words:** a path with a space and no quotes said `missing backend or python`; extra words
   have their own error, and the hint asks for quotes.
 - **`completion` without the shell** said `unsupported shell: `; it now says `missing shell`.
