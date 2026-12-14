@@ -767,6 +767,30 @@ def test_a_chip_whose_runtime_cannot_measure_gets_that_runtime_hint():
     assert r['devices'][0]['hint'] == 'install fakeml, then: hw-ai-probe set backend-python fake <that python>'
 
 
+def test_a_runtime_hint_may_depend_on_the_device():
+    """a plugin may give a hint per device (a function of it) instead of one text for every chip"""
+    inv = _inventory(); inv['devices'][3]['backends'] = [{'name': 'fake', 'index': 0}]
+    r = ai.measure(inv, None, ['npu.0'], meters={'fake': lambda ctx, target, seconds: None}, declared_from=lambda inv: [],
+                   measure_hints={'fake': lambda d: f"install fakeml for {d['id']}"})
+    assert r['devices'][0]['hint'] == 'install fakeml for npu.0'
+
+
+def test_the_cuda_hint_of_a_card_too_old_for_pytorch_does_not_suggest_pytorch():
+    """current PyTorch builds start at compute capability 5.0: the hint for a GT 740M (sm_35) suggested the cu126 build, which does
+    not run on it. Below 5.0 the hint says so, and points to DirectML when the card has it"""
+    from hw_ai_probe.inventory.backends import cuda
+    kepler = {'id': 'gpu.0', 'instructions': ['sm_35'], 'backends': [{'name': 'cuda'}, {'name': 'directml'}]}
+    h = cuda.measure_hint(kepler)
+    assert 'cu126' not in h and 'sm_35' in h and '5.0' in h and '--backend directml' in h
+    alone = cuda.measure_hint({**kepler, 'backends': [{'name': 'cuda'}]})
+    assert 'cu126' not in alone and 'directml' not in alone
+    for current in ('sm_50', 'sm_86', 'sm_120'):                       # the limit itself and a two-digit major are current cards
+        assert cuda.measure_hint({'id': 'gpu.0', 'instructions': [current], 'backends': [{'name': 'cuda'}]}) == cuda.MEASURE_HINT, current
+    assert 'cu126' not in cuda.measure_hint({'id': 'gpu.0', 'instructions': ['sm_37'], 'backends': []})
+    assert cuda.measure_hint({'id': 'gpu.0', 'instructions': [], 'backends': []}) == cuda.MEASURE_HINT
+    assert ai.plugin_measure_hints()['cuda'] is cuda.measure_hint
+
+
 def test_every_measuring_plugin_says_its_module_and_what_to_install():
     """each plugin that measures declares the module its Python needs (MODULE, used by set backend-python and the search) and the
     hint for when no Python has it (MEASURE_HINT, naming that backend in set backend-python)"""

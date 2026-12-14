@@ -286,3 +286,37 @@ def test_every_probe_in_another_python_runs_isolated():
     finally: del os.environ['HW_AI_PROBE_PYTHON_TEST']
     pythons = [x for x in seen_items if x and x[0].endswith('python.exe')]
     assert pythons and all(x[1] == '-I' for x in pythons), pythons
+
+
+def test_the_driver_attributes_are_read_once_per_process(monkeypatch):
+    """on a hybrid laptop (GeForce GT 740M, driver 425.31) the card powers down a few seconds after cuInit, and the clock
+    attributes then answer CUDA_ERROR_UNKNOWN: the inventory read them, and get capability, seconds later, lost the declared TOPS
+    and bandwidth. The attributes are fixed: the first reading serves the rest of the process"""
+    import ctypes
+    calls = {'readings': 0}
+
+    def fn(f):
+        return f                                       # a plain function takes the argtypes/restype ctypes assigns
+    asleep = lambda: calls['readings'] > 1
+
+    def get_attribute(value, attribute, dev):
+        if asleep() and attribute in (cuda.ATTRIBUTES['clock_khz'], cuda.ATTRIBUTES['memory_khz']): return 999
+        value._obj.value = {cuda.ATTRIBUTES['sm']: 2, cuda.ATTRIBUTES['clock_khz']: 1032500,
+                            cuda.ATTRIBUTES['memory_khz']: 900000, cuda.ATTRIBUTES['bus_bits']: 64,
+                            cuda.ATTRIBUTES['cc_major']: 3, cuda.ATTRIBUTES['cc_minor']: 5}.get(attribute, 0); return 0
+
+    def init(flags): calls['readings'] += 1; return 0
+
+    def count(n): n._obj.value = 1; return 0
+    lib = types.SimpleNamespace(cuInit=fn(init), cuDeviceGetCount=fn(count), cuDeviceGet=fn(lambda d, i: 0),
+                                cuDeviceGetAttribute=fn(get_attribute))
+    monkeypatch.setattr(cuda, '_load_driver', lambda: lib)
+    cuda._driver_attributes.cache_clear()
+    try:
+        first = cuda._driver_attributes()
+        assert first[0][cuda.ATTRIBUTES['clock_khz']] == 1032500
+        r = cuda.capability(None)
+        assert r[0]['declared_fp16_tops'] == 0.79 and r[0]['declared_memory_bandwidth_gb_s'] == 14.4
+        assert calls['readings'] == 1
+    finally:
+        cuda._driver_attributes.cache_clear()
