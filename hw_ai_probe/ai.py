@@ -223,6 +223,18 @@ def _measure_all(d, ctx, meters, seconds, backends=None):
     return out
 
 
+NATIVE_ONLY = ('int8',)           # precisions a chip may lack: run emulated or not at all, they are left out, not failed (ADR-0016)
+
+
+def _not_native(m, prec):
+    """True when the runtime shows the chip does not run prec natively: it reports the measure emulated, or every test of prec either
+    ran in another precision or gave no result (not available, did not compile); a test that ran and missed the tolerance is a failure"""
+    if prec == 'int8' and PRECISION_SPELLING.get(m.get('int8_runs_as'), m.get('int8_runs_as')) not in (None, 'int8'): return True
+    tests = [t for t in m.get('tests') or [] if t.get('precision') == prec]
+    return bool(tests) and not any(t.get('checked') for t in tests) and all(
+        (t.get('runs_as') not in (None, prec)) or t.get('error_pct') is None for t in tests)
+
+
 def _from_runtime(base, backend, m):
     """the chip row with what a runtime measured (what did not check does not count)"""
     row = {**base, 'backend': backend}
@@ -235,7 +247,13 @@ def _from_runtime(base, backend, m):
         ok = {**ok, 'int8': False}
         row['check'] = '; '.join(x for x in (row.get('check'), f"int8: emulated in {row['int8_runs_as']} (not counted)") if x)
     for k in MEASURES: row[k] = m.get(k) if ok.get(CHECK_BY_TEST[k]) else None
-    row['checked'] = all(ok.get(CHECK_BY_TEST[k]) for k in MEASURES)    # a test that did not run also fails
+    missing = [p for p in NATIVE_ONLY if not ok.get(p) and _not_native(m, p)]
+    if missing:
+        row['check'] = '; '.join(x for x in (f"{', '.join(missing)}: not run natively by this chip with {backend} (left out, not a "
+                                               f"failed check)", row.get('check')) if x)
+    # every measure checked, or left out because the chip does not run it natively; a test that did not run also fails
+    row['checked'] = any(ok.get(CHECK_BY_TEST[k]) for k in MEASURES) and all(
+        ok.get(CHECK_BY_TEST[k]) or CHECK_BY_TEST[k] in missing for k in MEASURES)
     row['score'] = chip_score(row)
     return row
 

@@ -12,6 +12,10 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **Chip sem int8 nativo saía reprovado sem motivo:** uma GPU com int8 emulado ou indisponível saía `checked: false` com `problem:
+  null`, e a máquina inteira também, embora cada número mostrado tivesse conferido. A precisão que o chip não roda nativamente fica
+  de fora, o `check` diz qual e com que runtime, e a linha continua conferida; um int8 que rodou e errou continua reprovando
+  (ADR-0016).
 - **Revisão dos benchmarks de memória e disco:** o bloco padrão do `memory` passa a ter teto de 1024 MB (numa CPU de cache enorme ia a
   4 GB, alocado duas vezes); a nota de bloco pequeno não pede mais um tamanho que a RAM livre recusaria, e com quase nenhuma RAM
   livre a medida não começa (antes copiava um bloco de 0 MB e dizia 0 GB/s conferido). No `disk`, uma montagem sobre outra no mesmo

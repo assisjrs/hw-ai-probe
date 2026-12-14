@@ -22,3 +22,4 @@ não é óbvia pela leitura.
 | [0013](0013-todo-benchmark-se-confere.md) | Todo benchmark se confere: sem medida não conferida | Aceito |
 | [0014](0014-medida-cabe-na-ram-livre.md) | A medida de IA só usa tamanhos que cabem na RAM livre | Aceito |
 | [0015](0015-bloco-da-memoria-conforme-o-cache.md) | O bloco do benchmark de memória segue o cache da máquina e cabe na RAM livre | Aceito |
+| [0016](0016-precisao-que-o-chip-nao-tem-fica-de-fora.md) | Uma precisão que o chip não roda nativamente fica de fora, sem reprovar a medida | Aceito |

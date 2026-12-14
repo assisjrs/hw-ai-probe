@@ -32,7 +32,7 @@ DEVICE_FIELDS = {
     'audio': 'scan devices: each sound device {name, vendor}',
     'file': 'scan devices --file: the file written', 'device_count': 'scan devices --file: how many devices it holds'}
 MEASURE_FIELDS = {'benchmark': 'memory, disk or ai', 'device': 'what was measured: memory, disk, or the chip id (cpu.0, gpu.0, npu.0) in the ai rows', 'result': 'the measures (each name ends with its unit)',
-                 'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed (ai: every measured number passed its check)',
+                 'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed (ai: every measured number passed its check; a precision the chip does not run natively, such as int8, is left out, not failed)',
                  'power_source': 'ai only: ac (plugged in), battery (the measurements can be 30-60% lower) or null (unknown)',
                  'check': 'what was checked and the errors found (or why it failed)', 'folder': 'disk only: the folder used (the user folder shown as ~)',
                  'note': 'caveats about the measure (memory: a block too small to measure the RAM on this machine; disk: a read through '

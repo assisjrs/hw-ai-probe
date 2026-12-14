@@ -322,7 +322,7 @@ def test_emulated_int8_does_not_count_and_the_unreported_one_counts_with_a_note(
     emulated = {**_m(9.0, 3.0, 50.0, []), 'int8_runs_as': 'fp16'}
     r = ai.measure(_inventory(), None, ['gpu.1'], meters={'openvino': lambda c, a, s: emulated if a == 'GPU.0' else None}, declared_from=lambda inv: [])
     g = r['devices'][0]
-    assert g['int8_tops'] is None and g['checked'] is False and 'emulated' in g['check'] and g['int8_runs_as'] == 'fp16'
+    assert g['int8_tops'] is None and g['checked'] is True and 'emulated' in g['check'] and g['int8_runs_as'] == 'fp16'   # ADR-0016
     silent = {**_m(4.7, 2.8, 47.0, []), 'int8_runs_as': None}
     n = ai.measure(_inventory(), None, ['npu.0'], meters={'openvino': lambda c, a, s: silent if a == 'NPU' else None}, declared_from=lambda inv: [])['devices'][0]
     assert n['int8_tops'] == 4.7 and n['checked'] is True and n['int8_runs_as'] is None
@@ -687,3 +687,22 @@ def test_a_maxwell_card_has_its_declared_fp16_and_no_int8():
     assert m930['declared_int8_tops'] is None and m930['declared_memory_bandwidth_gb_s'] == 14.4
     tegra = cuda.capability(None, attributes=lambda: {0: {16: 2, 13: 1000000, 36: 1600000, 37: 64, 75: 5, 76: 3}})[0]
     assert tegra['declared_fp16_tops'] == pytest.approx(2 * 1e9 * 512 / 1e12, abs=0.05)          # 5.3 does native fp16 at twice fp32
+
+
+def test_a_chip_without_native_int8_still_checks_and_says_why():
+    """the HD 520 (int8 emulated) and the 930M (int8 not available) came out checked=false with no problem, as if a measure had failed,
+    though every number that came out passed: a precision the chip does not run natively is left out, said in check, and does not fail
+    the row nor the machine; an int8 that ran and missed the tolerance still fails (ADR-0016)"""
+    no_int8 = {'checked': {'int8': False, 'fp16': True, 'bandwidth': True}, 'check': 'fp16 ok'}
+    def int8_test(**k): return {'test': 'matmul 4096', 'precision': 'int8', 'throughput_tops': None, 'bandwidth_gb_s': None, 'latency_ms': None, 'checked': False, **k}
+    emulated = {**_m(None, 0.42, 9.0, [int8_test(runs_as='fp32', error_pct=1.7)]), **no_int8}
+    unavailable = {**_m(None, 0.5, 12.8, [int8_test(runs_as='int8', error_pct=None)]), **no_int8}
+    missed = {**_m(None, 0.5, 12.8, [int8_test(runs_as='int8', error_pct=40.0)]), **no_int8}
+    for meter, ok in ((emulated, True), (unavailable, True), (missed, False)):
+        r = ai.measure(_inventory(), None, ['cpu.0'], meters={'openvino': lambda c, a, s, m=meter: m}, declared_from=lambda inv: [])
+        row = r['devices'][0]
+        assert row['checked'] is ok and r['checked'] is ok and row['int8_tops'] is None and row['fp16_tops'] is not None, meter
+        assert ('int8: not run natively by this chip with openvino' in row['check']) is ok
+    nothing = {**_m(None, None, None, [int8_test(runs_as='int8', error_pct=None)]), 'checked': {'int8': False, 'fp16': False, 'bandwidth': False}}
+    r = ai.measure(_inventory(), None, ['cpu.0'], meters={'openvino': lambda c, a, s: nothing}, declared_from=lambda inv: [])
+    assert r['devices'][0]['checked'] is False                       # with nothing measured there is nothing that checked
