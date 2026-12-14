@@ -12,6 +12,7 @@ not something the library computes.
 | Machine | Class | OS | Chips | Last validated |
 |---|---|---|---|---|
 | [i7-4500U · GeForce GT 740M · HD Graphics 4400](i7-4500u-gt-740m-hd-4400-windows-10.md) | low-end (2013 laptop) | Windows 10 | CPU, NVIDIA Kepler GPU, Intel integrated GPU | 2026-12-14 |
+| [i7-11390H · GeForce MX450 · Iris Xe](i7-11390h-mx450-iris-xe-windows-11.md) | lower middle (2021 thin laptop) | Windows 11 | CPU with AVX-512 VNNI, NVIDIA Turing GPU without tensor cores, Intel integrated GPU | 2026-12-14 |
 
 ## Adding or updating a machine
 
