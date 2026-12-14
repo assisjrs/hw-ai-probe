@@ -157,8 +157,8 @@ def register(con, collect):
         inv = collect(); ids = {d['id'] for d in find(names, inv)}
         return [x for x in ai.declared(inv, ctx=common.Ctx()) if x['device'] in ids]
 
-    @con.command('run', 'benchmark', 'quick benchmark: memory | disk --folder <folder> (optional --size-mb N) | ai [device...] '
-                 '(--backend <runtime[,runtime]> to measure with those only, --seconds N per test; TOPS, bandwidth and the AI score of each '
+    @con.command('run', 'benchmark', 'quick benchmark: memory [--size-mb N] | disk --folder <folder> [--size-mb N] | ai [device...] '
+                 '[--backend <runtime[,runtime]>: measure with those only] [--seconds N per test] (TOPS, bandwidth and the AI score of each '
                  'chip and the machine; heavy: it warms every chip, so run it when the GPU is idle); --file <f.json> writes the result; '
                  'always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **{k: v for k, v in AI_FIELDS.items() if k not in MEASURE_FIELDS}}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)),
                  names=BENCHMARKS)

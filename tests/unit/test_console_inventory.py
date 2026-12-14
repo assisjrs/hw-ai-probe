@@ -245,3 +245,15 @@ def test_paths_take_the_home_tilde_and_are_kept_absolute(capsys, monkeypatch, tm
     assert saved['backend_python']['openvino'] == str(tmp_path / 'py') and saved['python_search'] == [str(tmp_path / 'envs')]
     (tmp_path / 'runs.jsonl').write_text('')
     assert run_cmd(capsys, 'get', 'runs', '--log', '~/runs.jsonl')[0] == 0
+
+
+def test_the_benchmark_help_names_the_options_of_each_benchmark(capsys):
+    """the help gave --size-mb only to disk, though memory takes it too: each benchmark's part of the help names every option it
+    accepts (BENCHMARK_OPTIONS), so the two cannot drift apart"""
+    from hw_ai_probe import commands
+    exit_code, out, _ = run_cmd(capsys, 'api-resources', '-o', 'json')
+    text = next(r['help'] for r in json.loads(out) if r['resource'] == 'benchmark')
+    parts = {p.strip().partition(' ')[0]: p.strip().partition(' ')[2] for p in text.split(':', 1)[1].split(';')[0].split(' | ')}
+    for name, options in commands.BENCHMARK_OPTIONS.items():
+        for o in options:
+            assert f'--{o.replace("_", "-")}' in (parts[name] if o != 'file' else text), (name, o)

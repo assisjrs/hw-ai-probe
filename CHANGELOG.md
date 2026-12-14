@@ -12,6 +12,8 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **Ajuda do `run benchmark`:** citava o `--size-mb` só para o `disk`, embora o `memory` também o aceite. A ajuda lista as opções
+  de cada benchmark, e um teste a confere contra a tabela de opções aceitas.
 - **Caminhos com `~` e relativos:** a ferramenta mostra a pasta pessoal como `~`, mas `--folder '~/x'` dava `folder not found` (só o
   shell expande o `~`, e não entre aspas); uma pasta relativa saía como `.`; e `set backend-python` e `set python-search` gravavam
   um caminho relativo que só funcionava a partir daquela pasta. `--folder`, `--file`, `--log` e os dois `set` passam a aceitar `~` e
