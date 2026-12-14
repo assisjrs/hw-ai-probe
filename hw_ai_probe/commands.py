@@ -339,5 +339,7 @@ def register_sentinel(con):
                 for e in evs[seen:]: print(json.dumps(common.sanitize(e), ensure_ascii=False), flush=True)   # without the user folder here too
                 seen = len(evs)
                 if evs and evs[-1].get('event') in ('end', 'error'): return None
+                lost = next((r for r in sentinel.health(path) if r['run'] == names[0] and r['status'] == 'lost'), None) if evs else None
+                if lost: raise Error(f'run lost: {lost["problem"]}', 'the process will not write an end; see its state with: get runs --log <file.jsonl>')
                 time.sleep(1); evs = sentinel.events(path, names[0])
         return common.sanitize(evs)

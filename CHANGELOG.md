@@ -12,6 +12,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **`logs run --follow` de uma execução perdida:** um processo que morre sem evento de fim nunca grava esse evento, e o
+  `--follow` esperava para sempre. Quando a execução fica `lost` (como o `get runs` já mostra), ele imprime o que há e termina
+  com erro (`run lost: process <pid> is gone without an end event`, código 2).
 - **PCIe de um chip sem link (Linux):** uma GPU integrada que o sysfs descreve com `Unknown` e largura `255` (HD Graphics 520)
   saía com `max_pcie_lane_count: 255`. Só vale uma largura real (1, 2, 4, 8, 12, 16 ou 32); o resto vira `null`, como a geração.
 - **Dica de um chip cujo runtime não mede:** uma placa que já lista um runtime (`cuda:0`, pelo `nvidia-smi`) mas sem Python que

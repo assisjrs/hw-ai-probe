@@ -63,6 +63,21 @@ def test_logs_run_follow_also_removes_the_user_folder(capsys, tmp_path):
     assert exit_code == 0 and 'secret' in out and home_dir.lower() not in out.lower() and home_dir.replace('\\', '\\\\').lower() not in out.lower()
 
 
+def test_logs_run_follow_ends_when_the_run_is_lost(capsys, tmp_path, monkeypatch):
+    """a run whose process died without an end event never writes one: --follow waited forever. Once the run is lost (as get runs
+    says), it prints what there is and ends with an error that names the process"""
+    import time
+    path = str(tmp_path / 'runs.jsonl')
+    r = s.Run(path, 'gone', clock=lambda: time.time() - 600); r.__enter__(); r.heartbeat('only one')
+    monkeypatch.setattr(s, 'process_alive', lambda pid, start=None: False)
+    monkeypatch.setattr(time, 'sleep', lambda seconds: pytest.fail('--follow kept waiting for a lost run'))
+    exit_code = console(collect=lambda: {}).run(['logs', 'run', 'gone', '--log', path, '--follow', '-o', 'json'])
+    lines = capsys.readouterr().out.splitlines()
+    assert [json.loads(x).get('event') for x in lines[:-1]] == ['start', 'heartbeat']
+    e = json.loads(lines[-1])
+    assert exit_code == 2 and e['error'].startswith('run lost: process') and 'get runs' in e['hint']
+
+
 def test_explain_runs_describes_each_field_of_the_runs():
     """explain merges the fields of get runs and logs run: a field the run list defines keeps its meaning (status: ok, error,
     running, stalled or lost), and no description points back to explain itself"""
