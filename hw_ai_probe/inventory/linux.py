@@ -22,13 +22,23 @@ def _key_value(text, sep=':'):
     return d
 
 
+def _first_cpu(txt):
+    """(the key/values of the first processor in /proc/cpuinfo, its flags)"""
+    blocks = [b for b in re.split(r'\n\s*\n', txt or '') if b.strip()]
+    d = _key_value(blocks[0]) if blocks else {}
+    return d, (d.get('flags') or d.get('Features') or '').split()
+
+
+def in_virtual_machine(flags):
+    """the CPU flags say the system runs under a hypervisor (a VM): its clock and its PCI topology are the host's choice"""
+    return 'hypervisor' in flags
+
+
 def _cpu(ctx):
     txt = ctx.read('proc/cpuinfo')
     if not txt: return basic_cpu(ctx)
-    blocks = [b for b in re.split(r'\n\s*\n', txt) if b.strip()]
-    d = _key_value(blocks[0])
+    d, flags = _first_cpu(txt)
     threads = len(re.findall(r'^processor\s*:', txt, re.M)) or None
-    flags = (d.get('flags') or d.get('Features') or '').split()
     instruction_set = instructions.from_flags(flags)
     model = f"Family {d['cpu family']} Model {d.get('model', '?')} Stepping {d.get('stepping', '?')}" if 'cpu family' in d else None
     return new_device('cpu', name=d.get('model name') or d.get('Hardware') or d.get('Processor'), vendor=d.get('vendor_id') or d.get('CPU implementer'),
@@ -76,7 +86,7 @@ def _base_clock(ctx, cpuinfo, flags):
     if v.isdigit(): return int(v) // 1000
     m = CLOCK_IN_NAME.search(cpuinfo.get('model name') or '')
     if m: return round(float(m.group(1)) * 1000)
-    try: return int(float(cpuinfo['cpu MHz'])) if 'hypervisor' in flags else None
+    try: return int(float(cpuinfo['cpu MHz'])) if in_virtual_machine(flags) else None
     except (KeyError, ValueError): return None
 
 
@@ -136,7 +146,19 @@ def _pci_sysfs(ctx, device_dir):
             'slot': uevent.get('PCI_SLOT_NAME'), 'class': _hex(ctx, device_dir + '/class')}
 
 
-def _by_pci(ctx, dirs, kind, pci_class, lspci):
+ROOT_BUS = re.compile(r'pci[0-9a-f]{4}:[0-9a-f]{2}')   # the sysfs folder of a PCI root bus (pci0000:00): its children have no bridge above
+# (a 5-digit domain such as pci10000:e0 is a VMD domain, behind a VMD endpoint: left out on purpose)
+
+
+def on_root_bus(ctx, device_dir, vm=False):
+    """True when the device hangs straight off a PCI root bus, with no bridge or port above it: part of the processor or chipset
+    (ADR-0022). Unknown topology (no sysfs link) or a virtual machine, whose virtual bus holds passed-through cards: False"""
+    real = ctx.resolve(device_dir) if device_dir and not vm else None
+    parts = real.split('/') if real else []
+    return len(parts) >= 2 and bool(ROOT_BUS.fullmatch(parts[-2]))
+
+
+def _by_pci(ctx, dirs, kind, pci_class, lspci, vm=False):
     """devices of one type coming from sysfs, enriched (and completed) by lspci; key = PCI address"""
     findings = {}
     for n, rel in enumerate(dirs):
@@ -158,7 +180,8 @@ def _by_pci(ctx, dirs, kind, pci_class, lspci):
         gen, lanes = pcie_link(ctx.read, dirs_link, 'max')                         # the maximum PCIe link
         out.append(new_device(kind, name=name, vendor=l['vendor'] if l else None, memory_mb=mem, driver_version=version,
                                model=f'pci:{vid}:{did}' if vid and did else None, raw=raw,   # the PCI/sysfs class already says what it is: identified
-                               max_pcie_generation=gen, max_pcie_lane_count=lanes))
+                               max_pcie_generation=gen, max_pcie_lane_count=lanes,
+                               shared_memory=kind == 'gpu' and mem is None and on_root_bus(ctx, rel, vm)))
     return out
 
 
@@ -186,7 +209,8 @@ def pcie_link(read, dirs, which):
 
 def _gpus(ctx, lspci):
     dirs = [f'sys/class/drm/{c}/device' for c in ctx.list_all('sys/class/drm') if re.fullmatch(r'card\d+', c)]
-    return _by_pci(ctx, dirs, 'gpu', GPU_CLASS, lspci)
+    vm = in_virtual_machine(_first_cpu(ctx.read('proc/cpuinfo'))[1])
+    return _by_pci(ctx, dirs, 'gpu', GPU_CLASS, lspci, vm)
 
 
 def _accelerators(ctx, lspci):

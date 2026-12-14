@@ -69,6 +69,52 @@ def test_gpus_unknown_npu_memory_audio_disks(tmp_path):
     assert r['audio'] == [{'name': 'HDA Intel PCH', 'vendor': None}]
 
 
+def test_a_gpu_on_the_root_bus_is_integrated_without_any_runtime(tmp_path):
+    """the Linux collector never set shared_memory: without a runtime installed, an integrated GPU came out as dedicated, with no
+    memory of its own and no declared bandwidth (Windows gets it from DXCore). A GPU straight on the root bus (no bridge above it) is
+    part of the processor or chipset (ADR-0022); one behind a bridge or port is not"""
+    links = {'sys/class/drm/card0/device': 'sys/devices/pci0000:00/0000:00:02.0',
+             'sys/class/drm/card1/device': 'sys/devices/pci0000:00/0000:00:1c.0/0000:01:00.0',
+             'sys/class/accel/accel0/device': 'sys/devices/pci0000:00/0000:00:0b.0'}
+    c = build_fake_linux(tmp_path); c.resolve = links.get
+    os.remove(os.path.join(str(tmp_path), 'sys', 'class', 'drm', 'card1', 'device', 'mem_info_vram_total'))   # a driver that gives no VRAM
+    devs = linux.collect(c)['devices']; g = {d['name']: d for d in devs if d['type'] == 'gpu'}
+    assert g['Fake iGPU']['shared_memory'] is True and g['Fake Discrete 8G']['shared_memory'] is False   # behind a bridge: not integrated
+    assert not any(d['shared_memory'] for d in devs if d['type'] == 'npu')                                # the rule is the GPUs'
+
+
+def test_in_a_virtual_machine_a_gpu_on_the_root_bus_is_not_called_integrated(tmp_path):
+    """a cloud VM puts a passed-through dedicated card straight on its virtual root bus (00:1e.0), and that driver gives no VRAM
+    through sysfs: the rule called it integrated, so its memory counted as RAM and eight cards scored as one (ADR-0022)"""
+    c = build_fake_linux(tmp_path)
+    writes(str(tmp_path), 'proc/cpuinfo', CPUINFO.replace('amx_tile', 'amx_tile hypervisor'))
+    os.remove(os.path.join(str(tmp_path), 'sys', 'class', 'drm', 'card1', 'device', 'mem_info_vram_total'))
+    c.resolve = {'sys/class/drm/card0/device': 'sys/devices/pci0000:00/0000:00:02.0',
+                 'sys/class/drm/card1/device': 'sys/devices/pci0000:00/0000:00:1e.0'}.get
+    assert not any(d['shared_memory'] for d in linux.collect(c)['devices'] if d['type'] == 'gpu')
+
+
+def test_without_the_sysfs_links_no_gpu_is_called_integrated(tmp_path):
+    """an unknown topology is not a guess: the GPU keeps shared_memory false"""
+    c = build_fake_linux(tmp_path); c.resolve = lambda rel: None
+    assert not any(d['shared_memory'] for d in linux.collect(c)['devices'] if d['type'] == 'gpu')
+
+
+def test_the_ctx_resolves_a_sysfs_link_inside_its_root(tmp_path):
+    """the real path of a link, relative to the root, with '/' (what the topology rule reads); outside the root or missing: None.
+    The folder names have no ':' (the sysfs ones do): Windows refuses it in a name, and resolve does not depend on the name"""
+    target = tmp_path / 'sys' / 'devices' / 'root-bus' / 'gpu'; target.mkdir(parents=True)
+    c = common.Ctx(system='Linux', root=str(tmp_path), run_cmd=lambda c, timeout=60: None, find=lambda n: None)
+    assert c.resolve('sys/devices/root-bus/gpu') == 'sys/devices/root-bus/gpu'
+    assert c.resolve('sys/class/drm/card9/device') is None
+    (tmp_path.parent / 'outside').mkdir(exist_ok=True)
+    assert c.resolve('../outside') is None                                     # it exists, but leaves the root
+    link = tmp_path / 'sys' / 'class' / 'drm' / 'card0'; link.mkdir(parents=True)
+    try: os.symlink(str(target), str(link / 'device'))
+    except (OSError, NotImplementedError): return                             # Windows without the right to create links
+    assert c.resolve('sys/class/drm/card0/device') == 'sys/devices/root-bus/gpu'
+
+
 def test_without_lspci_gpu_keeps_pci_ids(tmp_path):
     c = build_fake_linux(tmp_path); c.find = lambda n: None; c.run_cmd = lambda cmd, timeout=60: None
     gpus = [d for d in linux.collect(c)['devices'] if d['type'] == 'gpu']

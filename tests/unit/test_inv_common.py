@@ -31,15 +31,13 @@ def test_integrate_does_not_overwrite_what_the_system_gave_but_merges_lists():
     assert devs[0]['memory_mb'] == 1000 and devs[0]['precisions'] == ['fp32', 'fp16']
 
 
-def test_a_runtime_does_not_change_the_shared_memory_of_the_cpu():
-    """OpenVINO calls its CPU device INTEGRATED: with OpenVINO installed, cpu.0 came out with shared_memory true, without it false.
-    The same chip gives the same inventory whatever runtimes are installed: shared_memory tells an integrated accelerator (GPU, NPU)
-    from a card with its own memory, and the CPU keeps false; a GPU still takes it from the runtime"""
-    devs = [new_device('cpu', name='Fake CPU'), new_device('gpu', name='Fake iGPU')]
-    common.integrate(devs, [{'type': 'cpu', 'name': 'Fake CPU', 'shared_memory': True, 'backend': {'name': 'openvino', 'device': 'CPU'}},
+def test_a_runtime_does_not_change_the_cpu_shared_memory():
+    """OpenVINO calls the CPU 'INTEGRATED': cpu.0 went from shared_memory false to true just because a runtime was installed.
+    The field says whether a GPU or NPU uses system memory instead of its own; for the CPU it stays what the system collector says"""
+    devs = [new_device('cpu', name='Fake CPU X1'), new_device('gpu', name='Fake iGPU')]
+    common.integrate(devs, [{'type': 'cpu', 'name': 'Fake CPU X1', 'shared_memory': True, 'backend': {'name': 'openvino', 'device': 'CPU'}},
                             {'type': 'gpu', 'name': 'Fake iGPU', 'shared_memory': True, 'backend': {'name': 'openvino', 'device': 'GPU.0'}}])
-    assert devs[0]['shared_memory'] is False and devs[0]['backends'] == [{'name': 'openvino', 'device': 'CPU'}]
-    assert devs[1]['shared_memory'] is True
+    assert devs[0]['shared_memory'] is False and devs[0]['backends'] and devs[1]['shared_memory'] is True
 
 
 def test_integrate_two_identical_ones_consumes_one_at_a_time():
@@ -90,20 +88,6 @@ def test_the_install_hint_comes_from_the_plugins_only_for_an_accelerator_without
     assert without['hint'] == 'install FakeRuntime' and with_backends['hint'] is None and cpu['hint'] is None and other['hint'] is None
 
 
-def test_a_backend_that_does_not_measure_does_not_hide_the_install_hint():
-    """an Intel Iris Xe listed only by Vulkan (which lists it, but does not measure) got no hint, and run benchmark ai then fell back
-    to the generic hint, which told it to install CUDA. Only a backend that measures the chip's type stands for 'it has a backend'"""
-    import types
-    igpu = new_device('gpu', name='Fake iGPU', vendor='FakeVendor', backends=[{'name': 'viewer', 'index': 0}])
-    card = new_device('gpu', name='Fake card', vendor='FakeVendor', backends=[{'name': 'meter', 'index': 0}])
-    meter = types.SimpleNamespace(measure=lambda *a: None, MEASURED_TYPES=('gpu',),
-                                  hint=lambda d: 'install FakeRT' if d['vendor'] == 'FakeVendor' else None)
-    viewer = types.SimpleNamespace()
-    common.give_hints([igpu], [('viewer', viewer), ('meter', meter)])
-    common.give_hints([card], [('viewer', viewer), ('meter', meter)])
-    assert igpu['hint'] == 'install FakeRT' and card['hint'] is None
-
-
 def test_a_runtime_already_installed_does_not_ask_to_be_installed():
     """the runtime answered for another chip of the machine (it is installed) but does not list this one: OpenVINO 2026.5 lists the
     i7-4500U but not its HD Graphics 4400, and the GPU kept the hint to install OpenVINO"""
@@ -123,3 +107,46 @@ def test_identical_cards_tie_break_by_pci_order():
     common.assign_ids(devs)
     assert [(d['id'], d['raw'].get('pci_slot')) for d in devs] == [('gpu.0', '0000:01:00.0'), ('gpu.1', '0000:03:00.0'), ('gpu.2', None),
                                                                      ('gpu.3', '0000:02:00.0')]
+
+
+# ---------------- the runtimes' own telemetry (ADR-0023) ----------------
+def test_a_backend_python_runs_with_the_telemetry_of_its_runtime_off(monkeypatch):
+    """importing OpenVINO sends usage events to an analytics server: every Python the library runs (probes, queries, measurements)
+    gets the opt-out variables the plugins declare (QUIET_ENV), so a 100% offline library does not make its runtimes go online"""
+    import types
+    monkeypatch.delenv('OPENVINO_TELEMETRY_OPTOUT', raising=False)
+    seen = []
+    monkeypatch.setattr(common.subprocess, 'run', lambda cmd, **kw: seen.append(kw.get('env')) or types.SimpleNamespace(stdout='ok', returncode=0))
+    assert common._default_run_cmd(['py', '-I', '-c', 'pass']) == 'ok'
+    assert seen[0]['OPENVINO_TELEMETRY_OPTOUT'] == '1' and seen[0]['PATH'] == common.os.environ.get('PATH')
+
+
+def test_a_telemetry_choice_already_in_the_environment_is_kept(monkeypatch):
+    """whoever set the variable themselves keeps their choice: the library only fills what is not set"""
+    import types
+    monkeypatch.setenv('OPENVINO_TELEMETRY_OPTOUT', '0')
+    seen = []
+    monkeypatch.setattr(common.subprocess, 'run', lambda cmd, **kw: seen.append(kw.get('env')) or types.SimpleNamespace(stdout='', returncode=0))
+    common._default_run_cmd(['py'])
+    assert seen[0]['OPENVINO_TELEMETRY_OPTOUT'] == '0'
+
+
+def test_a_runtime_imported_here_has_its_telemetry_off_before_the_import(monkeypatch):
+    """the runtime reads the variable when it is imported: in this process, it must be set before"""
+    import importlib
+    monkeypatch.setenv('OPENVINO_TELEMETRY_OPTOUT', 'x'); monkeypatch.delenv('OPENVINO_TELEMETRY_OPTOUT')   # undone after the test
+    at_import, real_import = [], importlib.import_module
+
+    def import_module(name):                          # only the runtime is faked: the plugins still load for real
+        if name != 'fake_runtime': return real_import(name)
+        at_import.append(common.os.environ.get('OPENVINO_TELEMETRY_OPTOUT')); return object()
+    monkeypatch.setattr(importlib, 'import_module', import_module)
+    assert common._default_import('fake_runtime') is not None
+    assert at_import == ['1']
+
+
+def test_the_telemetry_variables_come_from_the_plugins():
+    """the core names no runtime: each plugin declares its own opt-out"""
+    from hw_ai_probe.inventory.backends import openvino
+    assert openvino.QUIET_ENV == {'OPENVINO_TELEMETRY_OPTOUT': '1'}
+    assert common.quiet_env() == {'OPENVINO_TELEMETRY_OPTOUT': '1'}

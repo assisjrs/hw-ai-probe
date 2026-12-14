@@ -1,5 +1,5 @@
 """the tests of test_contract.py that read the real machine (the result varies per machine; only the format and the verification)."""
-import hashlib, json, os
+import hashlib, json, os, sys
 
 import pytest
 
@@ -8,7 +8,7 @@ from hw_ai_probe import benchmarks, contract, inventory, sentinel, usage
 # the fingerprint of each contract version: changed a field without bumping the version (and migrating the stored files)? it breaks here
 
 
-@pytest.mark.skipif(os.name != 'nt', reason='the main official machine is Windows')
+@pytest.mark.skipif(sys.platform not in ('win32', 'linux'), reason='the officially supported systems are Windows and Linux (ADR-0019)')
 def test_the_real_outputs_of_this_machine(tmp_path):
     assert contract.validate(inventory.collect(), 'inventory') == []
     assert contract.validate(usage.read(), 'get usage') == []

@@ -216,6 +216,61 @@ def test_the_measurement_scripts_run_isolated_from_the_plugins_folder():
     assert all(c[1] == '-I' for c in calls) and len(calls) == 2
 
 
+def _cuda_measure_with(answer):
+    from hw_ai_probe.inventory.backends import cuda
+    import json
+    ctx = type('C', (), {'python_for': lambda self, *a, **k: 'py', 'run_cmd': lambda self, cmd, t: json.dumps(answer)})()
+    return cuda.measure(ctx, 0, 1)
+
+
+def test_cuda_fp16_on_a_chip_without_fp16_math_runs_as_fp32():
+    """compute capability 5.0 has no fp16 arithmetic (from 5.3 on, cuda.MIN_PRECISION): the card measured the fp32 rate while every
+    output said fp16 ran as fp16, against the inventory's 'precisions: fp32'. The script reports the capability; the plugin decides"""
+    tests = [{'test': 'matmul 4096', 'precision': 'fp16', 'runs_as': 'fp16', 'checked': True},
+             {'test': 'matrix x vector 128 MB', 'precision': 'fp16', 'runs_as': 'fp16', 'checked': True},
+             {'test': 'matmul 4096', 'precision': 'int8', 'runs_as': None, 'checked': False}]
+    m = _cuda_measure_with({'precision': 'f16', 'compute_capability': [5, 0], 'tests': tests, 'checked': {'fp16': True}})
+    assert m['precision'] == 'f32' and [t['runs_as'] for t in m['tests']] == ['fp32', 'fp32', None] and 'compute_capability' not in m
+    r = ai.measure(_inventory(), None, ['cpu.0'], meters={'openvino': lambda c, a, s: {**_m(2.0, 0.6, 60.0, []), 'precision': m['precision']}},
+                   declared_from=lambda inv: [])
+    assert r['devices'][0]['fp16_runs_as'] == 'fp32'
+    native = _cuda_measure_with({'precision': 'f16', 'compute_capability': [7, 5], 'tests': [dict(tests[0])]})
+    assert native['precision'] == 'f16' and native['tests'][0]['runs_as'] == 'fp16'
+
+
+def _fake_torch_cuda_script(monkeypatch, **cuda):
+    """the CUDA script with a fake torch: these tests run without PyTorch, so in the CI too"""
+    import types
+    ns = types.SimpleNamespace
+    torch = {'cuda': ns(synchronize=lambda: None, empty_cache=lambda: None, **cuda), 'nn': ns(functional=ns()), 'float16': None}
+    return _measure_script(monkeypatch, '_measure_cuda.py', {'torch': torch, 'torch.nn': torch['nn'], 'torch.nn.functional': ns()})
+
+
+def test_a_cuda_test_that_did_not_run_says_no_execution_precision(monkeypatch):
+    """cuBLAS refused int8 on a 5.0 card (CUBLAS_STATUS_NOT_SUPPORTED): the row had no result but still said runs_as int8. A test that
+    ran and checked before a later step failed did run: it keeps its precision"""
+    mod = _fake_torch_cuda_script(monkeypatch)
+    out, best, notes = {'tests': []}, {'fp16': None, 'int8': None}, []
+    def refused(*a): raise RuntimeError('CUDA error: CUBLAS_STATUS_NOT_SUPPORTED when calling cublasLtMatmul')
+    mod._test('matmul 4096', 'int8', out, best, notes, lambda: (1, 2), refused, 1, lambda c, a, b: (True, 0.0, 'ok'), 0.01)
+    assert out['tests'][0]['runs_as'] is None and out['tests'][0]['checked'] is False and 'not available' in notes[0]
+    monkeypatch.setattr(mod, '_throughput', lambda f, s: (_ for _ in ()).throw(RuntimeError('out of memory')))
+    monkeypatch.setattr(mod, '_slow', lambda first_s, seconds: False)
+    mod._test('matmul 8192', 'fp16', out, best, notes, lambda: (1, 2), lambda a, b: 0, 1, lambda c, a, b: (True, 0.001, 'ok'), 0.01)
+    assert out['tests'][1]['runs_as'] == 'fp16' and out['tests'][1]['error_pct'] == 0.1
+
+
+def test_a_cuda_bandwidth_size_that_did_not_run_says_no_execution_precision(monkeypatch):
+    """a bandwidth size that ran out of memory kept runs_as fp16, the same defect as the compute tests"""
+    import types
+    def no_memory(*a, **k): raise RuntimeError('CUDA out of memory')
+    mod = _fake_torch_cuda_script(monkeypatch, get_device_properties=lambda i: types.SimpleNamespace(L2_cache_size=2 ** 20))
+    monkeypatch.setattr(mod, 'torch', types.SimpleNamespace(**{**vars(mod.torch), 'randn': no_memory}))
+    out = {'tests': [], 'checked': {}, 'check': []}
+    mod._bandwidth('cuda:0', None, 0.01, [64], out, 0)
+    assert out['tests'][0]['runs_as'] is None and out['checked']['bandwidth'] is False
+
+
 def test_the_readme_states_the_same_reference_as_the_code():
     """the reference lives in the code (REFERENCE); the README describes it: a number changed on one side only breaks here"""
     import os
@@ -712,15 +767,16 @@ def test_the_measurement_scripts_pass_the_same_device_to_every_step(monkeypatch)
     ns = types.SimpleNamespace
     torch = {'device': lambda s: s, 'Generator': lambda: ns(manual_seed=lambda s: None), 'uint8': None,
              'empty': lambda *a, **k: ns(pin_memory=lambda: 'h'), 'empty_like': lambda *a, **k: 'x',
-             'cuda': ns(init=lambda: None, synchronize=lambda: None, empty_cache=lambda: None), 'nn': ns(functional=ns())}
-    cuda = _measure_script(monkeypatch, '_measure_cuda.py', {'torch': torch, 'torch.nn': torch['nn'], 'torch.nn.functional': ns()})
+             'cuda': ns(init=lambda: None, synchronize=lambda: None, empty_cache=lambda: None,
+                        get_device_capability=lambda i: calls.append(('capability', i)) or (5, 0)), 'nn': ns(functional=ns())}
     calls = []
+    cuda = _measure_script(monkeypatch, '_measure_cuda.py', {'torch': torch, 'torch.nn': torch['nn'], 'torch.nn.functional': ns()})
     monkeypatch.setattr(cuda, '_used_mb', lambda i: calls.append(('used', i)) or 0)
     monkeypatch.setattr(cuda, '_compute', lambda d, g, s, out: calls.append(('computation', d)))
     monkeypatch.setattr(cuda, '_bandwidth', lambda d, g, s, t, out, i: calls.append(('bandwidth', d, i)))
     monkeypatch.setattr(cuda, '_throughput', lambda f, s: 1.0)
     cuda.main(1, 0.01)
-    assert calls == [('used', 1), ('computation', 'cuda:1'), ('bandwidth', 'cuda:1', 1), ('used', 1)]
+    assert calls == [('capability', 1), ('used', 1), ('computation', 'cuda:1'), ('bandwidth', 'cuda:1', 1), ('used', 1)]
     ov = _measure_script(monkeypatch, '_measure_openvino.py', {'numpy': {'random': ns(default_rng=lambda seed: 'rng')},
                                                               'openvino': {'Core': lambda: 'core', 'opset13': ns()}, 'openvino.opset13': {}})
     calls.clear()
@@ -737,6 +793,93 @@ def test_a_chip_whose_runtime_cannot_measure_gets_that_runtime_hint():
     r = ai.measure(inv, None, ['npu.0'], meters={'fake': lambda ctx, target, seconds: None}, declared_from=lambda inv: [],
                    measure_hints={'fake': 'install fakeml, then: hw-ai-probe set backend-python fake <that python>'})
     assert r['devices'][0]['hint'] == 'install fakeml, then: hw-ai-probe set backend-python fake <that python>'
+
+
+def test_a_runtime_hint_may_depend_on_the_device():
+    """a plugin may give a hint per device (a function of it) instead of one text for every chip"""
+    inv = _inventory(); inv['devices'][3]['backends'] = [{'name': 'fake', 'index': 0}]
+    r = ai.measure(inv, None, ['npu.0'], meters={'fake': lambda ctx, target, seconds: None}, declared_from=lambda inv: [],
+                   measure_hints={'fake': lambda d: f"install fakeml for {d['id']}"})
+    assert r['devices'][0]['hint'] == 'install fakeml for npu.0'
+
+
+def test_the_cuda_hint_of_a_card_too_old_for_pytorch_does_not_suggest_pytorch():
+    """current PyTorch builds start at compute capability 5.0: the hint for a GT 740M (sm_35) suggested the cu126 build, which does
+    not run on it. Below 5.0 the hint says so, and points to DirectML when the card has it"""
+    from hw_ai_probe.inventory.backends import cuda
+    kepler = {'id': 'gpu.0', 'instructions': ['sm_35'], 'backends': [{'name': 'cuda'}, {'name': 'directml'}]}
+    h = cuda.measure_hint(kepler)
+    assert 'cu126' not in h and 'sm_35' in h and '5.0' in h and '--backend directml' in h
+    alone = cuda.measure_hint({**kepler, 'backends': [{'name': 'cuda'}]})
+    assert 'cu126' not in alone and 'directml' not in alone
+    for current in ('sm_50', 'sm_86', 'sm_120'):                       # the limit itself and a two-digit major are current cards
+        assert cuda.measure_hint({'id': 'gpu.0', 'instructions': [current], 'backends': [{'name': 'cuda'}]}) == cuda.MEASURE_HINT, current
+    assert 'cu126' not in cuda.measure_hint({'id': 'gpu.0', 'instructions': ['sm_37'], 'backends': []})
+    assert cuda.measure_hint({'id': 'gpu.0', 'instructions': [], 'backends': []}) == cuda.MEASURE_HINT
+    assert ai.plugin_measure_hints()['cuda'] is cuda.measure_hint
+
+
+def test_a_chip_without_any_runtime_is_told_only_the_runtimes_that_can_measure_it():
+    """an integrated Intel GPU with only Vulkan (which does not measure) was told to install 'cuda or directml or openvino': every
+    runtime that measures GPUs, CUDA included, which cannot run on it. The hint names only the runtimes whose plugin can measure the
+    chip; an x86 CPU of any vendor keeps OpenVINO"""
+    def hint_for(vendor, kind):
+        inv = {'devices': [{'id': f'{kind}.0', 'type': kind, 'name': 'x', 'vendor': vendor, 'backends': [{'name': 'vulkan', 'index': 0}],
+                            'hint': None, 'memory_mb': None, 'shared_memory': True}]}
+        r = ai.measure(inv, None, [f'{kind}.0'], meters={}, declared_from=lambda inv: [], measure_hints={})
+        return r['devices'][0]['hint']
+    intel_gpu, nvidia_gpu, amd_cpu = hint_for('Intel Corporation', 'gpu'), hint_for('NVIDIA', 'gpu'), hint_for('AuthenticAMD', 'cpu')
+    assert 'cuda' not in intel_gpu and 'openvino' in intel_gpu
+    assert 'openvino' not in nvidia_gpu and 'cuda' in nvidia_gpu
+    assert 'openvino' in amd_cpu
+
+
+def _bandwidth_only(gb_s=71.7):
+    """what a runtime that measures the bandwidth only answers (Vulkan, ADR-0024)"""
+    return {'measured': ['bandwidth'], 'checked': {'bandwidth': True}, 'memory_bandwidth_gb_s': gb_s, 'check': 'ok', 'precision': None,
+            'tests': [{'test': 'matrix x vector 256 MB', 'precision': 'fp16', 'runs_as': 'fp32', 'bandwidth_gb_s': gb_s, 'checked': True}]}
+
+
+def test_a_runtime_that_measures_the_bandwidth_only_is_not_failed_for_the_compute_it_never_tried():
+    """an integrated GPU measured only through Vulkan: the bandwidth it measured checked, so the row is checked; int8 and fp16 stay
+    null (no score: nothing is made up) and the LLM ceilings come from that bandwidth"""
+    inv = _inventory(); inv['devices'][2]['backends'] = [{'name': 'vulkan', 'index': 0}]
+    r = ai.measure(inv, None, ['gpu.1'], meters={'vulkan': lambda ctx, target, seconds: _bandwidth_only()}, declared_from=lambda inv: [])
+    row = r['devices'][0]
+    assert row['backend'] == 'vulkan' and row['checked'] is True and row['memory_bandwidth_gb_s'] == 71.7
+    assert row['int8_tops'] is None and row['fp16_tops'] is None and row['score'] is None
+    assert 'not measured by vulkan' in row['check']
+    assert any(v for k, v in row.items() if k.startswith('llm_'))
+
+
+def test_a_runtime_that_did_not_try_the_compute_does_not_hide_one_that_measured_it():
+    """the Arc measured by OpenVINO (a score) and by Vulkan (bandwidth only): the OpenVINO row stays, even when an OpenVINO test
+    missed its check, because the Vulkan row has no compute to offer; its tests are still listed"""
+    inv = _inventory(); inv['devices'][2]['backends'] = [{'name': 'openvino', 'device': 'GPU.0'}, {'name': 'vulkan', 'index': 0}]
+    partial = {'checked': {'fp16': True, 'int8': False, 'bandwidth': True}, 'fp16_tops': 3.1, 'memory_bandwidth_gb_s': 48.6, 'precision': 'f16',
+               'tests': [{'test': 'matmul 4096', 'precision': 'int8', 'runs_as': 'int8', 'error_pct': 90.0, 'checked': False}]}
+    r = ai.measure(inv, None, ['gpu.1'], meters={'openvino': lambda c, t, s: partial, 'vulkan': lambda c, t, s: _bandwidth_only()},
+                   declared_from=lambda inv: [])
+    assert r['devices'][0]['backend'] == 'openvino' and r['devices'][0]['score'] is not None
+    assert {t['backend'] for t in r['tests']} == {'openvino', 'vulkan'}
+
+
+def test_a_runtime_that_measured_compute_wins_over_vulkan_even_without_a_score():
+    """a weak integrated GPU: DirectML checked its fp16 but every bandwidth size ran out of memory (no score, not fully checked),
+    and Vulkan checked the bandwidth. The row must keep the measured compute, not the runtime that never tried it"""
+    inv = _inventory(); inv['devices'][2]['backends'] = [{'name': 'directml', 'index': 0}, {'name': 'vulkan', 'index': 0}]
+    no_bandwidth = {'checked': {'fp16': True, 'bandwidth': False}, 'fp16_tops': 3.1, 'precision': 'f16',
+                    'tests': [{'test': 'matmul 4096', 'precision': 'int8', 'runs_as': None, 'error_pct': None, 'checked': False}]}
+    r = ai.measure(inv, None, ['gpu.1'], meters={'directml': lambda c, t, s: no_bandwidth, 'vulkan': lambda c, t, s: _bandwidth_only()},
+                   declared_from=lambda inv: [])
+    assert r['devices'][0]['backend'] == 'directml' and r['devices'][0]['fp16_tops'] == 3.1
+
+
+def test_a_gpu_that_lists_vulkan_without_wgpu_is_told_to_install_it():
+    """a GPU with only Vulkan, and no Python with wgpu: the row says what Vulkan needs in order to measure"""
+    inv = _inventory(); inv['devices'][2]['backends'] = [{'name': 'vulkan', 'index': 0}]
+    r = ai.measure(inv, None, ['gpu.1'], meters={'vulkan': lambda c, t, s: None}, declared_from=lambda inv: [])
+    assert 'pip install wgpu numpy' in r['devices'][0]['hint'] and 'set backend-python vulkan' in r['devices'][0]['hint']
 
 
 def test_every_measuring_plugin_says_its_module_and_what_to_install():

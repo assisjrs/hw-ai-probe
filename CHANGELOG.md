@@ -7,6 +7,11 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 ## [Não lançado]
 
 ### Adicionado
+- **`run benchmark ai` mede a banda das GPUs pelo Vulkan (ADR-0024):** o backend `vulkan`, que só aparecia no inventário, passa a
+  medir a banda de memória de cada GPU com um compute shader de matriz × vetor, conferido contra o NumPy, no Python que tem o `wgpu`
+  (`pip install wgpu numpy`). Roda em GPUs de qualquer fabricante, no Windows e no Linux, e dá os tetos de tokens/s de LLM. Não mede
+  TOPS (um shader portátil não usa as unidades de matriz da GPU): com ele, int8 e fp16 ficam `null`, o chip fica sem score e o
+  `checked` vale para o que ele mediu. Quando o chip também tem um runtime que mede computação, esse continua sendo o escolhido.
 - **Condições da medida (contrato versão 2, ADR-0018):** o `run benchmark ai` passa a trazer o perfil de energia (`power_profile`:
   no Windows o plano ativo, no Linux o perfil do firmware, a preferência de energia da CPU ou o governor; `power_profile_source` diz
   de onde veio) e, por chip, a maior temperatura enquanto ele era medido (`peak_temperature_c` do próprio chip e
@@ -37,6 +42,36 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - **Windows e Linux com o mesmo suporte (ADR-0019, substitui o ADR-0011):** nenhum dos dois é mais o sistema principal.
 
 ### Corrigido
+- **GPU integrada no Linux sem runtime (ADR-0022):** o coletor do Linux não marcava `shared_memory`. Sem OpenVINO ou Vulkan, uma
+  HD Graphics 520 saía como GPU dedicada, sem a banda da RAM no `get capability`. Uma GPU direto no barramento raiz PCI, sem ponte
+  acima e sem memória própria informada pelo driver, passa a sair como integrada, como no Windows. Numa máquina virtual a regra não
+  vale, porque as nuvens põem a placa dedicada direto no barramento virtual.
+- **`shared_memory` da CPU mudava com o OpenVINO instalado:** o OpenVINO chama a CPU de `INTEGRATED`, e `cpu.0` passava de `false`
+  para `true`. Um runtime não muda mais o `shared_memory` da CPU, e o `explain devices` diz que o campo é das GPUs e NPUs.
+- **fp16 de placa NVIDIA sem fp16 nativo:** numa placa de compute capability abaixo de 5.3 (Kepler e Maxwell, como a GeForce 930M),
+  o CUDA dizia `fp16_runs_as: fp16`, e cada teste dizia `runs_as: fp16`, embora a placa não tenha aritmética fp16 e o número medido
+  seja o de fp32 (o inventário já dizia `precisions: fp32`). Agora sai `fp32`, como no DirectML e no OpenVINO.
+- **Teste do CUDA que não rodou:** um int8 recusado pelo cuBLAS (`CUBLAS_STATUS_NOT_SUPPORTED`) ficava com `runs_as: int8` na tabela
+  de testes, sem resultado; agora fica `null`.
+- **Nota duplicada do int8 emulado no OpenVINO:** o int8 é compilado duas vezes (o padrão do runtime e com saída em fp32), e numa GPU
+  sem int8 o `check` listava o teste duas vezes. Agora é uma nota por teste: `emulated in fp16, then fp32 (not counted)`.
+- **O OpenVINO tentava mandar telemetria quando a lib o sondava ou media:** `import openvino` manda um evento de uso a um
+  servidor de análise. Todo Python de runtime que a lib executa agora roda com `OPENVINO_TELEMETRY_OPTOUT=1`, e o script do
+  DirectML chama `disable_telemetry_events()` do ONNX Runtime; um valor que o ambiente já defina é mantido (ADR-0023).
+- **A dica do CUDA para uma placa antiga sugeria um PyTorch que não roda nela:** as builds atuais do PyTorch começam na
+  capacidade de computação 5.0, e uma GeForce GT 740M (`sm_35`) recebia a sugestão do `cu126`. Abaixo de 5.0, a dica diz que
+  nenhuma build do PyTorch mede a placa com CUDA e aponta os outros runtimes que ela tem (por exemplo `--backend directml`). Um plugin pode dar a
+  dica de medida por dispositivo (`measure_hint`).
+- **Uma placa NVIDIA de notebook perdia os TOPS e a banda declarados no `get capability`:** com o driver 425.31, a GeForce GT 740M
+  desliga alguns segundos depois do `cuInit`, e os atributos de clock passam a falhar (`CUDA_ERROR_UNKNOWN`). O inventário os lia
+  a tempo, e o `get capability`, lendo de novo depois, ficava sem eles. Os atributos do driver agora são lidos uma vez por
+  processo.
+- **A dica de um chip sem runtime oferecia runtimes que não rodam nele:** a GPU integrada Intel Arc, sem nenhum runtime instalado,
+  recebia no `run benchmark ai` a dica de instalar "cuda or directml or openvino", e o CUDA só roda em placas NVIDIA. Cada plugin
+  que mede passa a dizer que chips aceita (`can_measure`), e a dica cita só os runtimes que podem medir aquele chip: na Arc, DirectML
+  ou OpenVINO; numa placa NVIDIA, CUDA ou DirectML; numa CPU x86 de qualquer fabricante, OpenVINO.
+- **`runs_as` com `f16` nas linhas de banda da NPU:** quando o OpenVINO não informa a precisão da execução (a NPU), o `runs_as`
+  vinha do nome cru do tipo no OpenVINO (`f16`), enquanto todas as outras linhas dizem `fp16` ou `fp32`. Agora sai `fp16`.
 - **DirectML media a GPU errada num notebook com duas GPUs:** a ordem dos adaptadores no DXGI muda de um processo para outro (a
   preferência de GPU de cada programa a altera). O inventário, no processo do `hw`, via a GeForce GT 740M como adaptador 0, e o
   Python da medida via a HD Graphics 4400 como 0: cada GPU saía com os números da outra. O plugin passa ao script o LUID do
@@ -187,14 +222,6 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   45,16 TOPS int8 e 22,58 fp16, quatro vezes a taxa dos seus núcleos (11,29 e 5,64); mediu 2,73 e 0,46. Com menos de 30 SMs, uma
   placa 7.5 conta a taxa dos núcleos: fp16 ao dobro do fp32 e int8 pelo produto escalar de 4 vias, e o `declared_source` diz
   `without tensor cores`.
-- **`shared_memory` da CPU mudava com o runtime instalado:** o OpenVINO chama a sua CPU de `INTEGRATED`, e o `cpu.0` saía com
-  `shared_memory: true` com o OpenVINO instalado e `false` sem ele. O mesmo chip dá o mesmo inventário: a CPU fica `false`, e uma
-  GPU ou NPU integrada continua recebendo `true` do runtime. O `explain devices` dizia "true when it uses system memory", o que
-  uma CPU faz; agora diz que é `true` para a GPU ou NPU integrada e `false` para a CPU e para a placa com memória própria.
-- **Dica de instalação de uma GPU listada só pelo Vulkan:** o Vulkan lista a GPU mas não mede, e a Intel Iris Xe só com ele ficava
-  sem `hint` no `get devices`; o `run benchmark ai` caía então na dica genérica, que mandava instalar `cuda or directml or
-  openvino` numa GPU Intel. Só um backend que mede o tipo do chip conta como "tem backend": a Iris Xe recebe `install OpenVINO`,
-  no inventário e no benchmark.
 - **Tab no `run benchmark`:** `run benchmark disk -<Tab>` oferecia as opções de todos os benchmarks (`--backend`, `--seconds`), que
   o `disk` então recusava. Depois do nome, o Tab oferece só as opções daquele benchmark, no PowerShell e no bash.
 - **Descrição do `max_pcie_lane_count`:** dizia "the most PCIe lanes of its link", mas o campo é o máximo que o chip suporta: a

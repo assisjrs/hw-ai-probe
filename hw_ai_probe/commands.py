@@ -12,13 +12,13 @@ DEVICE_FIELDS = {
     'type': 'cpu, gpu, npu or unknown (in disks: ssd, hdd or unknown; in memory modules: DDR4, DDR5…)', 'identified': 'true when the operating system said what the device is (false: raw has what it said)',
     'vendor': 'manufacturer as reported', 'name': 'commercial name (in audio: the sound device)', 'model': 'model or hardware id (pci:<vendor>:<device> for PCI)',
     'driver_version': 'driver version', 'firmware_version': 'firmware version, when known', 'memory_mb': 'dedicated memory in MB (null if unknown); in memory: the system RAM; in modules: the size of the module',
-    'shared_memory': 'true for an integrated GPU or NPU that uses the system memory; false for the CPU and for a card with its own',
+    'shared_memory': 'true when a GPU or NPU uses system memory instead of memory of its own (false for the CPU)',
     'max_pcie_generation': 'the highest PCIe generation of its link (4 = PCIe 4.0); null for chips inside the processor (no PCIe link)',
     'max_pcie_lane_count': 'the most PCIe lanes the chip supports (16 = x16); the board may wire fewer, which only pcie_lane_count '
                            'in get usage shows (under load); the lanes decide how fast a model loads and how offload suffers', 'instructions': 'instruction sets (cpu) or architecture tags',
     'precisions': 'numeric precisions it computes in (fp32, fp16, bf16, int8…)',
     'backends': 'ways to run AI on it: [{name, index | device}] (cuda, openvino, directml, vulkan, rocm, metal…); empty: none installed',
-    'hint': 'what to install when an accelerator has no backend that measures it (vulkan only lists it) (in warnings: what to do about that source)', 'raw': 'what the system reported, untouched',
+    'hint': 'what to install when an accelerator has no backend (in warnings: what to do about that source)', 'raw': 'what the system reported, untouched',
     'index': 'inside backends: the number of the device in that runtime (cuda:0 → 0)',
     'device': 'inside backends: the name of the device in that runtime (openvino:GPU.0 → GPU.0)',
     'warnings': 'scan devices: the system sources that failed or came back empty ({source, problem, hint}); get devices prints them to stderr',
@@ -33,7 +33,7 @@ DEVICE_FIELDS = {
     'audio': 'scan devices: each sound device {name, vendor}',
     'file': 'scan devices --file: the file written', 'device_count': 'scan devices --file: how many devices it holds'}
 MEASURE_FIELDS = {'benchmark': 'memory, disk or ai', 'device': 'what was measured: memory, disk, or the chip id (cpu.0, gpu.0, npu.0) in the ai rows', 'result': 'the measures (each name ends with its unit)',
-                 'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed (ai: every measured number passed its check; a precision the chip does not run natively, such as int8, is left out, not failed)',
+                 'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed (ai: every measured number passed its check; a precision the chip does not run natively, such as int8, and a measure the runtime does not take, such as the TOPS with vulkan, are left out, not failed)',
                  'power_source': 'ai only: ac (plugged in), battery (the measurements can be 30-60% lower) or null (unknown)',
                  'check': 'what was checked and the errors found (or why it failed)', 'folder': 'disk only: the folder used (the user folder shown as ~)',
                  'note': 'caveats about the measure (memory: a block too small to measure the RAM on this machine; disk: a read through '
@@ -78,7 +78,7 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
     'int8_runs_as': 'the precision the runtime really used for the best int8 test, read from the compiled model (int8; fp16/fp32 = emulated, '
                     'not counted; null = the runtime does not report it, e.g. an NPU or DirectML)',
     'runs_as': 'one test: the precision it really ran in, read from the compiled model or the model it ran (null when the runtime does '
-               'not report it)',
+               'not report it or the test did not run)',
     'precision': 'one test: fp16 or int8',
     'score': 'the chip score: 1000 × cube root of (compute/10 TOPS × bandwidth/100 GB/s × memory axis); the memory axis is memory/8 GB '
              'up to 8 GB and then 1 point each time it doubles (16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5); compute is the geometric '

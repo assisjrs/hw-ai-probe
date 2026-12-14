@@ -27,7 +27,8 @@ Not for: choosing where to run a task or running AI models — that is the job o
    - `hw-ai-probe get capability -o json` (declared AI capability per chip, fast) · `hw-ai-probe run benchmark ai -o json` (measured, ~1 min;
      heavy on every chip, one at a time: avoid running it while other programs use the GPU; `run benchmark ai gpu.0 --backend cuda`
      measures one chip with one runtime). The runtimes that measure: `cuda` (PyTorch), `openvino`, `directml` (ONNX Runtime with
-     DirectML: any GPU on Windows, including old ones the others no longer support; several minutes on a weak GPU)
+     DirectML: any GPU on Windows, including old ones the others no longer support; several minutes on a weak GPU), and `vulkan`
+     (wgpu: the memory bandwidth of any GPU with a Vulkan driver, no TOPS and so no score; `checked` covers what it measures)
    - `hw-ai-probe get health --log <runs.jsonl> -o json` · `hw-ai-probe logs run <name> --log <runs.jsonl>`
    - `hw-ai-probe get config -o json` · `hw-ai-probe set python-search <folder>` (backends living in other Python environments)
 5. On error the exit code is 2 and the JSON is `{"error": "...", "hint": "..."}`: follow the hint.
@@ -40,8 +41,7 @@ Not for: choosing where to run a task or running AI models — that is the job o
 - PCIe link: `max_pcie_generation`/`max_pcie_lane_count` in the inventory (what the chip supports; the board may wire fewer),
   `pcie_generation`/`pcie_lane_count` now in `get usage` (lower when idle; a card stuck at x1 or x4 under load loads models slowly
   and suffers with offload).
-- `backends: []`, or only `vulkan` (it lists, it does not measure): no AI runtime can measure the device yet; `hint` says what to
-  install.
+- `backends: []`: no AI runtime can use the device yet; `hint` says what to install.
 - A benchmark with `checked: false` failed its own check: do not use its number.
 - AI capability: `declared_*` is what the chip promises (peak, dense); `int8_tops`, `fp16_tops`, `memory_bandwidth_gb_s` are measured
   and checked (null = not measured or the check failed; see `check`, `problem`, `hint`). `score` per chip: 1000 = a chip with

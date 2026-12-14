@@ -1,5 +1,5 @@
 """CUDA: asks nvidia-smi (without it, the plugin vanishes). Gives name, memory, driver and compute capability; the precisions come from it."""
-import ntpath, os, platform, subprocess
+import functools, ntpath, os, platform, subprocess
 
 NAME = 'cuda'
 OLD_DRIVER_SMI = ('NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe')    # under Program Files: drivers before the DCH ones (e.g. 369.09) put it here, outside PATH
@@ -7,6 +7,7 @@ MEASURED_TYPES = ('gpu',)                 # run benchmark ai: the cards CUDA see
 MODULE = 'torch'                  # the module that measures (the inventory only needs nvidia-smi)
 MEASURE_HINT = ('install PyTorch with CUDA in a Python environment (a build that still supports the card: e.g. pip install torch '
                 '--index-url https://download.pytorch.org/whl/cu126), then: hw-ai-probe set backend-python cuda <that python>')
+MIN_PYTORCH_CAPABILITY = (5, 0)    # the oldest compute capability the current PyTorch builds run on (cu126 starts at sm_50)
 FIELDS = 'index,name,memory.total,driver_version,compute_cap'
 MIN_PRECISION = {'fp16': (5, 3), 'int8': (6, 1), 'bf16': (8, 0), 'fp8': (8, 9)}
 PRECISION_ORDER = ('fp32', 'fp16', 'bf16', 'int8', 'fp8')
@@ -15,6 +16,17 @@ PRECISION_ORDER = ('fp32', 'fp16', 'bf16', 'int8', 'fp8')
 def _capability(text):
     try: a, b = text.strip().split('.'); return int(a), int(b)
     except (ValueError, AttributeError): return None
+
+
+def _sm(cap):
+    """the instruction name of a compute capability: (3, 5) → 'sm_35', (12, 0) → 'sm_120'"""
+    return f'sm_{cap[0]}{cap[1]}'
+
+
+def _sm_capability(instructions):
+    """the compute capability from the device's sm_XY instruction (the minor is the last digit), or None"""
+    sm = next((i for i in instructions or [] if i.startswith('sm_') and i[3:].isdigit() and len(i) > 4), None)
+    return _capability(f'{sm[3:-1]}.{sm[-1]}') if sm else None
 
 
 def _precisions(cap):
@@ -29,6 +41,25 @@ def _query(ctx, exe, fields):
 def hint(d):
     """an NVIDIA GPU without a backend: the driver is missing (it is what brings nvidia-smi)"""
     return 'install the NVIDIA driver (it brings nvidia-smi)' if d['type'] == 'gpu' and 'nvidia' in (d.get('vendor') or '').lower() else None
+
+
+def measure_hint(d):
+    """what to install so CUDA can measure this card: MEASURE_HINT, except for a card older than the current PyTorch builds
+    (compute capability below MIN_PYTORCH_CAPABILITY, from its sm_XY instruction), where no build to install exists: it says so
+    and points to the other runtimes the card lists, if any"""
+    cap = _sm_capability(d.get('instructions'))
+    if not cap or cap >= MIN_PYTORCH_CAPABILITY: return MEASURE_HINT
+    text = (f'the current PyTorch builds need compute capability {MIN_PYTORCH_CAPABILITY[0]}.{MIN_PYTORCH_CAPABILITY[1]} or newer '
+            f'and this card is {_sm(cap)}: no PyTorch build to install measures it with CUDA')
+    others = [b['name'] for b in d.get('backends') or [] if b.get('name') and b['name'] != NAME]
+    if not others: return text
+    device = d.get('id') or '<device>'
+    return text + '; measure it with ' + ' or '.join(f'hw-ai-probe run benchmark ai {device} --backend {o}' for o in others)
+
+
+def can_measure(d):
+    """CUDA runs only on NVIDIA GPUs"""
+    return d['type'] == 'gpu' and 'nvidia' in (d.get('vendor') or '').lower()
 
 
 def _smi_path(find, system):
@@ -58,7 +89,7 @@ def detect(ctx, attributes=None):
         cap = _capability(p[4]) if with_cap and len(p) > 4 else None
         if not with_cap and index < len(driver_caps) and None not in driver_caps[index]: cap = driver_caps[index]
         out.append({'type': 'gpu', 'name': p[1], 'vendor': 'NVIDIA', 'memory_mb': memory, 'driver_version': p[3],
-                    'instructions': [f'sm_{cap[0]}{cap[1]}'] if cap else [], 'precisions': _precisions(cap),
+                    'instructions': [_sm(cap)] if cap else [], 'precisions': _precisions(cap),
                     'backend': {'name': 'cuda', 'index': index}})
     return out or None
 
@@ -122,11 +153,21 @@ MEASURE_TIME_S = 600
 TORCH_PROBE = 'import json, torch; print(json.dumps({"cuda": torch.cuda.is_available()}))'
 
 
-def _driver_attributes():
-    """{index: {attribute: value}} through the driver API (nvcuda.dll / libcuda.so.1, which come with the driver); without a driver, {}"""
+def _load_driver():
+    """the driver API library (nvcuda.dll / libcuda.so.1, which come with the driver), or None"""
     import ctypes
-    try: lib = ctypes.WinDLL('nvcuda.dll') if os.name == 'nt' else ctypes.CDLL('libcuda.so.1')
-    except OSError: return {}
+    try: return ctypes.WinDLL('nvcuda.dll') if os.name == 'nt' else ctypes.CDLL('libcuda.so.1')
+    except OSError: return None
+
+
+@functools.lru_cache(maxsize=1)
+def _driver_attributes():
+    """{index: {attribute: value}} through the driver API; without a driver, {}. Read once per process: on a hybrid laptop the
+    card powers down a few seconds after cuInit and the clock attributes then fail (CUDA_ERROR_UNKNOWN, GT 740M with driver
+    425.31); the attributes are fixed, so the first reading serves the rest"""
+    import ctypes
+    lib = _load_driver()
+    if lib is None: return {}
     I, PI = ctypes.c_int, ctypes.POINTER(ctypes.c_int)                             # the driver API signatures
     for name, args in (('cuInit', [ctypes.c_uint]), ('cuDeviceGetCount', [PI]), ('cuDeviceGet', [PI, I]), ('cuDeviceGetAttribute', [PI, I, I])):
         f = getattr(lib, name); f.argtypes = args; f.restype = I
@@ -177,6 +218,17 @@ def measure(ctx, target, seconds):
     from hw_ai_probe import ai
     sizes = ','.join(str(t) for t in ai.BANDWIDTH_SIZES_MB)   # the whole list: the card filters by its own L2, not by the CPU cache
     output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), sizes, str(ai.measure_limit_s(MEASURE_TIME_S))], MEASURE_TIME_S)   # -I: without the plugins folder on the path
-    try: return json.loads((output or '').strip().splitlines()[-1])
+    try: m = json.loads((output or '').strip().splitlines()[-1])
     except (ValueError, IndexError): return {'problem': 'the CUDA measurement gave no answer (timeout or crash)', 'hint': 'run it again; '
                                              'if it repeats, check the driver and the PyTorch build (torch.cuda.is_available())'}
+    return _fp16_as_run(m) if isinstance(m, dict) else m
+
+
+def _fp16_as_run(m):
+    """a card below MIN_PRECISION['fp16'] has no fp16 arithmetic: what the script measured in fp16 ran in fp32 (the fp32 rate)"""
+    cap = m.pop('compute_capability', None)
+    if not cap or tuple(cap) >= MIN_PRECISION['fp16']: return m
+    m['precision'] = 'f32'
+    for t in m.get('tests') or []:
+        if t.get('precision') == 'fp16' and t.get('runs_as') == 'fp16': t['runs_as'] = 'fp32'
+    return m

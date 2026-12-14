@@ -50,8 +50,10 @@ def _error(y, ref):
 
 
 def _precision(cm):
-    try: return cm.get_property('INFERENCE_PRECISION_HINT').get_type_name()
+    """the precision the model was compiled for (the hint), named like _execution (fp16, not OpenVINO's f16); None if unknown"""
+    try: p = cm.get_property('INFERENCE_PRECISION_HINT').get_type_name().lower()
     except Exception: return None                                           # noqa: BLE001
+    return RUN_PRECISIONS.get(p, p)
 
 
 CALCULATION = ('fullyconnected', 'fully_connected', 'matmul', 'convolution', 'gemm', 'scaled_dot_product_attention',
@@ -218,7 +220,7 @@ def _compute(core, dev, rng, seconds, out):
             ref_max, ref_sum = ref.max(axis=tuple(axes)), ref.sum(axis=tuple(axes))
             test = {'test': format_name, 'precision': prec, 'runs_as': None, 'throughput_tops': None, 'bandwidth_gb_s': None, 'latency_ms': None, 'error_pct': None,
                      'checked': False}
-            out['tests'].append(test)
+            out['tests'].append(test); emulated = []                     # the precisions each int8 try ran in: one note per test
             for extra in (({}, F32_OUTPUT) if int8 else ({'INFERENCE_PRECISION_HINT': 'f16'},)):
                 t = time.perf_counter()
                 try: cm = core.compile_model(_model(A, W, compute, axes, int8), dev, {'PERFORMANCE_HINT': 'THROUGHPUT', **extra})
@@ -230,7 +232,7 @@ def _compute(core, dev, rng, seconds, out):
                 test['error_pct'] = round(error * 100, 3) if np.isfinite(error) else None
                 test['runs_as'] = _execution(cm)
                 if int8 and test['runs_as'] not in (None, 'int8'):            # emulated: it is not int8, it does not count
-                    notes.append(f'int8 {format_name}: emulated in {test["runs_as"]} (not counted)'); del cm; continue
+                    emulated.append(test['runs_as']); del cm; continue
                 if error > TOLERANCE[prec]:
                     notes.append(f'{prec} {format_name}: relative error {error:.4f} (limit {TOLERANCE[prec]}), output {_precision(cm)}')
                     del cm; continue
@@ -249,6 +251,7 @@ def _compute(core, dev, rng, seconds, out):
                 test.update(throughput_tops=tops, latency_ms=latency, checked=True)
                 if best[prec] is None or tops > best[prec][0]: best[prec] = (tops, format_name, test['runs_as'])
                 break
+            if emulated and not test['checked']: notes.append(f'int8 {format_name}: emulated in {", then ".join(emulated)} (not counted)')
     for prec in ('fp16', 'int8'):
         out['checked'][prec] = best[prec] is not None
         if best[prec]: out[f'{prec}_tops'] = best[prec][0]
@@ -274,7 +277,7 @@ def _bandwidth(core, dev, rng, seconds, sizes, out):
             cm = core.compile_model(ov.Model([op.matmul(op.constant(Wb), v, False, False)], [v], 'gemv'), dev,
                                     {'PERFORMANCE_HINT': 'LATENCY', 'INFERENCE_PRECISION_HINT': 'f16'})
             test['runs_as'] = _execution(cm) or _precision(cm)
-            n_bytes = k * k * (2 if test['runs_as'] in ('fp16', 'f16', 'bf16') else 4)
+            n_bytes = k * k * (2 if test['runs_as'] in ('fp16', 'bf16') else 4)
             vv = rng.standard_normal((k, 1), dtype=np.float32); r = cm.create_infer_request()
             t = time.perf_counter(); y = r.infer({0: vv})[0]; first_s = time.perf_counter() - t
             error = _error(y, Wb @ vv); test['error_pct'] = round(error * 100, 3) if np.isfinite(error) else None

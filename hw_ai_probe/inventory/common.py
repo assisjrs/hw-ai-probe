@@ -9,16 +9,29 @@ _NPU_NAME = re.compile(r'\b(npu|vpu|tpu|neural|inference)\b', re.I)
 _WINDOWS_TOOLS_FOLDER = ('System32',)
 
 
+def quiet_env():
+    """the variables that turn off the runtimes' own telemetry: each plugin's QUIET_ENV (ADR-0023). Read on every call, not
+    cached: a plugin that failed to load once must not leave its runtime with telemetry for the rest of the process"""
+    from hw_ai_probe.inventory import backends
+    env = {}
+    for _, m in backends.discover(): env.update(getattr(m, 'QUIET_ENV', None) or {})
+    return env
+
+
 def _default_run_cmd(cmd, timeout=DEFAULT_TIMEOUT_S):
-    """the output of the command, or None if it does not exist, failed or took too long"""
+    """the output of the command, or None if it does not exist, failed or took too long. It runs with the runtimes' telemetry off
+    (quiet_env), unless the environment already sets those variables"""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout,
+                           env={**quiet_env(), **os.environ})
     except (OSError, subprocess.SubprocessError): return None
     return r.stdout if r.returncode == 0 else None
 
 
 def _default_import(name):
+    """the module, or None. The runtimes read their telemetry variable when imported: it is set first (unless already set)"""
     import importlib
+    for k, v in quiet_env().items(): os.environ.setdefault(k, v)
     try: return importlib.import_module(name)
     except Exception: return None                                  # noqa: BLE001 — missing or broken module: the plugin disappears
 
@@ -149,6 +162,14 @@ class Ctx:
 
     def filepath(self, rel): return os.path.join(self.root, *rel.split('/'))
 
+    def resolve(self, rel):
+        """the real path of rel (its links followed), relative to the root and with '/'; None when it does not exist or leaves the root"""
+        root, real = os.path.realpath(self.root), os.path.realpath(self.filepath(rel))
+        try: inside = os.path.commonpath([root, real]) == root
+        except ValueError: return None                                      # Windows: another drive
+        if not os.path.exists(real) or not inside: return None
+        return os.path.relpath(real, root).replace(os.sep, '/')
+
     def read(self, rel):
         try:
             with open(self.filepath(rel), encoding='utf-8', errors='replace') as f: return f.read()
@@ -262,28 +283,17 @@ def integrate(devs, findings):
         for k in ('vendor', 'name', 'model', 'driver_version', 'firmware_version', 'memory_mb'):
             if d[k] in (None, '') and a.get(k) not in (None, ''): d[k] = a[k]
         for k in ('instructions', 'precisions'): d[k] = _merge(d[k], a.get(k) or [])
-        if a.get('shared_memory') and d['type'] != 'cpu': d['shared_memory'] = True   # an integrated accelerator; OpenVINO calls its CPU INTEGRATED too
+        if a.get('shared_memory') and d['type'] != 'cpu': d['shared_memory'] = True   # a GPU/NPU on system memory; the CPU's is the collector's
         d['identified'] = True
         d['backends'].append(dict(a['backend']))
 
 
-MEASURABLE_TYPES = ('cpu', 'gpu', 'npu')                   # the chips run benchmark ai measures
-
-
-def measures(plugin, kind):
-    """whether a backend plugin measures this type of chip (its MEASURED_TYPES; without it, every measurable type)"""
-    return hasattr(plugin, 'measure') and kind in getattr(plugin, 'MEASURED_TYPES', MEASURABLE_TYPES)
-
-
 def give_hints(devs, plugins):
-    """an accelerator (gpu, npu) with no backend that measures it gets the hint of what to install, from the first plugin that knows
-    (the vendor lives in the plugin); a backend that only lists it (vulkan) does not count. When that runtime already answered for
-    another device, it is installed: the hint says it does not list this one instead"""
+    """an accelerator (gpu, npu) with no backend gets the hint of what to install, from the first plugin that knows (the vendor lives in the plugin).
+    When that runtime already answered for another device, it is installed: the hint says it does not list this one instead"""
     answered = {b['name'] for x in devs for b in x['backends']}
-    by_name = dict(plugins)
     for d in devs:
-        if d['type'] not in ('gpu', 'npu') or d['hint']: continue
-        if any(measures(by_name.get(b['name']), d['type']) for b in d['backends']): continue
+        if d['type'] not in ('gpu', 'npu') or d['backends'] or d['hint']: continue
         for name, mod in plugins:
             try: h = mod.hint(d) if hasattr(mod, 'hint') else None
             except Exception: h = None                              # noqa: BLE001 — a plugin that breaks does not break the inventory

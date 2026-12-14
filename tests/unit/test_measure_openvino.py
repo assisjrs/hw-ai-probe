@@ -44,6 +44,14 @@ def test_execution_precision_comes_from_the_main_operation(mod):
     assert mod._execution(_Compiled(None)) is None                         # the NPU does not expose the compiled model
 
 
+def test_the_requested_precision_uses_the_same_names_as_the_execution_one(mod):
+    """when the runtime does not report the execution precision (the NPU), runs_as falls back to the precision hint; it came out
+    as the raw OpenVINO name ('f16') while every other row said 'fp16'"""
+    hint = lambda name: types.SimpleNamespace(get_property=lambda key: types.SimpleNamespace(get_type_name=lambda: name))
+    assert mod._precision(hint('f16')) == 'fp16' and mod._precision(hint('f32')) == 'fp32'
+    assert mod._precision(types.SimpleNamespace(get_property=lambda key: 1 / 0)) is None   # no hint: unknown
+
+
 def test_int4_weights_count_only_when_the_runtime_shows_they_stayed_int4(mod):
     """int4 used to record the precision of the operation and stayed checked even if the runtime unpacked the weights (the bandwidth would
     count half a byte per weight). Seen on the CPU: the weights constant comes out 'i4'; on the Arc the compiled model does not show the constants"""
@@ -162,6 +170,27 @@ def test_a_run_slower_than_the_test_is_itself_the_measure(mod, monkeypatch):
     t = out['tests'][0]
     assert t['checked'] and len(runs) == 1 and len(compiled) == 1 and t['latency_ms'] == pytest.approx(100, abs=0.01)
     assert 'fp16 matmul 8: one run took' in out['check'][0] and 'timed by that run' in out['check'][0]
+
+
+def test_an_int8_test_emulated_in_both_tries_gets_one_note(mod, monkeypatch):
+    """int8 is compiled twice (the runtime default, then fp32 output); on an integrated GPU without int8 both ran emulated and the
+    check text listed the test twice ('emulated in fp16', then 'emulated in fp32'), while the tests table has one row per test"""
+    np = pytest.importorskip('numpy')
+    monkeypatch.setattr(mod, 'FORMATS', (('matmul 8', ('mm', 8, 8, 8)),)); monkeypatch.setattr(mod, 'FP16_ONLY', ())
+    monkeypatch.setattr(mod, '_model', lambda A, W, compute, axes, int8: A @ W)
+    monkeypatch.setattr(mod, '_execution', lambda cm: cm.runs_as)
+    monkeypatch.setattr(mod, '_throughput', lambda cm, inputs, seconds: 1.0); monkeypatch.setattr(mod, '_slow', lambda first_s, seconds: False)
+    monkeypatch.setattr(mod, '_latency_ms', lambda *a: 1.0)
+    class Run(_Compiled):
+        def __init__(self, y, runs_as): super().__init__(None); self.y, self.runs_as = y, runs_as
+        def create_infer_request(self): return types.SimpleNamespace(infer=lambda inputs: [self.y.max(1), self.y.sum(1)])
+    hint = lambda config: {'f16': 'fp16', 'f32': 'fp32'}.get(config.get('INFERENCE_PRECISION_HINT'), 'fp16')
+    core = types.SimpleNamespace(compile_model=lambda model, dev, config: Run(model, hint(config)))
+    out = {'checked': {}, 'check': []}
+    mod._compute(core, 'GPU.0', np.random.default_rng(0), 0.01, out)
+    notes = [n for n in out['check'][0].split('; ') if n.startswith('int8 matmul 8')]
+    assert notes == ['int8 matmul 8: emulated in fp16, then fp32 (not counted)']
+    assert [t['runs_as'] for t in out['tests'] if t['precision'] == 'int8'] == ['fp32'] and out['checked']['int8'] is False
 
 
 def test_past_its_time_limit_the_measure_starts_nothing_and_still_answers(mod, monkeypatch):

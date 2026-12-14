@@ -276,3 +276,13 @@ def test_the_directml_script_says_which_module_is_missing(monkeypatch):
     r = mod.main(0, 0.01, [64])
     assert 'onnx' in r['problem'] and 'pip install' in r['hint']
     json.dumps(r)
+
+
+def test_a_directml_test_runs_with_the_telemetry_of_onnx_runtime_off(monkeypatch):
+    """the Windows builds of ONNX Runtime send telemetry events of their own; it has no variable, only a function: the script calls it
+    before each session (ADR-0023)"""
+    sessions, off = [], []
+    mod = _script(monkeypatch, sessions)
+    mod.ort.disable_telemetry_events = lambda: off.append(len(sessions))
+    mod._session(b'model', 0)
+    assert off == [0]

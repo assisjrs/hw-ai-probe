@@ -10,6 +10,7 @@ MEASURE_HINT = ('install OpenVINO and NumPy in a Python environment (pip install
                 'hw-ai-probe set backend-python openvino <that python>')
 PRECISIONS = ('fp32', 'fp16', 'bf16', 'int8', 'int4')
 OTHER_PYTHON_TIMEOUT_S = 120
+QUIET_ENV = {'OPENVINO_TELEMETRY_OPTOUT': '1'}   # importing openvino sends usage events to an analytics server; this is its opt-out (ADR-0023)
 
 # what runs in the other Python: the same query, as JSON (the last line of the output)
 QUERY = r'''
@@ -45,9 +46,14 @@ def _raw_in_other_python(ctx):
 
 
 def hint(d):
-    """what to install when the Intel device has no backend that measures it"""
+    """what to install when the Intel device has no backend"""
     if 'intel' not in (d.get('vendor') or '').lower(): return None
     return 'install OpenVINO (pip install openvino) in a Python environment, then: hw-ai-probe set backend-python openvino <that python>'
+
+
+def can_measure(d):
+    """OpenVINO runs on x86 CPUs of any vendor and on Intel GPUs and NPUs"""
+    return d['type'] == 'cpu' or 'intel' in (d.get('vendor') or '').lower()
 
 
 def detect(ctx):
