@@ -75,6 +75,18 @@ def test_threaded_copy_reproduces_the_block_and_copies_each_byte_once(monkeypatc
     assert all(a[1] == b[0] for a, b in zip(ranges, ranges[1:]))                           # no overlap or gap
 
 
+def test_a_block_that_does_not_fit_in_the_free_memory_is_refused_before_allocating(monkeypatch):
+    """the block is allocated twice (origin and destination): on Linux a block bigger than the free memory was not refused (the
+    system lends RAM it does not have) and sent the machine into swap. It is checked against the free memory before allocating"""
+    monkeypatch.setattr(benchmarks.os, 'urandom', lambda n: pytest.fail('it allocated before checking the free memory'))
+    with pytest.raises(Error) as e: benchmarks.memory(size_mb=3000, available_mb=lambda: 4000)
+    assert e.value.message == 'a 3000 MB block needs about 6000 MB of free memory; 4000 MB are free'
+    assert e.value.hint == 'use a smaller block: --size-mb 1500 or less'
+    monkeypatch.undo()
+    assert benchmarks.memory(size_mb=2, target_time_s=0.01, available_mb=lambda: 4000)['checked'] is True
+    assert benchmarks.memory(size_mb=2, target_time_s=0.01, available_mb=lambda: None)['checked'] is True    # unknown: it tries
+
+
 def test_memory_uses_the_requested_threads_and_returns_them_in_the_result():
     r = benchmarks.memory(size_mb=2, target_time_s=0.01, threads=3)
     assert r['checked'] is True and r['result']['thread_count'] == 3

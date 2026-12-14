@@ -14,6 +14,7 @@ MIN_REPETITIONS = 3
 DEFAULT_FILE_MB = 256
 DISK_CHUNK = 4 * MB
 ALIGNMENT = MB                  # uncached reads need buffer, size and position to be multiples of the sector size (512 B to 4 KiB); 1 MiB fits all
+FREE_MEMORY_SHARE = 0.75      # the two copies of the block may take at most this share of the free memory (the rest is the system's)
 MAX_THREADS = 8               # cap on memory-copy threads: going beyond it adds almost nothing and only contends for the bus
 
 
@@ -45,10 +46,21 @@ def _copy_in_threads(destination, origin, threads, move=ctypes.memmove):
     for t in ts: t.join()
 
 
-def memory(size_mb=DEFAULT_BLOCK_MB, target_time_s=TARGET_TIME_S, copy_fn=_copy_in_threads, threads=None):
+def _available_mb():
+    from hw_ai_probe import usage
+    return usage.memory_available_mb()
+
+
+def memory(size_mb=DEFAULT_BLOCK_MB, target_time_s=TARGET_TIME_S, copy_fn=_copy_in_threads, threads=None, available_mb=_available_mb):
     """copy a block of size_mb in memory several times (>= MIN_REPETITIONS, up to target_time_s) in `threads` threads
-    (default: min(CPUs, MAX_THREADS)); GB/s = 1e9 bytes per second; copy_fn(destination, origin, threads) is injectable"""
+    (default: min(CPUs, MAX_THREADS)); GB/s = 1e9 bytes per second; copy_fn(destination, origin, threads) is injectable.
+    The block is allocated twice: one that does not fit in FREE_MEMORY_SHARE of the free memory is refused before allocating
+    (an operating system that lends memory it does not have would send the machine into swap)"""
     t0 = time.perf_counter(); n = int(size_mb) * MB; threads = int(threads) if threads else _default_threads()
+    free = available_mb()
+    if free and 2 * int(size_mb) > free * FREE_MEMORY_SHARE:
+        raise Error(f'a {size_mb} MB block needs about {2 * int(size_mb)} MB of free memory; {free} MB are free',
+                    f'use a smaller block: --size-mb {int(free * FREE_MEMORY_SHARE / 2)} or less')
     try:
         destination = bytearray(n); origin = os.urandom(n)
     except (MemoryError, OverflowError, ValueError):

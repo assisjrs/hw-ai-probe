@@ -12,6 +12,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **`run benchmark memory` com bloco maior que a memória livre:** o bloco é alocado duas vezes (origem e destino), e no Linux um
+  `--size-mb` maior que a RAM livre não era recusado (o sistema empresta memória que não tem) e levava a máquina ao swap. Agora o
+  tamanho é conferido contra a memória livre antes de alocar, e o erro diz quanto cabe.
 - **Mensagens de erro mais claras:** uma falha ao gravar o `--file` dizia "could not write the file: No such file or directory" sem
   dizer qual arquivo; agora diz o caminho (a pasta pessoal como `~`). Uma opção desconhecida num comando sem opções próprias dava
   "accepts: none", como se nem `-o` valesse; agora a dica diz as opções do comando e lembra `-o` e `--no-headers`. Os arquivos do

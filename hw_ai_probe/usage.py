@@ -189,6 +189,11 @@ class _MEMORYSTATUSEX(ctypes.Structure):
                 ('ullTotalVirtual', ctypes.c_ulonglong), ('ullAvailVirtual', ctypes.c_ulonglong), ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
 
 
+def memory_available_mb():
+    """the memory free now for a new program, in MB (MemAvailable on Linux, available physical memory on Windows); None if unknown"""
+    return _memory().get('memory_available_mb')
+
+
 def _memory():
     """{'memory_mb', 'memory_available_mb'} of the system RAM (Windows: GlobalMemoryStatusEx; Linux: /proc/meminfo)"""
     if os.name == 'nt':
