@@ -23,7 +23,7 @@ Not for: choosing where to run a task or running AI models — that is the job o
 4. Typical calls:
    - `hw-ai-probe get devices -o json` · `hw-ai-probe describe device gpu.0 -o json`
    - `hw-ai-probe get usage -o json` (memory, cpu.0, each GPU/NPU: utilization, memory, temperature_c, clock_mhz; null = not reported)
-   - `hw-ai-probe run benchmark memory -o json` · `hw-ai-probe run benchmark disk --folder <folder> -o json`
+   - `hw-ai-probe run benchmark memory -o json` · `hw-ai-probe run benchmark disk --folder <folder> -o json` (a missing folder is created and kept)
    - `hw-ai-probe get capability -o json` (declared AI capability per chip, fast) · `hw-ai-probe run benchmark ai -o json` (measured, ~1 min;
      heavy on every chip, one at a time: avoid running it while other programs use the GPU; `run benchmark ai gpu.0 --backend cuda`
      measures one chip with one runtime)
