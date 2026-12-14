@@ -1,6 +1,6 @@
 """Console commands of the hardware library: get/describe/scan devices and run benchmark. The inventory comes from a function
 (injectable in tests); nothing is written except where the caller says so (--file)."""
-import json, os, re, sys
+import errno, json, os, re, sys, tempfile
 
 from hw_ai_probe import benchmarks
 from hw_ai_probe.console import Error
@@ -152,6 +152,7 @@ def register(con, collect):
         seconds = _seconds(options, ai.SECONDS_PER_MEASURE); target = _file(options)     # option errors before measuring
         runtimes = _backends(options, sorted(ai.plugin_meters()))
         inv = collect(); ids = [d['id'] for d in find(names, inv)] if names else None
+        if runtimes: _measured_by(inv, ids, runtimes, ai)                                    # before measuring, as the other errors
         r = ai.measure(inv, common.Ctx(), ids, seconds=seconds, backends=runtimes)
         if r.get('power_source') == 'battery':
             _warn({'source': 'power', 'problem': 'the machine is on battery: the measurements can be 30-60% lower',
@@ -209,10 +210,46 @@ def _path(v):
 
 
 def _file(options):
-    """the --file path (None without the option); --file without a path is an error (it is not silently ignored)"""
+    """the --file path (None without the option), already tried (_writable); --file without a path is an error (it is not silently
+    ignored)"""
     target = options.get('file')
     if target is True or target == '': raise Error('missing file after --file', 'use --file <file.json>')
-    return _path(target) if target else target
+    return _writable(_path(target)) if target else target
+
+
+def _cannot_write(target, e):
+    return Error(f'could not write {os.path.abspath(target)}: {e.strerror or e}', 'choose a writable path for --file')
+
+
+def _writable(target):
+    """tries the --file path before the work: a benchmark that could only write at the end lost the whole measure. Creates any
+    missing folder (as the writing does) and a scratch file beside the target, removed at once; the target is not created yet"""
+    folder = os.path.dirname(target)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        if os.path.isdir(target): raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR))
+        if os.path.exists(target) and not os.access(target, os.W_OK): raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        fd, scratch = tempfile.mkstemp(prefix='.hw-ai-probe-', dir=folder); os.close(fd); os.remove(scratch)
+    except OSError as e: raise _cannot_write(target, e) from None
+    return target
+
+
+def _measured_by(inv, ids, runtimes, ai):
+    """with --backend: each chip asked for by name is measured by one of those runtimes, and without names some chip of the machine
+    is; otherwise an error before measuring (the chip used to vanish from the result, with exit 0 and no reason)"""
+    chips = [d for d in inv.get('devices') or [] if d['type'] in ai.AI_TYPES and (not ids or d['id'] in ids)]
+    known = set(ai.plugin_meters())
+    own = lambda d: sorted({b['name'] for b in d.get('backends') or [] if b['name'] in known})
+    asked = ', '.join(runtimes)
+    if ids:
+        for d in chips:
+            if not set(own(d)) & set(runtimes):
+                raise Error(f"{d['id']} is not measured by {asked}",
+                            f"measure it with: --backend {','.join(own(d))}" if own(d) else 'no AI runtime of this library measures it')
+    elif not any(set(own(d)) & set(runtimes) for d in chips):
+        others = sorted({b for d in chips for b in own(d)})
+        raise Error(f'no device of this machine is measured by {asked}',
+                    f"the runtimes that measure them: {', '.join(others)}" if others else 'no AI runtime of this library measures them')
 
 
 def _write_file(target, text):
@@ -220,8 +257,7 @@ def _write_file(target, text):
     try:
         os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
         with open(target, 'w', encoding='utf-8', newline='\n') as f: f.write(text)
-    except OSError as e:
-        raise Error(f'could not write {os.path.abspath(target)}: {e.strerror or e}', 'choose a writable path for --file') from None
+    except OSError as e: raise _cannot_write(target, e) from None
 
 
 def _write_json(target, data):

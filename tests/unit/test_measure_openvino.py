@@ -139,3 +139,53 @@ def test_the_bandwidth_matrix_is_not_copied_on_the_host(mod, monkeypatch):
     k = int((mb * 2 ** 20 / 2) ** 0.5); matrix_mb = k * k * 4 / 2 ** 20  # float32 on the host
     peak = _peak_mb(lambda: mod._bandwidth(core, 'CPU', np.random.default_rng(0), 0.01, [mb], {'tests': [], 'checked': {}, 'check': []}))
     assert peak <= 1.5 * matrix_mb, f'{peak:.1f} MB of RAM for a {matrix_mb:.1f} MB matrix'
+
+
+def test_a_run_slower_than_the_test_is_itself_the_measure(mod, monkeypatch):
+    """on a discrete card through OpenVINO one inference of matmul 4096 took 40 s: the time windows (a warm-up round and one round
+    per window, 4 requests each) took 643 s for one test, and the whole measure passed an hour and was killed with no answer. A run
+    that already took longer than the whole test is the measure: no windows, no second compile for the latency (ADR-0019)"""
+    import time
+    np = pytest.importorskip('numpy')
+    monkeypatch.setattr(mod, 'FORMATS', (('matmul 8', ('mm', 8, 8, 8)),)); monkeypatch.setattr(mod, 'FP16_ONLY', ('mm',))
+    monkeypatch.setattr(mod, '_model', lambda A, W, compute, axes, int8: A @ W)
+    monkeypatch.setattr(mod, 'ov', types.SimpleNamespace())             # no AsyncInferQueue: the time windows must not run
+    runs, compiled = [], []
+    class Slow(_Compiled):
+        def __init__(self, y): super().__init__(None); self.y = y
+        def create_infer_request(self):
+            def infer(inputs): runs.append(1); time.sleep(0.1); return [self.y.max(1), self.y.sum(1)]
+            return types.SimpleNamespace(infer=infer)
+    core = types.SimpleNamespace(compile_model=lambda model, dev, config: compiled.append(config) or Slow(model))
+    out = {'checked': {}, 'check': []}
+    mod._compute(core, 'GPU.1', np.random.default_rng(0), 0.01, out)
+    t = out['tests'][0]
+    assert t['checked'] and len(runs) == 1 and len(compiled) == 1 and t['latency_ms'] >= 100
+    assert 'fp16 matmul 8: one run took' in out['check'][0] and 'timed by that run' in out['check'][0]
+
+
+def test_past_its_time_limit_the_measure_starts_nothing_and_still_answers(mod, monkeypatch):
+    """the plugin killed the script at its timeout and everything measured was lost ('gave no answer'): past the limit the plugin
+    gives it, no test starts, each one left out says so, and the answer comes with what was measured"""
+    pytest.importorskip('numpy')
+    monkeypatch.setattr(mod, 'DEADLINE', None)                          # main sets it; restored after the test
+    never = types.SimpleNamespace(compile_model=lambda *a, **k: pytest.fail('nothing may start past the limit'))
+    monkeypatch.setattr(mod, 'ov', types.SimpleNamespace(Core=lambda: never))
+    out = mod.main('GPU.1', 2.0, [64], budget_s=0)
+    assert out['checked'] == {'fp16': False, 'int8': False, 'bandwidth': False}
+    assert out['check'].count('left out (the measure reached its 0 s limit)') >= 3
+
+
+def test_a_very_slow_test_is_not_shown_as_zero_tops(mod):
+    """two decimals were enough for 0.03 TOPS, but the 930M through OpenVINO made 0.0034 TOPS on matmul 4096 and came out as 0.0
+    TOPS, checked: below 0.1 the TOPS keep two significant digits"""
+    assert mod._tops(3.4e9) == 0.0034 and mod._tops(3.0e10) == 0.03 and mod._tops(2.5e11) == 0.25 and mod._tops(1.234e13) == 12.34
+    assert mod._tops(0) == 0.0
+
+
+def test_only_a_run_far_longer_than_the_test_is_timed_alone(mod):
+    """a single run of a model compiled for throughput uses part of the CPU (one stream): with --seconds 0.5 the CPU matmul 4096
+    (2 s a run) came out 0.07 TOPS by one run against 0.12 in the windows. Only a run longer than SLOW_RUN_FACTOR times the test is
+    timed alone; one just above it goes through the windows, which cost a few runs"""
+    assert mod.SLOW_RUN_FACTOR == 5
+    assert not mod._slow(2.1, 0.5) and not mod._slow(2.1, 2.0) and mod._slow(40.0, 2.0) and mod._slow(10.1, 2.0)

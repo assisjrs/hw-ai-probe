@@ -117,7 +117,8 @@ def measure(ctx, target, seconds):
         return {'problem': f'not enough free memory to measure on {target}: the smallest matrix above the processor cache is {smallest} MB '
                            f'and needs about {smallest * ai.MEASURE_RAM_PER_MB} MB of RAM; {available_mb} MB free',
                 'hint': 'close programs to free memory and run it again'}
-    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), ','.join(str(t) for t in sizes)], MEASURE_TIME_S)   # -I: no plugins folder on the path
+    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), ','.join(str(t) for t in sizes), str(ai.measure_limit_s(MEASURE_TIME_S))],
+                         MEASURE_TIME_S)   # -I: no plugins folder on the path
     try: return json.loads((output or '').strip().splitlines()[-1])
     except (ValueError, IndexError): return {'problem': f'the OpenVINO measurement on {target} gave no answer (timeout or crash)',
                                              'hint': 'run it again; if it repeats, update the device driver and OpenVINO'}

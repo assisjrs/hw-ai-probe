@@ -15,6 +15,16 @@ def test_every_runtime_rounds_the_compute_tops_the_same_way():
         found = re.search(r'^TOPS_DECIMALS = (\d+)', text, re.M)
         assert found, f'{path.name}: no TOPS_DECIMALS'
         values[path.name] = int(found.group(1))
-        compute = re.findall(r'tops = round\(.*?/ 1e12, (\w+)\)', text)
-        assert compute and all(x == 'TOPS_DECIMALS' for x in compute), f'{path.name}: {compute}'
+        assert re.search(r'^def _tops\(', text, re.M), f'{path.name}: no _tops'      # 0.0034 TOPS is not 0.0 (two significant digits)
+        assert not re.findall(r'tops = round\(', text), f'{path.name}: the compute TOPS go through _tops'
+        assert re.findall(r'tops = _tops\(', text), f'{path.name}: no tops = _tops(...)'
     assert len(set(values.values())) == 1, values
+
+
+def test_every_runtime_stops_in_time_the_same_way():
+    """a slow chip ran past the plugin timeout and the whole measure was lost (ADR-0019): every script has the time limit and the
+    rule of the slow run, and takes the limit as its fifth argument"""
+    for path in SCRIPTS:
+        text = path.read_text(encoding='utf-8')
+        for piece in (r'^DEADLINE = None', r'^SLOW_RUN_FACTOR = 5\b', r'^def _out_of_time\(', r'^def _slow\(', r'^def main\(.*budget_s=None\)', r'sys\.argv\[4\]'):
+            assert re.search(piece, text, re.M), f'{path.name}: {piece}'

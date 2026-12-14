@@ -1,5 +1,5 @@
 """Runs in the Python that has OpenVINO: the measured AI capability of one of its devices (CPU, GPU.n, NPU).
-  python -I _measure_openvino.py <device> <seconds>  →  the last line is a JSON
+  python -I _measure_openvino.py <device> <seconds> [<sizes MB,…> [<time limit s>]]  →  the last line is a JSON
 Compute: a few FORMATS (square matmul, LLM prefill matmul, 3×3 convolution) in fp16 and in int8 (symmetric FakeQuantize,
 the pattern OpenVINO recognizes as int8), with the data already on the chip (the input is a scalar: no host copy in between); each
 format is checked against NumPy by the maximum and by the sum of each row/channel (bringing back the whole result would measure the
@@ -10,7 +10,7 @@ Bandwidth: matrix × vector (reads the whole matrix on each inference, like an L
 Also: the process time to the first checked result (startup_s), the compile time (compile_s) and the release time (release_s)."""
 import time
 T0 = time.perf_counter()
-import gc, json, sys
+import gc, json, math, sys
 
 import numpy as np
 import openvino as ov
@@ -26,6 +26,12 @@ INT4_BLOCKS = 16               # the int4 weights and their NumPy reference are 
 # switches path with giant weights and the 'bandwidth' drops because of software — in one measurement, 128 MB → 45 GB/s and
 # 512 MB → 7 GB/s —, so a single size will not do)
 TOPS_DECIMALS = 2            # the same in every measuring script: a slow test (0.03 TOPS) is not shown as 0.0
+
+
+def _tops(ops_per_s):
+    """TOPS with TOPS_DECIMALS decimals; below that, two significant digits (0.0034 TOPS, a very slow chip, is not shown as 0.0)"""
+    tops = ops_per_s / 1e12
+    return round(tops, max(TOPS_DECIMALS, 1 - math.floor(math.log10(tops)))) if tops > 0 else 0.0
 ACTIVATION_LIMIT = 5.0
 TOLERANCE = {'fp16': 0.02, 'int8': 0.05, 'bandwidth': 0.02}
 F32_OUTPUT = {'INFERENCE_PRECISION_HINT': 'f32'}
@@ -81,6 +87,36 @@ def _int4_weights(cm):
 
 
 TIME_WINDOWS = 3                   # the time of each test in 3 windows; the median counts (ADR-0006)
+DEADLINE = None                    # past this time (perf_counter) no test starts; main sets it from the limit the plugin gives
+BUDGET_S = None
+SLOW_RUN_FACTOR = 5                # a run longer than this many times the test time is timed alone (ADR-0019)
+
+
+def _out_of_time(label, notes):
+    """True, with a note, once the measure passed its time limit: the tests left are left out and what was measured is still
+    answered (the plugin kills the script at its timeout, and everything measured was lost; ADR-0019)"""
+    if DEADLINE is None or time.perf_counter() < DEADLINE: return False
+    notes.append(f'{label}: left out (the measure reached its {BUDGET_S:g} s limit)'); return True
+
+
+def _slow(first_s, seconds):
+    """one run already took more than SLOW_RUN_FACTOR times the whole test: that run is the measure, since the time windows repeat
+    it many times (on a discrete card through OpenVINO one run of matmul 4096 took 40 s, and the windows of that one test 643 s).
+    A run just above the test time still goes through the windows: alone, a run of a model compiled for throughput uses part of the
+    CPU (0.07 TOPS against 0.12); ADR-0019"""
+    return first_s > SLOW_RUN_FACTOR * seconds
+
+
+def _slow_note(label, first_s, seconds):
+    return f'{label}: one run took {first_s:.1f} s, more than {SLOW_RUN_FACTOR}x the {seconds:g} s of the test: timed by that run'
+
+
+def _set_limit(budget_s):
+    """the time limit counts from the start of the process, as the plugin timeout does"""
+    global DEADLINE, BUDGET_S
+    BUDGET_S = budget_s; DEADLINE = T0 + budget_s if budget_s is not None else None
+
+
 
 
 def _median(values):
@@ -173,8 +209,10 @@ def _compute(core, dev, rng, seconds, out):
     """the best checked format of each precision; the first fp16 that checks sets the startup, the compile and the precision"""
     X = np.array([0.0], dtype=np.float32); best = {'fp16': None, 'int8': None}; notes = []; out['tests'] = []
     for format_name, shape in FORMATS:
+        if _out_of_time(format_name, notes): continue
         A, W, ops, compute, ref_np, axes = _format(rng, shape)
         for prec in (('fp16',) if shape[0] in FP16_ONLY else ('fp16', 'int8')):
+            if _out_of_time(f'{prec} {format_name}', notes): continue
             int8 = prec == 'int8'
             ref = ref_np(np.clip(A, -128 * ACTIVATION_LIMIT / 127, ACTIVATION_LIMIT) if int8 else A, W)
             ref_max, ref_sum = ref.max(axis=tuple(axes)), ref.sum(axis=tuple(axes))
@@ -187,7 +225,7 @@ def _compute(core, dev, rng, seconds, out):
                 except Exception as e:                                      # noqa: BLE001
                     notes.append(f'{prec} {format_name}: could not compile ({str(e).splitlines()[0][:80]})'); continue
                 tc = time.perf_counter() - t
-                r = cm.create_infer_request().infer({0: X})
+                t = time.perf_counter(); r = cm.create_infer_request().infer({0: X}); first_s = time.perf_counter() - t
                 error = max(_error(r[0], ref_max), _error(r[1], ref_sum))
                 test['error_pct'] = round(error * 100, 3) if np.isfinite(error) else None
                 test['runs_as'] = _execution(cm)
@@ -199,9 +237,13 @@ def _compute(core, dev, rng, seconds, out):
                 if prec == 'fp16' and 'compile_s' not in out:
                     out['compile_s'] = round(tc, 2); out['startup_s'] = round(time.perf_counter() - T0, 2)
                     out['precision'] = test['runs_as'] or _precision(cm)       # the execution one; without it, the requested one
-                tops = round(ops * _throughput(cm, {0: X}, seconds) / 1e12, TOPS_DECIMALS); del cm
-                try: latency = _latency_ms(core, _model(A, W, compute, axes, int8), dev, extra, {0: X})
-                except Exception: latency = None                                # noqa: BLE001 — without latency mode: the throughput counts all the same
+                if _slow(first_s, seconds):                                    # that run is the measure (ADR-0019)
+                    tops = _tops(ops / first_s); latency = round(first_s * 1000, 3); del cm
+                    notes.append(_slow_note(f'{prec} {format_name}', first_s, seconds))
+                else:
+                    tops = _tops(ops * _throughput(cm, {0: X}, seconds)); del cm
+                    try: latency = _latency_ms(core, _model(A, W, compute, axes, int8), dev, extra, {0: X})
+                    except Exception: latency = None                            # noqa: BLE001 — without latency mode: the throughput counts all the same
                 note_suffix = '' if test['runs_as'] else ' (execution precision not reported by the runtime)'
                 notes.append(f'{prec} {format_name}: {tops} TOPS, relative error {error:.4f}{note_suffix}')
                 test.update(throughput_tops=tops, latency_ms=latency, checked=True)
@@ -221,6 +263,7 @@ def _bandwidth(core, dev, rng, seconds, sizes, out):
     for mb in sizes:
         k = int((mb * 2 ** 20 / 2) ** 0.5)                                  # K² fp16 values ≈ mb
         label = f'matrix x vector {mb} MB'
+        if _out_of_time(label, notes): continue
         test = {'test': label, 'precision': 'fp16', 'runs_as': None, 'throughput_tops': None, 'bandwidth_gb_s': None, 'latency_ms': None,
                  'error_pct': None, 'checked': False}
         out['tests'].append(test)
@@ -232,10 +275,13 @@ def _bandwidth(core, dev, rng, seconds, sizes, out):
                                     {'PERFORMANCE_HINT': 'LATENCY', 'INFERENCE_PRECISION_HINT': 'f16'})
             test['runs_as'] = _execution(cm) or _precision(cm)
             n_bytes = k * k * (2 if test['runs_as'] in ('fp16', 'f16', 'bf16') else 4)
-            vv = rng.standard_normal((k, 1), dtype=np.float32); r = cm.create_infer_request(); y = r.infer({0: vv})[0]
+            vv = rng.standard_normal((k, 1), dtype=np.float32); r = cm.create_infer_request()
+            t = time.perf_counter(); y = r.infer({0: vv})[0]; first_s = time.perf_counter() - t
             error = _error(y, Wb @ vv); test['error_pct'] = round(error * 100, 3) if np.isfinite(error) else None
             if error > TOLERANCE['bandwidth']: notes.append(f'{label}: relative error {error:.4f}'); continue
-            gb_s = round(n_bytes * _time_windows(lambda: (r.infer({0: vv}), 1)[1], seconds) / 1e9, 1)   # only what checked is timed
+            if _slow(first_s, seconds): rate = 1 / first_s; notes.append(_slow_note(label, first_s, seconds))
+            else: rate = _time_windows(lambda: (r.infer({0: vv}), 1)[1], seconds)   # only what checked is timed
+            gb_s = round(n_bytes * rate / 1e9, 1)
             test.update(bandwidth_gb_s=gb_s, checked=True); notes.append(f'{label}: {gb_s} GB/s, relative error {error:.4f}')
             if best is None or gb_s > best[0]: best = (gb_s, label)
         except Exception as e:                                              # noqa: BLE001
@@ -266,6 +312,7 @@ def _int4(core, dev, rng, seconds, out, mb):
     constant → convert → × per-channel scale); measures the GB/s of the compressed weights and the TOPS; checked against NumPy. Outside the score"""
     k = INT4_K; n = max(1, int(mb * 2 ** 20 * 2 / k))                    # int4 weights = mb (the smallest size above twice the cache)
     label = f'int4 LLM decode {k}x{n} ({mb} MB of weights)'
+    if _out_of_time(label, out['check']): return
     t = {'test': label, 'precision': 'int4', 'runs_as': None, 'throughput_tops': None, 'bandwidth_gb_s': None, 'latency_ms': None,
          'error_pct': None, 'checked': False}; out['tests'].append(t)
     cm = r = None
@@ -280,10 +327,11 @@ def _int4(core, dev, rng, seconds, out, mb):
         if weights is False: out['check'].append(f'{label}: weights unpacked by the runtime (not counted)'); return
         t['runs_as'] = 'int4' if weights else None                            # the weights precision; None: the runtime does not show it
         if weights is None: out['check'].append(f'{label}: this runtime does not show the weights format')
-        r = cm.create_infer_request(); y = r.infer({0: vv})[0]
+        r = cm.create_infer_request(); t0 = time.perf_counter(); y = r.infer({0: vv})[0]; first_s = time.perf_counter() - t0
         error = _error(y, ref); t['error_pct'] = round(error * 100, 3) if np.isfinite(error) else None
         if error > TOLERANCE['fp16']: out['check'].append(f'{label}: relative error {error:.4f}'); return
-        rate = _time_windows(lambda: (r.infer({0: vv}), 1)[1], seconds)
+        if _slow(first_s, seconds): rate = 1 / first_s; out['check'].append(_slow_note(label, first_s, seconds))
+        else: rate = _time_windows(lambda: (r.infer({0: vv}), 1)[1], seconds)
         t.update(bandwidth_gb_s=round(n * k / 2 * rate / 1e9, 1), throughput_tops=round(2 * n * k * rate / 1e12, 3), checked=True)
         out['check'].append(f'{label}: {t["bandwidth_gb_s"]} GB/s of int4 weights, relative error {error:.4f}')
     except Exception as e:                                                  # noqa: BLE001 — runtime or chip without int4
@@ -291,8 +339,8 @@ def _int4(core, dev, rng, seconds, out, mb):
     finally: cm = r = None; gc.collect()                                    # also frees on failure midway
 
 
-def main(dev, seconds, sizes=(128,)):
-    core = ov.Core(); rng = np.random.default_rng(0); out = {'checked': {}, 'check': []}
+def main(dev, seconds, sizes=(128,), budget_s=None):
+    _set_limit(budget_s); core = ov.Core(); rng = np.random.default_rng(0); out = {'checked': {}, 'check': []}
     _compute(core, dev, rng, seconds, out)
     _int4(core, dev, rng, seconds, out, min(sizes))
     _bandwidth(core, dev, rng, seconds, sizes, out)
@@ -303,5 +351,6 @@ def main(dev, seconds, sizes=(128,)):
 
 if __name__ == '__main__':
     sizes = [int(x) for x in sys.argv[3].split(',')] if len(sys.argv) > 3 else [128]
-    try: print(json.dumps(main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 2.0, sizes)))
+    budget = float(sys.argv[4]) if len(sys.argv) > 4 else None             # the time limit the plugin gives (ADR-0019)
+    try: print(json.dumps(main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 2.0, sizes, budget)))
     except Exception as e: print(json.dumps({'problem': f'the OpenVINO measurement failed: {str(e).splitlines()[0][:200]}'}))  # noqa: BLE001

@@ -25,6 +25,7 @@ def memory_axis(mb):
 AI_TYPES = ('cpu', 'gpu', 'npu')
 SECONDS_PER_MEASURE = 2.0
 TEMPERATURE_EVERY_S = 2.0       # the sensors are read this often while a chip is measured
+MEASURE_LIMIT_SHARE = 0.75      # a measuring script starts no test past this share of its plugin timeout, so it answers (ADR-0019)
 SENSOR_WAIT_S = 5.0             # past this, a stuck sensor is left behind when the chip measure ends
 BYTES_PER_CHANNEL = 8                 # each listed RAM module is one 64-bit channel
 SHARED_FRACTION = 0.5          # integrated GPU and NPU: Windows gives them up to half of the RAM
@@ -177,6 +178,11 @@ def machine_score(rows, domains=None):
         k = (domains or {}).get(x['device'], x['device'])
         by_domain[k] = max(by_domain.get(k, 0), x['score'])
     return {'best_score': best['score'], 'best_device': best['device'], 'total_score': sum(by_domain.values()), **totals}
+
+
+def measure_limit_s(timeout_s):
+    """the time limit a measuring script gets: past it no test starts, and the test in progress and the answer fit in the rest"""
+    return round(timeout_s * MEASURE_LIMIT_SHARE)
 
 
 def plugin_meters():

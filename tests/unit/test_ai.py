@@ -416,7 +416,7 @@ def test_the_plugin_passes_the_sizes_to_the_script():
     ctx = type('C', (), {'python_for': lambda self, *a, **k: 'py', 'import_module': lambda self, n: None, 'cache_mb': lambda self: 24,
                          'run_cmd': lambda self, cmd, t: calls.append(cmd) or '{"problem": "x"}'})()
     openvino.measure(ctx, 'GPU.0', 1)
-    assert calls[0][-1] == '64,128,256,512'
+    assert calls[0][5] == '64,128,256,512'
 
 
 def test_the_bandwidth_sizes_fit_in_the_free_memory():
@@ -441,7 +441,7 @@ def test_the_plugin_does_not_start_a_measurement_that_does_not_fit_in_ram():
     assert '1024 MB' in r['problem'] and '8000 MB' in r['problem'] and 'free' in r['hint']
     ctx.memory = lambda: {'memory_mb': 16087, 'memory_available_mb': 15000}
     openvino.measure(ctx, 'CPU', 1)
-    assert calls[0][-1] == '1024'
+    assert calls[0][5] == '1024'
 
 
 def test_each_bandwidth_size_appears_in_the_tests():
@@ -519,7 +519,7 @@ def test_the_card_bandwidth_does_not_come_from_the_cpu_cache():
     ctx = types.SimpleNamespace(python_for=lambda *a, **k: 'py', cache_mb=lambda: 600.0,
                                 run_cmd=lambda args, t: calls.append(args) or '{"tests": []}')
     cuda.measure(ctx, 0, 1)
-    assert calls[0][-1] == ','.join(str(t) for t in ai.BANDWIDTH_SIZES_MB)
+    assert calls[0][5] == ','.join(str(t) for t in ai.BANDWIDTH_SIZES_MB)
 
 
 def _cuda_module(name):
@@ -771,3 +771,66 @@ def test_the_benchmark_reads_the_sensors_with_its_inventory_and_only_for_chips_i
     before = len(seen)
     ai.measure(inv, None, ['npu.0'], meters={}, declared_from=lambda inv: [])
     assert len(seen) == before                                        # no runtime: nothing measured, no sensor read
+
+
+def test_cuda_a_run_slower_than_the_test_is_the_measure_and_past_the_limit_nothing_starts(monkeypatch):
+    """the same as in OpenVINO (ADR-0019), without a card: a run longer than the whole test is the measure (no windows, no latency
+    runs); past the time limit the plugin gives, a test does not start and says so"""
+    import types, time
+    ns = types.SimpleNamespace
+    torch = {'cuda': ns(synchronize=lambda: None, empty_cache=lambda: None), 'nn': ns(functional=ns())}
+    mod = _measure_script(monkeypatch, '_measure_cuda.py', {'torch': torch, 'torch.nn': torch['nn'], 'torch.nn.functional': ns()})
+    runs = []
+    def slow(a, b): runs.append(1); time.sleep(0.1); return 0
+    out, best, notes = {'tests': []}, {'fp16': None, 'int8': None}, []
+    mod._test('slow', 'fp16', out, best, notes, lambda: (1, 2), slow, 10 ** 9, lambda c, a, b: (True, 0.0, 'ok'), 0.01)
+    t = out['tests'][0]
+    assert t['checked'] and len(runs) == 1 and t['latency_ms'] >= 100 and any('one run took' in n and 'timed by that run' in n for n in notes)
+    monkeypatch.setattr(mod, 'DEADLINE', time.perf_counter() - 1); monkeypatch.setattr(mod, 'BUDGET_S', 450)
+    mod._test('late', 'fp16', out, best, notes, lambda: pytest.fail('nothing may start past the limit'), slow, 1, lambda c, a, b: (True, 0.0, 'ok'), 0.01)
+    assert len(out['tests']) == 1 and notes[-1] == 'fp16 late: left out (the measure reached its 450 s limit)'
+
+
+def test_each_measuring_plugin_gives_its_script_a_limit_below_its_own_timeout(monkeypatch):
+    """the plugin kills the script at MEASURE_TIME_S; the script gets a shorter limit, so it stops starting tests in time to answer"""
+    import types
+    from hw_ai_probe.inventory.backends import cuda, openvino
+    calls = []
+    ctx = types.SimpleNamespace(import_module=lambda name: object(), python_for=lambda *a, **k: 'py', cache_mb=lambda: 4.0,
+                                memory=lambda: {'memory_available_mb': 8000}, run_cmd=lambda cmd, timeout: calls.append((cmd, timeout)) or '{}')
+    openvino.measure(ctx, 'GPU.1', 2.0); cuda.measure(ctx, 0, 2.0)
+    assert len(calls) == 2
+    for cmd, timeout in calls: assert 0 < float(cmd[-1]) < timeout, (cmd, timeout)
+
+
+def test_a_chip_the_runtimes_asked_for_do_not_measure_is_an_error_before_measuring(monkeypatch, capsys):
+    """'run benchmark ai cpu.0 --backend cuda' answered 0 with no chip and no reason: the chip vanished from the result. A chip asked
+    for by name that none of the runtimes in --backend measures, or a --backend that measures no chip of the machine, is an error
+    before measuring, and the hint names the runtimes that measure it"""
+    from hw_ai_probe import __main__ as main
+    monkeypatch.setattr(ai, 'plugin_meters', lambda: {'cuda': lambda c, a, s: None, 'openvino': lambda c, a, s: None})
+    monkeypatch.setattr(ai, 'measure', lambda *a, **k: pytest.fail('nothing may be measured'))
+    capsys.readouterr()
+    assert main.console(collect=_inventory).run(['run', 'benchmark', 'ai', 'cpu.0', '--backend', 'cuda', '-o', 'json']) == 2
+    e = json.loads(capsys.readouterr().out)          # -o json: the error is JSON on stdout
+    assert e == {'error': 'cpu.0 is not measured by cuda', 'hint': 'measure it with: --backend openvino'}
+    only_cpu = _inventory(); only_cpu['devices'] = only_cpu['devices'][:1]
+    assert main.console(collect=lambda: only_cpu).run(['run', 'benchmark', 'ai', '--backend', 'cuda', '-o', 'json']) == 2
+    e = json.loads(capsys.readouterr().out)          # -o json: the error is JSON on stdout
+    assert e == {'error': 'no device of this machine is measured by cuda', 'hint': 'the runtimes that measure them: openvino'}
+
+
+def test_an_unwritable_file_is_an_error_before_measuring(monkeypatch, capsys, tmp_path):
+    """with --file where nothing can be written, the CPU was measured for 101 s before the error, and the measure was lost: the path is
+    tried first, and the result file is not created before there is a result"""
+    from hw_ai_probe import __main__ as main
+    monkeypatch.setattr(ai, 'measure', lambda *a, **k: pytest.fail('nothing may be measured'))
+    blocker = tmp_path / 'a_file'; blocker.write_text('x')
+    capsys.readouterr()
+    assert main.console(collect=_inventory).run(['run', 'benchmark', 'ai', 'cpu.0', '--file', str(blocker / 'ai.json'), '-o', 'json']) == 2
+    e = json.loads(capsys.readouterr().out)          # -o json: the error is JSON on stdout
+    assert e['error'].startswith('could not write ') and 'ai.json' in e['error'] and '--file' in e['hint']
+    monkeypatch.setattr(ai, 'measure', lambda *a, **k: 1 / 0)
+    target = tmp_path / 'new' / 'ai.json'
+    assert main.console(collect=_inventory).run(['run', 'benchmark', 'ai', 'cpu.0', '--file', str(target)]) != 0   # the measure failed
+    assert target.parent.is_dir() and list(target.parent.iterdir()) == []      # tried, nothing left behind

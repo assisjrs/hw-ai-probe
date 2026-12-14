@@ -6,9 +6,6 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 
 ## [Não lançado]
 
-### Alterado
-- **Windows e Linux com o mesmo suporte (ADR-0018, substitui o ADR-0011):** nenhum dos dois é mais o sistema principal.
-
 ### Adicionado
 - **Condições da medida (contrato versão 2, ADR-0017):** o `run benchmark ai` passa a trazer o perfil de energia (`power_profile`:
   no Windows o plano ativo, no Linux o perfil do firmware, a preferência de energia da CPU ou o governor; `power_profile_source` diz
@@ -21,7 +18,18 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   uma placa que também aparece no OpenVINO é medida só pelo PyTorch, e o outro runtime nem começa. Um chip sem nenhum dos runtimes
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
+### Alterado
+- **Windows e Linux com o mesmo suporte (ADR-0018, substitui o ADR-0011):** nenhum dos dois é mais o sistema principal.
+
 ### Corrigido
+- **Chip lento não trava mais a medida (ADR-0019):** a GeForce 930M pelo OpenVINO leva 40 s por inferência, e a medida passava de uma
+  hora até o plugin matá-la sem resposta. Um teste cuja execução de conferência já passa do tempo do teste é medido por ela, e o
+  script tem um prazo: o que não couber fica de fora com nota, e a resposta vem com o que foi medido.
+- **TOPS de um teste muito lento não aparecem mais como 0.0:** abaixo de 0,1, o valor guarda dois algarismos significativos (a matmul
+  4096 da 930M pelo OpenVINO dá 0.0034 TOPS, e saía 0.0 conferido).
+- **`--backend` que não mede o chip pedido:** `run benchmark ai cpu.0 --backend cuda` saía com código 0 e sem o chip; agora é um erro
+  antes de medir, com os runtimes que medem o chip.
+- **`--file` sem permissão:** o caminho é testado antes do trabalho; o benchmark não mede mais por minutos para falhar ao gravar.
 - **TOPS do CUDA em uma casa decimal:** o script do CUDA arredondava os TOPS em uma casa e o do OpenVINO em duas; um teste de
   atenção de 0,03 TOPS saía como 0.0 TOPS, conferido. Os dois arredondam com a mesma constante (duas casas), e um teste de guarda
   confere que ela é igual em todos os scripts de medida.

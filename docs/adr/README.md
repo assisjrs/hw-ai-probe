@@ -25,3 +25,4 @@ não é óbvia pela leitura.
 | [0016](0016-precisao-que-o-chip-nao-tem-fica-de-fora.md) | Uma precisão que o chip não roda nativamente fica de fora, sem reprovar a medida | Aceito |
 | [0017](0017-condicoes-da-medida.md) | O resultado diz em que condições mediu: perfil de energia e temperaturas | Aceito |
 | [0018](0018-windows-e-linux-iguais.md) | Windows e Linux têm o mesmo suporte | Aceito |
+| [0019](0019-chip-lento-e-prazo-da-medida.md) | Um teste lento é medido por uma execução, e a medida tem prazo | Aceito |

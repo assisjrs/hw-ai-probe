@@ -145,7 +145,7 @@ def measure(ctx, target, seconds):
     script = os.path.join(os.path.dirname(__file__), '_measure_cuda.py')
     from hw_ai_probe import ai
     sizes = ','.join(str(t) for t in ai.BANDWIDTH_SIZES_MB)   # the whole list: the card filters by its own L2, not by the CPU cache
-    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), sizes], MEASURE_TIME_S)   # -I: without the plugins folder on the path
+    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), sizes, str(ai.measure_limit_s(MEASURE_TIME_S))], MEASURE_TIME_S)   # -I: without the plugins folder on the path
     try: return json.loads((output or '').strip().splitlines()[-1])
     except (ValueError, IndexError): return {'problem': 'the CUDA measurement gave no answer (timeout or crash)', 'hint': 'run it again; '
                                              'if it repeats, check the driver and the PyTorch build (torch.cuda.is_available())'}
