@@ -110,10 +110,10 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   A guard protects a promise that a machine can decide, that an innocent change elsewhere can break, and that nothing else
   catches (a behaviour test, the build, a CI job). A test that copies the text of a doc, the YAML or `pyproject.toml` is not a
   guard: wording and headings are reviewed, not tested.
-- **One branch per change, a PR to `main`.** Never commit straight to `main`: create a branch from the updated `main`, with the
-  kind and a short name in English (`fix/…`, `feat/…`, `docs/…`; `release/X.Y.Z` for a release). The change reaches `main`
-  through a PR, with CI passing (it runs on every push and every PR). Pushing, opening the PR and merging are decisions of the
-  project owner (see Privacy and safety).
+- **One branch per change, a PR to `main`.** `main` is protected: it takes no direct commit, push or force-push, and a change
+  reaches it only through a PR with CI green (CI runs on every push and every PR). Create the branch from the updated `main`,
+  with the kind and a short name in English (`fix/…`, `feat/…`, `docs/…`; `release/X.Y.Z` for a release). Pushing, opening the
+  PR and merging are decisions of the project owner (see Privacy and safety).
 - **Never commit without reading the test results.** Run the whole suite (`python -m pytest tests -q`) before each commit and
   read the outcome; do not chain a commit after tests blindly.
 - **Every benchmark self-checks.** A result always carries `checked` and `check` (e.g. the sha256 of what was copied or read
