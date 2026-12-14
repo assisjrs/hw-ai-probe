@@ -189,6 +189,28 @@ def test_without_sensors_or_with_a_broken_one_the_run_goes_on_without_temperatur
     assert all('peak_temperatures' not in r for r in s.health(log)) and [r['status'] for r in s.health(log)] == ['ok', 'ok']
 
 
+def test_reading_the_sensors_is_not_counted_as_the_run_time(tmp_path, clock):
+    """reading the temperatures takes seconds on Windows (3.6 s on a 2013 laptop): a run of 0.9 s came out with elapsed_s 5.7 and its
+    first heartbeat at 3.9 s. The run time starts after the start reading and each event takes its time before reading the sensors"""
+    log = str(tmp_path / 'runs.jsonl')
+    def slow_sensors(): clock.t += 3; return [{'device': 'cpu.0', 'temperature_c': 60.0}]
+    with s.Run(log, 'slow-sensors', sensors=slow_sensors, sensors_every_s=0, clock=clock) as ex:
+        clock.t += 1; ex.heartbeat('x')
+    events = s.events(log)
+    assert [e.get('elapsed_s') for e in events] == [None, 1.0, 4.0]       # 1 s of work, then the heartbeat reading (3 s, inside the run)
+    assert all(e.get('temperatures') for e in events)
+
+
+def test_the_problem_of_a_command_that_exits_nonzero_says_the_exit_code(tmp_path):
+    """a command that printed 'working' and exited with 3 showed only 'working' as its problem, and one that printed nothing showed
+    no problem at all: the exit code comes first, then the last output"""
+    log = str(tmp_path / 'runs.jsonl')
+    s.watch_process(log, 'talks', [sys.executable, '-c', 'import sys; print("working"); sys.exit(3)'])
+    s.watch_process(log, 'silent', [sys.executable, '-c', 'import sys; sys.exit(4)'])
+    problems = {r['run']: r['problem'] for r in s.health(log)}
+    assert problems == {'talks': 'exit code 3: working', 'silent': 'exit code 4'}
+
+
 def test_watch_process_passes_the_sensors_on(tmp_path):
     log = str(tmp_path / 'runs.jsonl')
     code = s.watch_process(log, 'proc', [sys.executable, '-c', 'print("one")'], sensors=lambda: [{'device': 'cpu.0', 'temperature_c': 60.0}])

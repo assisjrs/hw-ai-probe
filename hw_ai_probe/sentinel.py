@@ -80,29 +80,33 @@ class Run:
         except Exception: return None                               # noqa: BLE001 — a sensor that fails never stops the run
         return [r for r in map(_reading, readings) if r] or None
 
-    def _event(self, event, **fields):
+    def _event(self, event, sensors=None, **fields):
+        """writes the event; sensors: None (no reading), 'due' (if SENSORS_EVERY_S passed) or 'always'. The time is taken before the
+        sensors are read: a reading takes seconds on Windows and is not the run's time"""
         now = self.clock()
         e = {'event_at': _iso(now), 'run': self.run, 'event': event}
         if self.t0 is not None and event != 'start': e['elapsed_s'] = round(now - self.t0, 1)
+        if sensors: fields['temperatures'] = self._temperatures(always=sensors == 'always')
         e.update({k: v for k, v in fields.items() if v is not None}); _write(self.log, e)
 
     def __enter__(self):
+        temperatures = self._temperatures(always=True)     # before the clock starts: reading the sensors is not the run's time
         self.t0 = self.clock()                             # the pid and the time the process was born (health checks whether it is still alive)
         self._event('start', pid=os.getpid(), pid_started_at=_iso_or_none(process_start(os.getpid())), **self.extra,
-                    temperatures=self._temperatures(always=True)); return self
+                    temperatures=temperatures); return self
 
     def process(self, pid):
         """the process that does the work (the child of watch_process): the one health checks"""
         self._event('process', pid=pid, pid_started_at=_iso_or_none(process_start(pid)))
 
     def heartbeat(self, message=None):
-        self._event('heartbeat', message=(message or None) and str(message)[:MESSAGE_SIZE], temperatures=self._temperatures())
+        self._event('heartbeat', sensors='due', message=(message or None) and str(message)[:MESSAGE_SIZE])
 
     def error(self, text, exit_code=None, klass=None):
-        self._event('error', error_class=klass or classify(text), message=(text or '')[-MESSAGE_SIZE:] or None, exit_code=exit_code,
-                    temperatures=self._temperatures(always=True))
+        self._event('error', sensors='always', error_class=klass or classify(text), message=(text or '')[-MESSAGE_SIZE:] or None,
+                    exit_code=exit_code)
 
-    def tail(self): self._event('end', status='ok', temperatures=self._temperatures(always=True))
+    def tail(self): self._event('end', sensors='always', status='ok')
 
     def __exit__(self, kind, value, tb):
         if kind is None: self.tail()
@@ -163,8 +167,9 @@ def _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s):
     code = p.wait()
     if code == 0: ex.tail()
     else:
-        text = '\n'.join(tail); klass = classify(text)
-        ex.error(text, exit_code=code, klass=klass if klass != 'unknown' else 'nonzero_exit')
+        text = '\n'.join(tail); klass = classify(text); head = f'exit code {code}'   # the code first: the output alone may say nothing
+        message = f'{head}: {text[-(MESSAGE_SIZE - len(head) - 2):]}' if text.strip() else head
+        ex.error(message, exit_code=code, klass=klass if klass != 'unknown' else 'nonzero_exit')
     return code
 
 

@@ -39,11 +39,16 @@ def _smi_path(find, system):
     return find(os.path.join(program_files, *OLD_DRIVER_SMI))
 
 
-def detect(ctx):
+def detect(ctx, attributes=None):
+    """the cards nvidia-smi lists; attributes: the driver API reading (None = _driver_attributes), used only when this nvidia-smi
+    has no compute_cap field (old drivers), for the compute capability"""
     exe = _smi_path(ctx.find, ctx.system)
     if not exe: return None
     output, with_cap = _query(ctx, exe, FIELDS), True
-    if not output: output, with_cap = _query(ctx, exe, FIELDS.rsplit(',', 1)[0]), False         # old drivers have no compute_cap
+    driver_caps = []
+    if not output:                                                          # old drivers have no compute_cap: the driver API has it
+        output, with_cap = _query(ctx, exe, FIELDS.rsplit(',', 1)[0]), False
+        driver_caps = [(a.get(ATTRIBUTES['cc_major']), a.get(ATTRIBUTES['cc_minor'])) for a in _by_pci((attributes or _driver_attributes)() or {})]
     out = []
     for row in (output or '').splitlines():
         p = [x.strip() for x in row.split(',')]
@@ -51,6 +56,7 @@ def detect(ctx):
         except (ValueError, IndexError): continue
         if len(p) < 4: continue
         cap = _capability(p[4]) if with_cap and len(p) > 4 else None
+        if not with_cap and index < len(driver_caps) and None not in driver_caps[index]: cap = driver_caps[index]
         out.append({'type': 'gpu', 'name': p[1], 'vendor': 'NVIDIA', 'memory_mb': memory, 'driver_version': p[3],
                     'instructions': [f'sm_{cap[0]}{cap[1]}'] if cap else [], 'precisions': _precisions(cap),
                     'backend': {'name': 'cuda', 'index': index}})
@@ -130,14 +136,18 @@ def _driver_attributes():
     return out
 
 
+def _by_pci(read_values):
+    """the driver API reading ({driver index: attributes}) in PCI order: the driver numbers the fastest card first, nvidia-smi (the
+    inventory index) numbers by PCI order"""
+    pci = lambda pair: tuple(pair[1].get(ATTRIBUTES[k], -1) for k in ('pci_domain', 'pci_bus', 'pci_device')) + (pair[0],)
+    return [a for _, a in sorted(read_values.items(), key=pci)]
+
+
 def capability(ctx, attributes=None):
     """the declared dense TOPS (SMs × clock × the per-SM rate of the architecture) and the bandwidth (2 × memory clock × bus)"""
     from hw_ai_probe.ai import TOPS_DECIMALS
     out = []
-    read_values = (attributes or _driver_attributes)() or {}
-    # the driver numbers the fastest card first; nvidia-smi (the inventory index) numbers by PCI order
-    pci = lambda pair: tuple(pair[1].get(ATTRIBUTES[k], -1) for k in ('pci_domain', 'pci_bus', 'pci_device')) + (pair[0],)
-    for i, (_, a) in enumerate(sorted(read_values.items(), key=pci)):
+    for i, a in enumerate(_by_pci((attributes or _driver_attributes)() or {})):
         cc = (a.get(ATTRIBUTES['cc_major']), a.get(ATTRIBUTES['cc_minor'])); rate = RATE_PER_SM.get(cc)
         cycles = (a.get(ATTRIBUTES['sm']) or 0) * (a.get(ATTRIBUTES['clock_khz']) or 0) * 1e3 / 1e12
         mem, bus = a.get(ATTRIBUTES['memory_khz']), a.get(ATTRIBUTES['bus_bits'])

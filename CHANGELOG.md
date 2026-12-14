@@ -32,6 +32,15 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - **Windows e Linux com o mesmo suporte (ADR-0019, substitui o ADR-0011):** nenhum dos dois é mais o sistema principal.
 
 ### Corrigido
+- **Placa NVIDIA de driver antigo sem `instructions`:** o `nvidia-smi` do driver 369.09 (GeForce GT 740M) não tem o campo
+  `compute_cap`, e a placa saía sem `sm_xx`, embora o TOPS declarado do mesmo plugin já lesse a 3.5 pela API do driver. Sem o campo,
+  a capacidade vem da API do driver (pela ordem PCI, a mesma do `nvidia-smi`), e as `precisions` seguem dela.
+- **Tempo das execuções com `sensors`:** ler as temperaturas leva segundos no Windows (3,6 s num notebook de 2013), e esse tempo
+  entrava no `elapsed_s`: uma execução de 0,9 s saía com 5,7 s, e o primeiro `heartbeat` com 3,9 s. O relógio começa depois da
+  leitura do início, e cada evento marca o tempo antes de ler os sensores.
+- **`problem` de um comando que saiu com erro:** `watch_process` de um comando que imprimiu `working` e saiu com código 3 mostrava só
+  `working` no `get runs`/`get health`, e um comando que não imprimiu nada não mostrava problema. A mensagem começa com
+  `exit code N` e segue com o fim da saída.
 - **Chip lento não trava mais a medida (ADR-0020):** a GeForce 930M pelo OpenVINO leva 40 s por inferência, e a medida passava de uma
   hora até o plugin matá-la sem resposta. Um teste cuja execução de conferência já passa do tempo do teste é medido por ela, e o
   script tem um prazo: o que não couber fica de fora com nota, e a resposta vem com o que foi medido.

@@ -84,7 +84,7 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
              'mean of the checked int8 and fp16; no ceiling (older chips below 1000, newer above); null without measures',
     'checked': 'true when every measured number passed its check', 'check': 'what was checked and the errors found',
     'problem': 'why the chip was not measured', 'hint': 'what to do about it',
-    'peak_temperature_c': 'the hottest reading of the chip own sensor while it was measured; null when the library does not read '
+    'peak_temperature_c': 'the hottest reading of the sensor of the chip itself while it was measured; null when the library does not read '
                           'its sensor (today, the cards a runtime plugin reads usage from) or the chip has none: an integrated GPU '
                           'shares the CPU die, see peak_cpu_temperature_c',
     'peak_cpu_temperature_c': 'the hottest CPU reading while this chip was measured (the CPU drives every test and shares the die '
@@ -292,7 +292,8 @@ def _seconds(options, default):
 RUN_FIELDS = {'run': 'the run name or id', 'status': 'ok, error, running, stalled or lost (in logs run, only the end event has it: ok)', 'task': 'what kind of job', 'device': 'where it ran',
                    'started_at': 'start time (ISO 8601 UTC)', 'elapsed_s': 'seconds so far, or in total (in logs run: since the start, at that event)', 'expected_s': 'seconds it was expected to take',
                    'error_class': 'out_of_memory, timeout, device_lost, device_error, missing_file, interrupted, nonzero_exit or unknown',
-                   'problem': 'why it is stalled or lost, or the end of the error message',
+                   'problem': 'why it is stalled or lost, or the end of the error message (a command that exited non-zero: '
+                              '"exit code N", then the end of its output)',
                    'peak_temperatures': 'the hottest reading of each device during the run, [{device, temperature_c}]; only when the '
                                         'program that runs it gave the sentinel its sensors (e.g. sensors=lambda: '
                                         'usage.temperatures(inventory=inv))',
