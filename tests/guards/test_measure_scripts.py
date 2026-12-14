@@ -7,10 +7,12 @@ SCRIPTS = sorted((pathlib.Path(__file__).resolve().parents[2] / 'hw_ai_probe' / 
 
 def test_every_runtime_rounds_the_compute_tops_the_same_way():
     """CUDA rounded the TOPS to one decimal and OpenVINO to two: an attention test of 0.03 TOPS came out as 0.0 TOPS, checked. Each
-    script rounds its compute TOPS with TOPS_DECIMALS, and the value is the same in all of them"""
-    assert len(SCRIPTS) >= 2
+    script that measures compute rounds its TOPS with TOPS_DECIMALS, and the value is the same in all of them (Vulkan measures the
+    bandwidth only, ADR-0024)"""
+    compute = [p for p in SCRIPTS if "'measured'" not in p.read_text(encoding='utf-8')]   # without 'measured', it takes every measure
+    assert len(compute) >= 2
     values = {}
-    for path in SCRIPTS:
+    for path in compute:
         text = path.read_text(encoding='utf-8')
         found = re.search(r'^TOPS_DECIMALS = (\d+)', text, re.M)
         assert found, f'{path.name}: no TOPS_DECIMALS'
@@ -26,5 +28,5 @@ def test_every_runtime_stops_in_time_the_same_way():
     rule of the slow run, and takes the limit as its fifth argument (from sys.argv or the argv it is given)"""
     for path in SCRIPTS:
         text = path.read_text(encoding='utf-8')
-        for piece in (r'^DEADLINE = None', r'^SLOW_RUN_FACTOR = 5\b', r'^def _out_of_time\(', r'^def _slow\(', r'^def main\(.*budget_s=None\)', r'\bargv\[4\]'):
+        for piece in (r'^DEADLINE = None', r'^SLOW_RUN_FACTOR = 5\b', r'^def _out_of_time\(', r'^def _slow\(', r'^def main\(.*budget_s=None\b', r'\bargv\[4\]'):
             assert re.search(piece, text, re.M), f'{path.name}: {piece}'

@@ -7,6 +7,11 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 ## [Não lançado]
 
 ### Adicionado
+- **`run benchmark ai` mede a banda das GPUs pelo Vulkan (ADR-0024):** o backend `vulkan`, que só aparecia no inventário, passa a
+  medir a banda de memória de cada GPU com um compute shader de matriz × vetor, conferido contra o NumPy, no Python que tem o `wgpu`
+  (`pip install wgpu numpy`). Roda em GPUs de qualquer fabricante, no Windows e no Linux, e dá os tetos de tokens/s de LLM. Não mede
+  TOPS (um shader portátil não usa as unidades de matriz da GPU): com ele, int8 e fp16 ficam `null`, o chip fica sem score e o
+  `checked` vale para o que ele mediu. Quando o chip também tem um runtime que mede computação, esse continua sendo o escolhido.
 - **Condições da medida (contrato versão 2, ADR-0018):** o `run benchmark ai` passa a trazer o perfil de energia (`power_profile`:
   no Windows o plano ativo, no Linux o perfil do firmware, a preferência de energia da CPU ou o governor; `power_profile_source` diz
   de onde veio) e, por chip, a maior temperatura enquanto ele era medido (`peak_temperature_c` do próprio chip e
@@ -61,6 +66,12 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   desliga alguns segundos depois do `cuInit`, e os atributos de clock passam a falhar (`CUDA_ERROR_UNKNOWN`). O inventário os lia
   a tempo, e o `get capability`, lendo de novo depois, ficava sem eles. Os atributos do driver agora são lidos uma vez por
   processo.
+- **A dica de um chip sem runtime oferecia runtimes que não rodam nele:** a GPU integrada Intel Arc, sem nenhum runtime instalado,
+  recebia no `run benchmark ai` a dica de instalar "cuda or directml or openvino", e o CUDA só roda em placas NVIDIA. Cada plugin
+  que mede passa a dizer que chips aceita (`can_measure`), e a dica cita só os runtimes que podem medir aquele chip: na Arc, DirectML
+  ou OpenVINO; numa placa NVIDIA, CUDA ou DirectML; numa CPU x86 de qualquer fabricante, OpenVINO.
+- **`runs_as` com `f16` nas linhas de banda da NPU:** quando o OpenVINO não informa a precisão da execução (a NPU), o `runs_as`
+  vinha do nome cru do tipo no OpenVINO (`f16`), enquanto todas as outras linhas dizem `fp16` ou `fp32`. Agora sai `fp16`.
 - **DirectML media a GPU errada num notebook com duas GPUs:** a ordem dos adaptadores no DXGI muda de um processo para outro (a
   preferência de GPU de cada programa a altera). O inventário, no processo do `hw`, via a GeForce GT 740M como adaptador 0, e o
   Python da medida via a HD Graphics 4400 como 0: cada GPU saía com os números da outra. O plugin passa ao script o LUID do
