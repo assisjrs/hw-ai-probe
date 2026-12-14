@@ -23,7 +23,7 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
     accepted ADR is not rewritten: a change is a new ADR that supersedes it ("Substituído por ADR-NNNN").
   - *CHANGELOG.md* (Portuguese, Keep a Changelog format) lists what changed for whoever uses the library, per version:
     Adicionado, Mudado, Corrigido, Removido. Add the entry under "Não lançado" in the same change.
-  - *Commit messages* (Portuguese) describe the change technically. The `Co-Authored-By` trailer is allowed (tool attribution,
+  - *Commit messages* describe the change technically. The `Co-Authored-By` trailer is allowed (tool attribution,
     not conversation).
   - None of them exposes conversations (with people, assistants or tools: who asked, who reviewed, quotes) or personal data,
     and none mentions the programs that use the library: a person who downloads it needs nothing else. Dates, version
@@ -110,8 +110,7 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
 - **Language.** The code is in English: module, function, class and variable names, comments, docstrings, and everything a
   user or a machine sees (commands, help, errors, hints, JSON keys and values, package metadata). The project is moving to
   English as its first language, gradually: new documents for people are written in English (`docs/reference-machines/`); the
-  ones still in Portuguese (README.md, the ADRs, CHANGELOG.md) and the commit messages stay in Portuguese until each one is
-  moved over.
+  ones still in Portuguese (README.md, the ADRs, CHANGELOG.md) stay in Portuguese until each one is moved over.
 - **Console style:** see "Command style" below; new commands follow it exactly.
 - **Three attempts.** When a fix does not work, try at most three times; then choose the best working option, move on and
   report what was left.
@@ -199,7 +198,7 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
    `hw_ai_probe/agent_skill.md` and copy it over `plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md` (a guard checks they are equal).
 5. Add the change to CHANGELOG.md ("Não lançado"); if it is an architectural decision, write the ADR (or the ADR that
    supersedes the old one) and point to it from the code.
-6. Commit with a Portuguese message that says what changed and why, after reading the test results.
+6. Commit with a message that says what changed and why, after reading the test results.
 
 ## Licenses
 Our code: MIT (LICENSE), copyright holder the author and the hw-ai-probe contributors. Everything from third parties
