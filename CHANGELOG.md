@@ -12,6 +12,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **`run benchmark disk` numa pasta em memória:** com a pasta num tmpfs (o `/tmp` de muitos Linux), a leitura dava 2,8 GB/s e a
+  nota dizia que o número refletia o disco. Uma pasta num sistema de arquivos em memória (tmpfs, ramfs) passa a ter uma nota
+  dizendo que mediu a RAM, não um disco.
 - **`run benchmark disk` numa pasta sem permissão:** `--folder /` ou `--folder /proc` terminava com o `PermissionError` cru do
   Python e código 1, porque a criação do arquivo de teste ficava fora do tratamento de erro. Agora é o erro de pasta de sempre
   (código 2), com a pasta na mensagem; um arquivo passado como pasta diz `not a folder`.

@@ -28,14 +28,14 @@ def test_memory_out_of_memory_becomes_an_error_with_a_hint(monkeypatch):
 
 
 def test_disk_writes_reads_checks_and_deletes(tmp_path):
-    r = benchmarks.disk(str(tmp_path), size_mb=4)
+    r = benchmarks.disk(str(tmp_path), size_mb=4, mounts=lambda: None)
     assert KEYS <= set(r) and r['benchmark'] == 'disk' and r['device'] == 'disk' and set(r['result']) >= {'write_mb_s'}
     assert r['checked'] is True and 'sha256' in r['check'] and r['result']['write_mb_s'] > 0 and r['result']['read_mb_s'] > 0
     assert r['result']['file_mb'] == 4 and os.listdir(tmp_path) == []                      # the temporary file was deleted
 
 
 def test_disk_catches_an_uncached_read_differing_from_the_write_and_still_deletes(tmp_path):
-    r = benchmarks.disk(str(tmp_path), size_mb=1, uncached=lambda filepath, block: ('0' * 64, 0.1))
+    r = benchmarks.disk(str(tmp_path), size_mb=1, uncached=lambda filepath, block: ('0' * 64, 0.1), mounts=lambda: None)
     assert r['checked'] is False and 'mismatch' in r['check'] and os.listdir(tmp_path) == []
 
 
@@ -57,6 +57,19 @@ def test_disk_in_a_folder_it_cannot_write_is_an_error_not_a_crash(tmp_path, monk
     plain = tmp_path / 'plain.txt'; plain.write_text('')
     with pytest.raises(Error) as e: benchmarks.disk(str(plain), size_mb=1)
     assert e.value.message.startswith('not a folder: ') and e.value.message.endswith('plain.txt')
+
+
+def test_disk_in_a_folder_held_in_memory_says_it_measured_the_ram(tmp_path):
+    """/tmp on tmpfs gave reads of 2.8 GB/s with the note 'it reflects the disk itself': there is no disk there. A folder on a
+    filesystem held in memory (tmpfs, ramfs) gets a note that says so; the mount that holds the folder is the longest one above it"""
+    mounts = (f'/dev/sda2 / ext4 rw 0 0\ntmpfs {tmp_path.parent} tmpfs rw 0 0\n'
+              f'/dev/sdb1 {tmp_path}/disk\\040x ext4 rw 0 0\n')
+    (tmp_path / 'disk x').mkdir()
+    r = benchmarks.disk(str(tmp_path), size_mb=1, mounts=lambda: mounts)
+    assert r['checked'] is True and 'tmpfs' in r['note'] and 'RAM' in r['note'] and 'reflects the disk' not in r['note']
+    r = benchmarks.disk(str(tmp_path / 'disk x'), size_mb=1, mounts=lambda: mounts)
+    assert 'RAM' not in r['note']
+    assert 'RAM' not in benchmarks.disk(str(tmp_path), size_mb=1, mounts=lambda: None)['note']     # no mount table: nothing to say
 
 
 def test_disk_does_not_show_the_user_folder(tmp_path):
@@ -148,26 +161,26 @@ def test_disk_uses_the_uncached_read_when_it_works_and_drops_the_cache_warning(t
     def uncached(filepath, block):
         sizes.append(os.path.getsize(filepath))
         return benchmarks._file_hash(filepath, block), 0.5
-    r = benchmarks.disk(str(tmp_path), size_mb=3, uncached=uncached)
+    r = benchmarks.disk(str(tmp_path), size_mb=3, uncached=uncached, mounts=lambda: None)
     assert r['checked'] is True and r['result']['read_mode'] == 'unbuffered' and sizes == [3 * benchmarks.MB]
     assert r['result']['read_mb_s'] == pytest.approx(3 * benchmarks.MB / 1e6 / 0.5, rel=0.01)       # time = the one returned by the read
     assert 'bypass' in r['note'] and 'may be served' not in r['note'] and os.listdir(tmp_path) == []
 
 
 def test_disk_uncached_with_a_wrong_hash_fails_the_check_and_deletes(tmp_path):
-    r = benchmarks.disk(str(tmp_path), size_mb=1, uncached=lambda filepath, block: (hashlib.sha256(b'x').hexdigest(), 0.1))
+    r = benchmarks.disk(str(tmp_path), size_mb=1, uncached=lambda filepath, block: (hashlib.sha256(b'x').hexdigest(), 0.1), mounts=lambda: None)
     assert r['checked'] is False and 'mismatch' in r['check'] and os.listdir(tmp_path) == []
 
 
 @pytest.mark.parametrize('error', [OSError(22, 'Invalid argument'), PermissionError(13, 'denied'), OSError('not supported here')])
 def test_disk_falls_back_to_a_plain_read_and_says_so_in_the_note(tmp_path, error):
     def refuses(filepath, block): raise error
-    r = benchmarks.disk(str(tmp_path), size_mb=2, uncached=refuses)
+    r = benchmarks.disk(str(tmp_path), size_mb=2, uncached=refuses, mounts=lambda: None)
     assert r['checked'] is True and r['result']['read_mode'] == 'buffered' and r['result']['read_mb_s'] > 0
     assert 'operating system cache' in r['note'] and 'could not' in r['note'] and os.listdir(tmp_path) == []
 
 
 def test_disk_in_plain_mode_still_catches_a_read_differing_from_the_write(tmp_path):
     def refuses(filepath, block): raise OSError('no')
-    r = benchmarks.disk(str(tmp_path), size_mb=1, uncached=refuses, reader=lambda filepath, block: hashlib.sha256(b'something else').hexdigest())
+    r = benchmarks.disk(str(tmp_path), size_mb=1, uncached=refuses, reader=lambda filepath, block: hashlib.sha256(b'something else').hexdigest(), mounts=lambda: None)
     assert r['checked'] is False and 'mismatch' in r['check'] and os.listdir(tmp_path) == []

@@ -150,7 +150,29 @@ def _file_size(size_mb):
     return max(1, int(size_mb)) * MB // ALIGNMENT * ALIGNMENT
 
 
-def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached=_read_uncached):
+MEMORY_FILESYSTEMS = ('tmpfs', 'ramfs')     # filesystems held in RAM: a "disk" benchmark there measures the memory
+
+
+def _read_mounts():
+    """the mount table (Linux /proc/mounts); None where there is none"""
+    try:
+        with open('/proc/mounts', encoding='utf-8') as f: return f.read()
+    except OSError: return None
+
+
+def _filesystem_of(folder, mounts):
+    """the filesystem type of the mount that holds the folder (the longest mount point above it), from a /proc/mounts text"""
+    path, best = os.path.realpath(folder), (-1, None)
+    for line in (mounts or '').splitlines():
+        parts = line.split()
+        if len(parts) < 3: continue
+        point = parts[1].replace('\\040', ' ')
+        inside = path == point or path.startswith(point.rstrip('/') + '/')
+        if inside and len(point) > best[0]: best = (len(point), parts[2])
+    return best[1]
+
+
+def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached=_read_uncached, mounts=_read_mounts):
     """write (with fsync) and read a temporary file of size_mb inside folder; MB/s = 1e6 bytes per second; the file is deleted.
     The read bypasses the system cache (uncached(path, block) -> (hash, seconds)); if that fails, it falls back to a plain read
     (reader(path, block) -> hash) and says so in the note"""
@@ -185,6 +207,9 @@ def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached
         except OSError: pass
     note = ('the read bypassed the operating system cache (unbuffered, sector-aligned), so it reflects the disk itself' if mode == 'unbuffered'
             else f'could not read without the cache ({reason}); the read may be served from the operating system cache, so it can show more than the disk itself')
+    fs = _filesystem_of(folder, mounts())
+    if fs in MEMORY_FILESYSTEMS:
+        note = f'the folder is on {fs}, a filesystem held in memory: this measures the RAM, not a disk; pass a folder on the disk to test'
     return {'benchmark': 'disk', 'device': 'disk', 'folder': shown,
             'result': {'write_mb_s': round(total / 1e6 / write_s, 1), 'read_mb_s': round(total / 1e6 / max(read_s, 1e-9), 1),
                        'file_mb': total // MB, 'read_mode': mode},
