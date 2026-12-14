@@ -67,6 +67,9 @@ output contract goes to version 2 (measurement conditions, LLM token ceilings pe
   it used to stop with `folder not found`. A path that cannot become a folder gives `could not create the folder`; a file given
   as a folder gives `not a folder`.
 - **Files written by `--file` end lines with LF on Windows too** (they used CRLF), like the measurements file.
+- **The agent skill (`get skill`) stands on its own:** it no longer points to the README, and it leaves the meaning of each
+  field to `explain`. It now says how to install and check, what to ask the user before doing (installing anything, writing the
+  configuration, running the AI benchmark) and how a program writes the run log through the Python API.
 - **Windows and Linux with the same support (ADR-0019, supersedes ADR-0011):** neither is the main system any more.
 
 ### Fixed
