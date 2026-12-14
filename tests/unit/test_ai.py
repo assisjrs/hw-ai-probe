@@ -419,6 +419,9 @@ def test_a_chip_without_a_runtime_says_why_in_the_table_and_what_to_install():
     assert 'openvino' in hint and 'cuda' not in hint and 'set backend-python' in hint     # CUDA does not measure a CPU
     shown = console.key_value(r, columns=commands.AI_COLUMNS)
     assert 'no AI runtime that can measure this device' in shown and 'set backend-python' in shown
+    llm = {k: v for k, v in r['devices'][0].items() if k.startswith('llm_')}           # its band by memory, without a bandwidth
+    assert llm == {'llm_3b_int4_tok_s': None, 'llm_7b_int4_tok_s': None, 'llm_14b_int4_tok_s': None}
+    assert contract.validate(r, 'run benchmark ai') == []
 
 
 # ---------------- bandwidth at several sizes, above the cache ----------------
@@ -516,10 +519,51 @@ def test_the_expected_tokens_per_second_from_bandwidth():
     tokens/s ~ bandwidth / weight size in int4 (half a byte per parameter + 10%); whatever does not fit in the chip memory is null"""
     e = ai.llm_tokens(247.0, 8188)
     assert e['llm_7b_int4_tok_s'] == pytest.approx(247.0 / (7 * 0.5 * 1.1), abs=0.1)
-    assert e['llm_14b_int4_tok_s'] is None and e['llm_32b_int4_tok_s'] is None   # 8 GB: 14B (7.7 GB) without the 1 GB headroom does not fit
-    assert ai.llm_tokens(73.0, 32213)['llm_70b_int4_tok_s'] is None                     # 38.5 GB does not fit in 32 GB
+    assert e.get('llm_14b_int4_tok_s') is None and e.get('llm_32b_int4_tok_s') is None   # 8 GB: 14B (7.7 GB) without the 1 GB headroom does not fit
+    assert ai.llm_tokens(73.0, 32213).get('llm_70b_int4_tok_s') is None                 # 38.5 GB does not fit in 32 GB
     assert ai.llm_tokens(73.0, 65536)['llm_70b_int4_tok_s'] == pytest.approx(73.0 / 38.5, abs=0.05)
     assert set(ai.llm_tokens(None, 8188).values()) == {None}
+
+
+def test_the_llm_sizes_go_below_3b_and_above_70b():
+    """the sizes were 3B to 70B: a 2 GB card had no size at all, and a machine with hundreds of GB stopped at 70B. The ladder goes from
+    0.5B up, by parameter count only (ADR-0021)"""
+    assert ai.LLM_SIZES_BILLIONS == (0.5, 1, 1.5, 3, 7, 14, 32, 70, 120, 235, 405, 671)
+    assert [ai.llm_key(b) for b in (0.5, 1, 1.5, 70)] == ['llm_0_5b_int4_tok_s', 'llm_1b_int4_tok_s', 'llm_1_5b_int4_tok_s', 'llm_70b_int4_tok_s']
+
+
+def test_each_chip_gets_the_three_largest_llm_sizes_that_fit():
+    """the same five sizes for every chip said nothing about a small chip (all null) or a large one (all of them past its sweet spot):
+    each chip gets a band of three, the three largest sizes that fit its memory; with fewer than three that fit, the three smallest
+    (the ones that do not fit are null). Keys outside the band are absent (ADR-0021)"""
+    band = lambda bw, mb: [k for k in ai.llm_tokens(bw, mb)]
+    assert band(5.3, 2048) == ['llm_0_5b_int4_tok_s', 'llm_1b_int4_tok_s', 'llm_1_5b_int4_tok_s']          # a 2 GB card (GT 740M)
+    assert band(8.8, 8096) == ['llm_1_5b_int4_tok_s', 'llm_3b_int4_tok_s', 'llm_7b_int4_tok_s']           # 8 GB of RAM
+    assert band(900.0, 24564) == ['llm_7b_int4_tok_s', 'llm_14b_int4_tok_s', 'llm_32b_int4_tok_s']        # a 24 GB card
+    assert band(800.0, 524288) == ['llm_235b_int4_tok_s', 'llm_405b_int4_tok_s', 'llm_671b_int4_tok_s']   # 512 GB of unified memory
+    tiny = ai.llm_tokens(3.0, 1024)                                                   # not even 0.5B fits with the headroom
+    assert list(tiny) == ['llm_0_5b_int4_tok_s', 'llm_1b_int4_tok_s', 'llm_1_5b_int4_tok_s'] and set(tiny.values()) == {None}
+    assert list(ai.llm_tokens(3.0, None)) == list(tiny)                               # memory unknown: nothing is known to fit
+    assert ai.llm_tokens(5.3, 2048)['llm_0_5b_int4_tok_s'] == pytest.approx(5.3 / 0.275, abs=0.1)
+
+
+def test_the_ai_table_adds_the_llm_columns_of_every_chip_in_size_order():
+    """with one band per chip, a fixed column (7B) was empty for a small chip: the table shows the union of the bands of its rows, in
+    size order, and no column that no chip has"""
+    from hw_ai_probe import commands, console
+    rows = [{'device': 'cpu.0', **ai.llm_tokens(8.8, 8096)}, {'device': 'gpu.0', **ai.llm_tokens(5.3, 2048)}]
+    header = console.key_value({'devices': rows}, columns=commands.AI_COLUMNS).splitlines()[1].split()
+    llm = [c for c in header if c.startswith('LLM_')]
+    assert llm == ['LLM_0_5B_INT4_TOK_S', 'LLM_1B_INT4_TOK_S', 'LLM_1_5B_INT4_TOK_S', 'LLM_3B_INT4_TOK_S', 'LLM_7B_INT4_TOK_S']
+    assert header[:2] == ['DEVICE', 'NAME'] and header[-1] == 'HINT'
+
+
+def test_every_llm_size_is_in_the_contract_and_in_explain():
+    """a size added to the ladder without its contract field would make the output fail validation"""
+    from hw_ai_probe import commands
+    row = contract.load()['types']['ai_row']
+    for b in ai.LLM_SIZES_BILLIONS:
+        assert row[ai.llm_key(b)] == 'num?*' and ai.llm_key(b) in commands.AI_FIELDS
 
 
 def test_the_chip_uses_the_best_checked_bandwidth_for_the_expectation():
@@ -575,7 +619,7 @@ def test_the_model_only_fits_with_headroom_for_context_and_runtime():
     """a 14B model in int4 (7.7 GB) 'fit' on an 8 GB card with ~70 MB to spare, which in practice runs out of memory:
     the computation keeps 1 GB for the context, the activations and the runtime"""
     assert ai.MEMORY_HEADROOM_MB == 1024
-    assert ai.llm_tokens(247.0, 8188)['llm_14b_int4_tok_s'] is None
+    assert ai.llm_tokens(247.0, 8188).get('llm_14b_int4_tok_s') is None
     assert ai.llm_tokens(247.0, 8188)['llm_7b_int4_tok_s'] is not None
     assert ai.llm_tokens(100.0, 7885 + 1024)['llm_14b_int4_tok_s'] is not None            # 7.7 GB = 7,884.8 MB
 

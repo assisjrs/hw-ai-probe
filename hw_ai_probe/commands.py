@@ -2,7 +2,7 @@
 (injectable in tests); nothing is written except where the caller says so (--file)."""
 import errno, json, os, re, sys, tempfile
 
-from hw_ai_probe import benchmarks
+from hw_ai_probe import ai, benchmarks
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import common
 
@@ -105,14 +105,16 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
     'latency_ms': 'one request alone, waiting for its result (median), in milliseconds: what real-time voice and the first token of an '
                   'LLM feel; null when the test did not check', 'error_pct': 'relative error of one test against the CPU reference, in % (null when the result was not finite)',
     'test': 'the shape of one test',
-    **{f'llm_{b}b_int4_tok_s': f'the ceiling of tokens per second for a {b}-billion-parameter LLM in int4 on this chip: the best checked '
-                                f'bandwidth ÷ the weights ({b} × 0.5 byte × 1.1 = {b * 0.55:g} GB); one user at a time, the whole model in '
-                                'this chip memory; real programs reach about 60–85% of it; the prompt reading (prefill) is not included; '
-                                'null when the model does not fit in the chip memory' for b in (3, 7, 14, 32, 70)}, 'machine': 'best_score and best_device (what one job alone reaches), total_score (the sum of the chips: how much runs in '
+    **{ai.llm_key(b): f'the ceiling of tokens per second for a {b:g}-billion-parameter LLM in int4 on this chip: the best checked '
+                      f'bandwidth ÷ the weights ({b:g} × 0.5 byte × 1.1 = {b * 0.55:g} GB); one user at a time, the whole model in '
+                      'this chip memory; real programs reach about 60–85% of it; the prompt reading (prefill) is not included; '
+                      f'null when the model does not fit in the chip memory or the chip has no checked bandwidth. Each chip has only its band of {ai.LLM_BAND_SIZE} sizes '
+                      'of the ladder (0.5B to 671B): the largest that fit its memory, or the smallest when fewer fit; the table adds '
+                      'a column for each size some chip has' for b in ai.LLM_SIZES_BILLIONS}, 'machine': 'best_score and best_device (what one job alone reaches), total_score (the sum of the chips: how much runs in '
                'parallel; integrated GPU, NPU and CPU share the system RAM), total_int8_tops and total_fp16_tops (the measured TOPS of '
                'the chips added up) and declared_total_int8_tops / declared_total_fp16_tops (the same for the declared)'}
-AI_COLUMNS = {'devices': ('device', 'name', 'backend', 'int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s', 'memory_mb', 'llm_7b_int4_tok_s',
-                          'score', 'peak_temperature_c', 'peak_cpu_temperature_c', 'checked', 'problem', 'hint'),
+AI_COLUMNS = {'devices': lambda rows: ('device', 'name', 'backend', 'int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s', 'memory_mb',
+                                       *ai.llm_columns(rows), 'score', 'peak_temperature_c', 'peak_cpu_temperature_c', 'checked', 'problem', 'hint'),
               'tests': ('device', 'backend', 'test', 'precision', 'runs_as', 'throughput_tops', 'bandwidth_gb_s', 'latency_ms', 'error_pct',
                         'checked')}
 

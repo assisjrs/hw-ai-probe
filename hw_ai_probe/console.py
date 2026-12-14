@@ -41,12 +41,25 @@ def _cell(v):
 
 
 def table(rows, columns=None, header_row=True):
-    """columns: the ones the table shows (None = all, as in -o wide); header_row=False for scripts (--no-headers)"""
+    """columns: the ones the table shows (None = all, as in -o wide; a function of the rows when they depend on the data);
+    header_row=False for scripts (--no-headers)"""
     if not rows: return '(nothing)'
+    if callable(columns): columns = columns(rows)
     cols = [c for c in (columns or list(dict.fromkeys(k for l in rows for k in l)))]
     cells = ([[c.upper() for c in cols]] if header_row else []) + [[_cell(l.get(c)) for c in cols] for l in rows]
     widths = [max(len(r[i]) for r in cells) for i in range(len(cols))]
     return '\n'.join('   '.join(r[i].ljust(widths[i]) for i in range(len(cols))).rstrip() for r in cells)
+
+
+def _wide(columns):
+    """the columns of -o wide: every key of the rows (None); when the default columns are a function of the rows, those first, in
+    their order (a column only a later row has would otherwise go to the end), then the rest; {list: columns} for nested tables"""
+    if isinstance(columns, dict): return {k: _wide(v) for k, v in columns.items()}
+    if not callable(columns): return None
+    def every(rows):
+        first = list(columns(rows))
+        return first + [k for k in dict.fromkeys(k for l in rows for k in l) if k not in first]
+    return every
 
 
 def key_value(d, indent='', columns=None, header_row=True):
@@ -217,7 +230,7 @@ class Console:
             raise Error(f'unexpected command after --: {" ".join(rest)}', f'{self.name} {verb} {c["resource"]} takes no command after --')
         data = c['f'](names, op, rest)
         if c['text'] and fmt != 'json' and isinstance(data, dict) and c['text'] in data: return data[c['text']].rstrip('\n'), fmt, None, header
-        return data, fmt, (None if fmt == 'wide' else c['columns']), header
+        return data, fmt, (_wide(c['columns']) if fmt == 'wide' else c['columns']), header
 
     def run(self, argv=None, output=None, errors=None):
         output, errors = _utf8(output or sys.stdout), _utf8(errors or sys.stderr)

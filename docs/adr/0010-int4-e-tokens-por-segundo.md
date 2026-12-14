@@ -3,7 +3,7 @@
 Data: 2026-12-12
 
 ## Status
-Aceito
+Substituído por ADR-0021
 
 ## Contexto
 Para gerar cada token, um LLM lê todos os pesos uma vez; os LLMs locais comprimem os pesos em 4 bits. O que limita a geração é

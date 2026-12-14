@@ -16,7 +16,7 @@ não é óbvia pela leitura.
 | [0007](0007-banda-em-varios-tamanhos.md) | Banda de memória em vários tamanhos, acima do cache | Aceito |
 | [0008](0008-score-de-ia.md) | Score de IA do chip e da máquina | Aceito |
 | [0009](0009-instrucoes-da-cpu.md) | Instruções da CPU pelo cpuid, habilitadas pelo sistema | Aceito |
-| [0010](0010-int4-e-tokens-por-segundo.md) | Geração de LLM em int4 e o teto de tokens por segundo | Aceito |
+| [0010](0010-int4-e-tokens-por-segundo.md) | Geração de LLM em int4 e o teto de tokens por segundo | Substituído por ADR-0021 |
 | [0011](0011-suporte-oficial.md) | Suporte oficial: Windows primeiro, Linux depois | Substituído por ADR-0019 |
 | [0012](0012-saida-sem-dados-pessoais.md) | A saída não mostra a pasta do usuário nem os nomes de usuário e de máquina | Aceito |
 | [0013](0013-todo-benchmark-se-confere.md) | Todo benchmark se confere: sem medida não conferida | Aceito |
@@ -27,3 +27,4 @@ não é óbvia pela leitura.
 | [0018](0018-condicoes-da-medida.md) | O resultado diz em que condições mediu: perfil de energia e temperaturas | Aceito |
 | [0019](0019-windows-e-linux-iguais.md) | Windows e Linux têm o mesmo suporte | Aceito |
 | [0020](0020-chip-lento-e-prazo-da-medida.md) | Um teste lento é medido por uma execução, e a medida tem prazo | Aceito |
+| [0021](0021-faixa-de-tamanhos-de-llm-por-chip.md) | Cada chip mostra uma faixa de três tamanhos de LLM, os maiores que cabem na sua memória | Aceito |

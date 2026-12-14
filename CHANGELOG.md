@@ -25,6 +25,11 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   informa). A banda usa matrizes acima do cache das GPUs (ADR-0015).
 
 ### Mudado
+- **Tokens/s de LLM numa faixa de três tamanhos por chip (contrato versão 2, ADR-0021):** os tamanhos eram os mesmos cinco em todo
+  chip (3B a 70B), e uma placa de 2 GB saía toda `null`. A escada vai de 0,5B a 671B (0,5, 1, 1,5, 3, 7, 14, 32, 70, 120, 235, 405
+  e 671), e cada chip traz os três maiores que cabem na sua memória (ou os três menores, `null` os que não cabem). Os campos fora da
+  faixa não aparecem, e `0.5` vira `0_5` no nome (`llm_0_5b_int4_tok_s`). A tabela do `run benchmark ai` troca a coluna fixa de 7B
+  por uma coluna para cada tamanho que algum chip tem, em ordem de tamanho.
 - **`run benchmark disk --folder` cria a pasta que falta:** uma pasta que ainda não existe (com as pastas acima dela) é criada e
   fica no disco, como já fazia o `--file`; antes o comando parava com `folder not found`. Só o arquivo temporário do teste é
   apagado. Um caminho que não pode virar pasta (abaixo de um arquivo, sem permissão) dá `could not create the folder` com a dica;

@@ -123,6 +123,31 @@ def test_table_shows_the_default_columns_and_wide_shows_all(con2, capsys):
     assert json.loads(out) == [{'id': 'gpu0', 'type': 'gpu', 'memory_gb': 8}]        # json always brings everything
 
 
+def test_the_default_columns_may_depend_on_the_rows():
+    """a table whose columns depend on the data (e.g. one column per size present in some row): columns may be a function of the rows"""
+    from hw_ai_probe.console import table
+    rows = [{'id': 'a', 'x_2': 1, 'z': 0}, {'id': 'b', 'x_1': 2, 'z': 0}]
+    out = table(rows, lambda rs: ['id', *sorted({k for r in rs for k in r if k.startswith('x_')})])
+    assert out.splitlines()[0].split() == ['ID', 'X_1', 'X_2'] and out.splitlines()[1].split() == ['a', '-', '1']
+
+
+def test_wide_keeps_the_order_of_columns_that_depend_on_the_rows(capsys):
+    """-o wide put the keys in the order the rows first showed them: a column only a later row had (a size below the first row's band)
+    went to the end of the table. When the columns are a function of the rows, wide shows them first, in their order, then the rest"""
+    c = Console('prog', '1.0', 'test console')
+    cols = lambda rs: ['id', *sorted({k for r in rs for k in r if k.startswith('x_')})]
+
+    @c.command('get', 'chips', 'list the chips', columns=cols)
+    def _chips(names, options, rest): return [{'id': 'a', 'x_2': 1, 'z': 0}, {'id': 'b', 'x_1': 2, 'z': 0}]
+
+    @c.command('run', 'thing', 'nested tables', columns={'chips': cols})
+    def _thing(names, options, rest): return {'chips': _chips(names, options, rest)}
+    _, out, _ = _run_cmd(c, capsys, 'get', 'chips', '-o', 'wide')
+    assert out.split('\n')[0].split() == ['ID', 'X_1', 'X_2', 'Z']
+    _, out, _ = _run_cmd(c, capsys, 'run', 'thing', '-o', 'wide')
+    assert out.split('\n')[1].split() == ['ID', 'X_1', 'X_2', 'Z']
+
+
 def test_no_headers(con2, capsys):
     exit_code, out, _ = _run_cmd(con2, capsys, 'get', 'chips', '--no-headers')
     assert out.strip().split() == ['gpu0', 'gpu']

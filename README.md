@@ -9,7 +9,7 @@
 [![Dependências: nenhuma](https://img.shields.io/badge/depend%C3%AAncias-nenhuma%20no%20n%C3%BAcleo-brightgreen.svg)](https://github.com/assisjrs/hw-ai-probe/blob/main/pyproject.toml)
 [![Suporte: Windows & Linux](https://img.shields.io/badge/suporte-Windows%20%7C%20Linux%20x64-informational.svg)](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0019-windows-e-linux-iguais.mdficial.md)
 
-Inventário unificado de **CPU, GPUs, NPUs, memória e discos**, uso ao vivo, expectativa real de **tokens/s para LLMs (3B a 70B)**, benchmarks sintéticos **auto-conferidos** e vigilância de execuções longas — em tabela limpa no terminal, API Python ou JSON contratual.
+Inventário unificado de **CPU, GPUs, NPUs, memória e discos**, uso ao vivo, expectativa real de **tokens/s para LLMs (de 0,5B a 671B, os três maiores que cabem em cada chip)**, benchmarks sintéticos **auto-conferidos** e vigilância de execuções longas — em tabela limpa no terminal, API Python ou JSON contratual.
 
 - **Pronto para trabalhar com agentes de IA:** CLI autodescritiva (`api-resources -o json`, `explain`), saída sanitizada (sem nome de usuário, máquina ou pasta pessoal) e sem precisar subir servidor MCP nem daemon.
 - **Economize Tokens:** Com essa ferramenta seu agente tem todas as informações necessárias e não precisa gastar tokens cruzando os dados e/ou buscando as informações via chamadas externas.
@@ -27,7 +27,7 @@ Inventário unificado de **CPU, GPUs, NPUs, memória e discos**, uso ao vivo, ex
 | Sua dúvida no dia a dia | Comando | O que você descobre |
 |---|---|---|
 | O que esta máquina tem e qual runtime está pronto? | `hw get devices` | Lista CPU, GPUs e NPU (`cpu.0`, `gpu.0`, `npu.0`), drivers, VRAM e backends ativos (`cuda`, `openvino`, `vulkan`…) — ou `hint` do que instalar |
-| Qual LLM cabe aqui e a quantos tokens/s roda? | `hw run benchmark ai` | Calcula `llm_3b_int4_tok_s` até `llm_70b_int4_tok_s` pela banda real medida, com 1 GB de folga para contexto/runtime (`null` se não couber) |
+| Qual LLM cabe aqui e a quantos tokens/s roda? | `hw run benchmark ai` | Calcula `llm_<N>b_int4_tok_s` pela banda real medida para os três maiores tamanhos (de 0,5B a 671B) que cabem na memória de cada chip, com 1 GB de folga para contexto/runtime |
 | Meu notebook entrega o que promete no papel? | `hw get capability` vs `hw run benchmark ai` | Compara TOPS declarados e banda teórica contra o que realmente rodou e conferiu em cada chip e em cada runtime |
 | O hardware está livre, aquecendo ou gargalado no PCIe? | `hw get usage` | Uso atual de RAM, CPU, GPU e NPU, VRAM dedicada/compartilhada, temperatura, clock e geração/linhas PCIe agora |
 | O SSD e a RAM entregam velocidade real sem cache mentiroso? | `hw run benchmark disk --folder <pasta>` / `memory` | Leitura direta sem cache do SO (`unbuffered`), escrita com `fsync` e cópia em memória, sempre validados por `sha256` |
@@ -166,7 +166,7 @@ Se você trabalha com **Claude Code, Gemini CLI, Codex, Cursor, GitHub Copilot**
 
 O benchmark de IA traduz métricas de hardware para decisões práticas, mantendo uma régua fixa para comparar máquinas antigas, atuais e futuras:
 
-- **Tokens por segundo (`llm_3b_int4_tok_s` … `llm_70b_int4_tok_s`):** para gerar cada token, um LLM lê todos os pesos da memória uma vez — logo o teto teórico é `banda medida ÷ tamanho dos pesos em int4`, reservando **1 GB de folga** para contexto KV, ativações e runtime (`null` quando não cabe). Na prática, inferência real em `llama.cpp`, Ollama ou OpenVINO GenAI costuma atingir **60–85%** desse teto.
+- **Tokens por segundo (`llm_<N>b_int4_tok_s`):** para gerar cada token, um LLM lê todos os pesos da memória uma vez — logo o teto teórico é `banda medida ÷ tamanho dos pesos em int4`, reservando **1 GB de folga** para contexto KV, ativações e runtime. Os tamanhos vão de 0,5B a 671B (0,5, 1, 1,5, 3, 7, 14, 32, 70, 120, 235, 405 e 671), e cada chip mostra uma **faixa de três**: os três maiores que cabem na sua memória (uma placa de 2 GB mostra 0,5B, 1B e 1,5B; uma de 24 GB, 7B, 14B e 32B). Quando cabem menos de três, a faixa é a dos três menores e os que não cabem saem `null`; sem banda conferida (o chip não foi medido), a faixa sai toda `null`. A tabela ganha uma coluna para cada tamanho que algum chip tem. Na prática, inferência real em `llama.cpp`, Ollama ou OpenVINO GenAI costuma atingir **60–85%** desse teto.
 - **Score do chip:** combina **computação** (média geométrica de `int8` e `fp16` medidos no chip), **banda de memória** (matriz × vetor) e **memória útil para IA** (linear até 8 GB e `+1` ponto a cada dobra acima disso — 16 GB = 2, 32 GB = 3… — para valorizar modelos maiores sem deixar 128 GB de RAM lenta vencer uma GPU rápida). O chip de referência (**10 TOPS, 100 GB/s, 8 GB**) vale **1000**, sem teto.
 - **Score da máquina:** informa `best_score` (o que uma única tarefa alcança no melhor chip) e `total_score` (capacidade paralela somada por **domínio de memória**: cada GPU dedicada conta à parte; entre CPU, GPU integrada e NPU, que dividem a RAM, entra o melhor).
 - **Conferência e fonte de energia:** resultados que falham na verificação contra a CPU saem com `checked: false` e não pontuam; notebooks na bateria (`power_source: battery`) exibem aviso porque costumam medir 30–60% menos. O resultado também diz o perfil de energia (`power_profile`: o plano do Windows ou o perfil do Linux) e, por chip, a maior temperatura durante a medida (`peak_temperature_c` do chip e `peak_cpu_temperature_c` da CPU): um chip perto do limite reduz o clock e mede menos.
@@ -186,7 +186,7 @@ A ferramenta também evidencia o peso do runtime no mesmo chip: uma RTX medida p
 ### Dúvidas rápidas sobre os números
 
 - **Por que o valor medido é menor que o declarado?** O declarado é pico teórico em catálogo/driver; o medido reflete carga densa real, limite térmico/elétrico da máquina e o caminho do runtime ativo.
-- **Por que `llm_14b_int4_tok_s` deu `null` em uma GPU de 8 GB?** Pesos int4 de 14B (~7,7 GB) mais 1 GB de folga mínima ultrapassam 8 GB — o modelo não caberia inteiro na VRAM com espaço para contexto.
+- **Por que uma GPU de 8 GB não traz `llm_14b_int4_tok_s`?** Pesos int4 de 14B (~7,7 GB) mais 1 GB de folga mínima ultrapassam 8 GB — o modelo não caberia inteiro na VRAM com espaço para contexto. A faixa dessa placa termina no maior que cabe: 1,5B, 3B e 7B. Cada chip traz só os campos da sua faixa; um tamanho ausente está fora dela.
 - **Por que apareceu `warning:` antes da tabela?** Em ambientes restritos (como sandboxes), o WMI ou os contadores PDH podem ser bloqueados pelo sistema; o comando avisa em `stderr` para que você saiba que o retrato está parcial, sem corromper o JSON.
 - **Posso comparar medidas feitas na bateria?** Evite: observe `power_source` na saída e ligue o notebook na tomada para comparações justas. Compare também `power_profile` (no Windows, "Equilibrado" × "Alto desempenho" muda o clock; o "modo de energia" do Windows 11, o controle deslizante sobre o plano, ainda não é lido) e as temperaturas de pico de cada chip (no Windows, a da CPU é a zona térmica ACPI mais quente, que pode não ser o próprio chip).
 
@@ -346,7 +346,7 @@ Siga na ordem; a instalação precisa de rede (PyPI), a ferramenta depois não u
 // hw-ai-probe run benchmark ai -o json (uma linha de devices, o machine e um item de tests)
 {"devices": [{"device": "gpu.0", "backend": "cuda", "declared_int8_tops": 98.8, "int8_tops": 86.8, "declared_fp16_tops": 49.4,
    "fp16_tops": 24.5, "declared_memory_bandwidth_gb_s": 256.0, "memory_bandwidth_gb_s": 241.9, "memory_mb": 8188, "score": 2234,
-   "llm_7b_int4_tok_s": 62.8, "llm_14b_int4_tok_s": null, "checked": true, ...}, ...],
+   "llm_1_5b_int4_tok_s": 293.2, "llm_3b_int4_tok_s": 146.6, "llm_7b_int4_tok_s": 62.8, "checked": true, ...}, ...],
  "machine": {"best_score": 2234, "best_device": "gpu.0", "total_score": 2943, "total_int8_tops": 99.43, "total_fp16_tops": 30.76,
    "declared_total_int8_tops": 132.92, "declared_total_fp16_tops": 65.35},
  "tests": [{"device": "cpu.0", "backend": "openvino", "test": "matmul 4096", "precision": "fp16", "runs_as": "fp32",
@@ -395,7 +395,7 @@ Um chip sem backend que mede fica só com a capacidade declarada (`get capabilit
 - **Declarada** (`get capability`): o que o chip promete, denso (sem esparsidade), pelo catálogo do runtime, pela conta do driver ou pela estimativa da CPU (núcleos eficientes contam metade; clock base).
 - **Medida** (`run benchmark ai`): em cada runtime do chip que sabe medir (hoje PyTorch com CUDA, OpenVINO e ONNX Runtime com DirectML); o chip fica com o runtime **todo conferido** de maior score. Computação = o melhor formato que conferiu, em `int8` e `fp16`; banda = matriz × vetor acima do dobro do maior cache, só nos tamanhos cuja medida cabe na RAM livre (senão o chip traz `problem` e `hint`). No CUDA, o `fp16` do chip é o da acumulação em fp32 (o padrão dos frameworks); o modo que acumula em fp16, que o declarado das placas de consumo supõe, aparece só em `tests`.
 - **Score do chip:** `1000 × ∛(computação/10 TOPS × banda/100 GB/s × memória/8 GB)`, com `computação` = média geométrica do `int8` e `fp16` conferidos; o eixo da memória é linear até 8 GB e ganha `+1` a cada dobra acima disso (8 GB = 1, 16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5).
-- **Tokens/s (`llm_<N>b_int4_tok_s`, só no `run benchmark ai`; o `get capability` não traz):** `melhor banda conferida ÷ (N × 0,5 byte × 1,1)` para `N` em `(3, 7, 14, 32, 70)`, exigindo `1 GB` livre na memória do chip (`null` = não cabe). Programas reais chegam a 60–85% desse teto.
+- **Tokens/s (`llm_<N>b_int4_tok_s`, só no `run benchmark ai`; o `get capability` não traz):** `melhor banda conferida ÷ (N × 0,5 byte × 1,1)`, exigindo `1 GB` livre na memória do chip. `N` vem da escada `(0.5, 1, 1.5, 3, 7, 14, 32, 70, 120, 235, 405, 671)`, e cada chip traz só a sua faixa de três: os maiores que cabem na sua memória, ou os três menores quando cabem menos (`null` = não cabe ou o chip não tem banda conferida); os outros campos não aparecem. No nome do campo, `0.5` vira `0_5` (`llm_0_5b_int4_tok_s`, `llm_1_5b_int4_tok_s`). Programas reais chegam a 60–85% desse teto.
 - **Máquina:** `best_score` é o que uma tarefa sozinha alcança; `total_score` soma por domínio de memória (cada placa dedicada conta à parte; CPU, GPU integrada e NPU dividem a RAM e entra o melhor deles). Compare chips sempre pelo medido.
 
 ### Erros e avisos
