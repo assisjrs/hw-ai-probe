@@ -169,6 +169,8 @@ def register(con, collect):
             raise Error(f'--{other[0].replace("_", "-")} does not apply to run benchmark {names[0]}',
                         f'run benchmark {names[0]} accepts: ' + ', '.join(f'--{o.replace("_", "-")}' for o in BENCHMARK_OPTIONS[names[0]]))
         if names[0] == 'ai': return _ai(names[1:], options)
+        if names[1:]:                                                  # only the AI benchmark measures chips: a device here is a mistake
+            raise Error(f'run benchmark {names[0]} takes no device: {names[1]}', 'to measure a chip: run benchmark ai <device>')
         size_mb = _size(options); target = _file(options)
         if names[0] == 'memory': r = benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
         else:

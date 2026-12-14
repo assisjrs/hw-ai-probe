@@ -199,3 +199,15 @@ def test_a_bad_seconds_says_what_was_given():
     for value, error in ((True, 'missing value for --seconds'), ('', 'missing value for --seconds'), ('-1', 'invalid --seconds: -1')):
         with pytest.raises(Error) as e: commands._seconds({'seconds': value}, 1)
         assert e.value.message == error and '--seconds 2' in e.value.hint
+
+
+def test_memory_and_disk_refuse_a_device_name(capsys, monkeypatch, tmp_path):
+    """run benchmark memory gpu.0 measured the RAM and dropped gpu.0 in silence (the reader thought it measured the GPU): only the AI
+    benchmark takes devices"""
+    from hw_ai_probe import benchmarks
+    monkeypatch.setattr(benchmarks, 'memory', lambda **k: pytest.fail('the memory benchmark must not start'))
+    monkeypatch.setattr(benchmarks, 'disk', lambda *a, **k: pytest.fail('the disk benchmark must not start'))
+    for argv in (('memory', 'gpu.0'), ('disk', 'sda', '--folder', str(tmp_path))):
+        exit_code, out, _ = run_cmd(capsys, 'run', 'benchmark', *argv, '-o', 'json')
+        e = json.loads(out)
+        assert exit_code == 2 and e['error'] == f'run benchmark {argv[0]} takes no device: {argv[1]}' and 'run benchmark ai' in e['hint']

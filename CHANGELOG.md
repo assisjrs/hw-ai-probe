@@ -12,6 +12,8 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **Device no `run benchmark memory` e `disk`:** `run benchmark memory gpu.0` media a RAM e descartava o `gpu.0` sem aviso. Só o
+  benchmark de IA mede chips; nos outros, um device é erro que aponta o `run benchmark ai <device>`.
 - **`--size-mb` e `--seconds` com valor errado:** `--size-mb -5` dizia `invalid --size-mb: True`, porque o `-5` era lido como outra
   opção (e descartado), e a opção sem valor dizia o mesmo `True`. Um número negativo passa a ser lido como valor, e a mensagem mostra
   o que foi digitado ou diz que o valor falta.
