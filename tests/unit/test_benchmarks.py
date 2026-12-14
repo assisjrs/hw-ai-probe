@@ -1,5 +1,5 @@
 """Quick memory and disk benchmarks, standard library only, always with an automatic check."""
-import hashlib, os
+import hashlib, os, time
 
 import pytest
 
@@ -85,6 +85,20 @@ def test_a_block_that_does_not_fit_in_the_free_memory_is_refused_before_allocati
     monkeypatch.undo()
     assert benchmarks.memory(size_mb=2, target_time_s=0.01, available_mb=lambda: 4000)['checked'] is True
     assert benchmarks.memory(size_mb=2, target_time_s=0.01, available_mb=lambda: None)['checked'] is True    # unknown: it tries
+
+
+def test_the_disk_write_time_does_not_count_the_hash(tmp_path, monkeypatch):
+    """the sha256 of the data was computed inside the timed write: on a slow CPU (360 MB/s of sha256) it halved the write speed of an
+    SSD. The hash is computed apart; here a hash that takes 0.1 s per block would cap the write near 40 MB/s if it were counted"""
+    import hashlib
+    real = hashlib.sha256
+    class Slow:
+        def __init__(self, *a): self.h = real(*a)
+        def update(self, data): time.sleep(0.1); self.h.update(data)
+        def hexdigest(self): return self.h.hexdigest()
+    monkeypatch.setattr(benchmarks.hashlib, 'sha256', Slow)
+    r = benchmarks.disk(str(tmp_path), size_mb=8)
+    assert r['checked'] is True and r['result']['write_mb_s'] > 100
 
 
 def test_memory_uses_the_requested_threads_and_returns_them_in_the_result():

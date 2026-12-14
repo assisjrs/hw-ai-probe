@@ -12,6 +12,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **Escrita do `run benchmark disk` subestimada:** o sha256 dos dados era calculado dentro do tempo da escrita, e numa CPU lenta
+  (360 MB/s de sha256) a escrita de um SSD SATA saía 188 MB/s em vez de ~395 MB/s. O hash passa a ser calculado fora do tempo
+  medido, como já era na leitura.
 - **`run benchmark memory` com bloco maior que a memória livre:** o bloco é alocado duas vezes (origem e destino), e no Linux um
   `--size-mb` maior que a RAM livre não era recusado (o sistema empresta memória que não tem) e levava a máquina ao swap. Agora o
   tamanho é conferido contra a memória livre antes de alocar, e o erro diz quanto cabe.

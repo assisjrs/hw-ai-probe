@@ -160,13 +160,14 @@ def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached
     t0 = time.perf_counter(); total = _file_size(size_mb); chunk = os.urandom(min(DISK_CHUNK, total))
     fd, filepath = tempfile.mkstemp(prefix='hw-ai-probe-bench-', suffix='.tmp', dir=folder)
     try:
-        h, remaining = hashlib.sha256(), total
+        parts = [chunk[:min(len(chunk), total - start)] for start in range(0, total, len(chunk))]   # what is written, in order
         t_start = time.perf_counter()
         with os.fdopen(fd, 'wb', buffering=0) as f:
-            while remaining > 0:
-                part = chunk[:remaining]; f.write(part); h.update(part); remaining -= len(part)
+            for part in parts: f.write(part)
             os.fsync(f.fileno())
-        write_s = time.perf_counter() - t_start
+        write_s = time.perf_counter() - t_start          # the write alone: the hash below would halve it on a slow CPU
+        h = hashlib.sha256()
+        for part in parts: h.update(part)
         mode, reason = 'unbuffered', None
         try:
             read_hash, read_s = uncached(filepath, DISK_CHUNK)
