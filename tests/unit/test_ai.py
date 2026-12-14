@@ -617,12 +617,18 @@ def test_cuda_int8_uses_matrix_b_in_column_order():
     assert A.is_contiguous() and B.stride() == (1, 16)                     # B (k x n) stored by columns
 
 
-def test_cuda_bandwidth_note_shows_a_small_l2_as_it_is():
+def test_cuda_bandwidth_check_shows_a_small_l2_as_it_is(monkeypatch):
     """the GeForce MX450 has a 512 KB L2: the check read 'sizes above twice the 0 MB L2' (rounded to whole MB), as if the card
-    had no cache. A cache under 1 MB keeps its fraction"""
-    pytest.importorskip('torch')
-    mod = _cuda_module('_measure_cuda_l2')
-    assert mod._mb_text(524288 / 2 ** 20) == '0.5 MB' and mod._mb_text(4.0) == '4 MB' and mod._mb_text(1.5) == '1.5 MB'
+    had no cache. A cache under 1 MB keeps its fraction, and the notes stay apart from it ('L2); matrix...', not 'L2);matrix')"""
+    import types
+    ns = types.SimpleNamespace
+    torch = {'cuda': ns(get_device_properties=lambda card: ns(L2_cache_size=524288), empty_cache=lambda: None), 'nn': ns(functional=ns())}
+    mod = _measure_script(monkeypatch, '_measure_cuda.py', {'torch': torch, 'torch.nn': torch['nn'], 'torch.nn.functional': ns()})
+    monkeypatch.setattr(mod, '_out_of_time', lambda label, notes: notes.append(f'{label}: left out') or True)
+    out = {'tests': [], 'checked': {}, 'check': []}
+    mod._bandwidth('cuda:0', None, 0.01, (512,), out, 0)
+    assert out['check'] == ['bandwidth best: none (sizes above twice the 0.5 MB L2); matrix x vector 512 MB: left out']
+    assert mod._mb_text(4.0) == '4 MB' and mod._mb_text(1.5) == '1.5 MB'
 
 
 def test_cuda_fp16_also_measures_fp16_accumulation():

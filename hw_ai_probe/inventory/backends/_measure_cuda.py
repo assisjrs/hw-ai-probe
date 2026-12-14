@@ -247,7 +247,7 @@ def _bandwidth(d, g, seconds, sizes, out, card):
             W = v = y = None; torch.cuda.empty_cache()
     out['checked']['bandwidth'] = best is not None
     if best: out['memory_bandwidth_gb_s'] = best[0]
-    out['check'].append(f'bandwidth best: {best[1] if best else "none"} (sizes above twice the {_mb_text(l2_mb)} L2);' + '; '.join(notes))
+    out['check'].append(f'bandwidth best: {best[1] if best else "none"} (sizes above twice the {_mb_text(l2_mb)} L2); ' +'; '.join(notes))
 
 
 def main(i, seconds, sizes=(128, 256, 512), budget_s=None):
