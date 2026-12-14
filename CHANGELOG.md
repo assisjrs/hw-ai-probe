@@ -193,6 +193,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - **`describe device` e `logs run` com mais de um nome:** `describe device gpu.0 gpu.1` mostrava só o `gpu.0` e descartava o
   `gpu.1` sem aviso (código 0), e `logs run a b` fazia o mesmo com as execuções. Um segundo nome passa a ser erro, com a dica de
   como ver vários (`get devices <ids> -o wide`, `get runs <runs> --log ...`).
+- **`set backend-python` com palavras a mais:** um caminho com espaço e sem aspas (`C:\Program Files\...`) chega ao comando em duas
+  palavras, e o erro dizia `missing backend or python`, embora os dois estivessem lá. Palavras a mais têm o seu próprio erro, e a
+  dica pede aspas no caminho.
 
 ### Testado neste hardware
 VM Linux x86-64 de nuvem: Xeon Family 6 Model 173 (4 vCPUs, AMX int8/bf16, AVX-512 com FP16, VNNI), 504 MB de L3 do

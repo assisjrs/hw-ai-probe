@@ -386,6 +386,10 @@ def register_config(con):
         plugins = {n: m for n, m in backends.discover() if getattr(m, 'MODULE', None)}
         modules = {n: m.MODULE for n, m in plugins.items()}
         with_module = ', '.join(sorted(modules))
+        if len(names) > 2:                                              # most often a path with a space, without quotes
+            raise Error(f'set backend-python takes a backend and a python, got {len(names)} words: {" ".join(names)}',
+                        'put quotes around a python path that has spaces: '
+                        f'{con.name} set backend-python <backend> "C:\\Program Files\\...\\python.exe"')
         if len(names) != 2: raise Error('missing backend or python', f'usage: {con.name} set backend-python <backend> <python>  (backends: {with_module})')
         if names[0] not in modules: raise Error(f'unknown backend: {names[0]}', f'use one of: {with_module}')
         names = [names[0], _path(names[1])]

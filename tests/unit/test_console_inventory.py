@@ -106,6 +106,15 @@ def test_set_backend_python_validates_what_it_receives(capsys, tmp_path, monkeyp
     assert exit_code == 2 and 'folder not found' in err
 
 
+def test_set_backend_python_with_too_many_words_says_so_and_asks_for_quotes(capsys, tmp_path, monkeypatch):
+    """a python path with a space and no quotes (C:\\Program Files\\...) reaches the command as two words: it answered 'missing
+    backend or python', though both were there. Too many words is its own error, and the hint asks to quote the path"""
+    monkeypatch.setenv('HW_AI_PROBE_CONFIG', str(tmp_path / 'config.json'))
+    exit_code, _, err = run_cmd(capsys, 'set', 'backend-python', 'openvino', 'C:\\Program', 'Files\\env\\python.exe')
+    assert exit_code == 2 and 'missing' not in err
+    assert 'set backend-python takes a backend and a python, got 3 words' in err and 'quotes' in err
+
+
 def test_the_config_shows_the_user_folder_as_a_tilde(capsys, monkeypatch):
     home_dir = os.path.expanduser('~'); monkeypatch.setenv('HW_AI_PROBE_CONFIG', os.path.join(home_dir, '.hw-ai-probe-test-nonexistent', 'config.json'))
     exit_code, out, _ = run_cmd(capsys, 'get', 'config', '-o', 'json')
