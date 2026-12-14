@@ -263,12 +263,17 @@ def integrate(devs, findings):
 
 
 def give_hints(devs, plugins):
-    """an accelerator (gpu, npu) with no backend gets the hint of what to install, from the first plugin that knows (the vendor lives in the plugin)"""
+    """an accelerator (gpu, npu) with no backend gets the hint of what to install, from the first plugin that knows (the vendor lives in the plugin).
+    When that runtime already answered for another device, it is installed: the hint says it does not list this one instead"""
+    answered = {b['name'] for x in devs for b in x['backends']}
     for d in devs:
         if d['type'] not in ('gpu', 'npu') or d['backends'] or d['hint']: continue
-        for _, mod in plugins:
+        for name, mod in plugins:
             try: h = mod.hint(d) if hasattr(mod, 'hint') else None
             except Exception: h = None                              # noqa: BLE001 — a plugin that breaks does not break the inventory
+            if h and name in answered:
+                h = (f'{name} is installed but does not list this device (it may not support this generation): '
+                     'update its driver, or use another runtime that supports it')
             if h: d['hint'] = h; break
 
 
