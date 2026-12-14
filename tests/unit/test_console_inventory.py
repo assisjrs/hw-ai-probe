@@ -221,3 +221,27 @@ def test_explain_benchmark_describes_the_shared_fields_for_every_benchmark(capsy
     assert exit_code == 0 and all(w in f['device'] for w in ('memory', 'disk', 'cpu.0'))
     assert 'ai' in f['checked'] and 'automatic check' in f['checked'] and 'errors' in f['check']
     assert all(w in f['note'] for w in ('cache', 'held in memory'))
+
+
+def test_paths_take_the_home_tilde_and_are_kept_absolute(capsys, monkeypatch, tmp_path):
+    """the tool shows paths with ~, but --folder '~/x' answered 'folder not found' (only the shell expands ~, and not inside quotes);
+    a relative folder came out as '.', and set backend-python saved a relative python that only worked from that folder. Every path
+    option takes ~ and is used and saved as an absolute path"""
+    from hw_ai_probe import benchmarks
+    from hw_ai_probe.inventory import common
+    monkeypatch.setenv('HOME', str(tmp_path)); monkeypatch.setenv('USERPROFILE', str(tmp_path))
+    monkeypatch.setenv('HW_AI_PROBE_CONFIG', str(tmp_path / 'config.json')); monkeypatch.chdir(tmp_path)
+    (tmp_path / 'd').mkdir(); (tmp_path / 'envs').mkdir(); (tmp_path / 'py').write_text('')
+    exit_code, out, _ = run_cmd(capsys, 'run', 'benchmark', 'disk', '--folder', '~/d', '--size-mb', '1', '-o', 'json')
+    assert exit_code == 0 and json.loads(out)['folder'] == os.path.join('~', 'd')
+    exit_code, out, _ = run_cmd(capsys, 'run', 'benchmark', 'disk', '--folder', 'd', '--size-mb', '1', '-o', 'json')
+    assert exit_code == 0 and json.loads(out)['folder'] == os.path.join('~', 'd')
+    monkeypatch.setattr(benchmarks, 'memory', lambda **k: {'benchmark': 'memory'})
+    assert run_cmd(capsys, 'run', 'benchmark', 'memory', '--file', '~/out/m.json')[0] == 0 and (tmp_path / 'out' / 'm.json').exists()
+    monkeypatch.setattr(common, 'python_has_module', lambda python, module: True)
+    assert run_cmd(capsys, 'set', 'backend-python', 'openvino', 'py')[0] == 0
+    assert run_cmd(capsys, 'set', 'python-search', '~/envs')[0] == 0
+    saved = json.loads((tmp_path / 'config.json').read_text(encoding='utf-8'))
+    assert saved['backend_python']['openvino'] == str(tmp_path / 'py') and saved['python_search'] == [str(tmp_path / 'envs')]
+    (tmp_path / 'runs.jsonl').write_text('')
+    assert run_cmd(capsys, 'get', 'runs', '--log', '~/runs.jsonl')[0] == 0

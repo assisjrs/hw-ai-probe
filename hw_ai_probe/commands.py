@@ -175,7 +175,7 @@ def register(con, collect):
         size_mb = _size(options); target = _file(options)
         if names[0] == 'memory': r = benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
         else:
-            folder = options.get('folder'); folder = None if folder is True else folder
+            folder = options.get('folder'); folder = None if folder in (True, '') else _path(folder)
             r = benchmarks.disk(folder, **({'size_mb': size_mb} if size_mb else {}))
         if target: _write_json(target, r)
         return r
@@ -191,11 +191,17 @@ def read_skill():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'agent_skill.md'), encoding='utf-8') as f: return f.read()
 
 
+def _path(v):
+    """a path given on the command line, as the program uses and saves it: ~ expanded (the tool shows the user folder as ~, and
+    the shell does not expand it inside quotes) and absolute (a saved relative path would only work from that folder)"""
+    return os.path.abspath(os.path.expanduser(str(v)))
+
+
 def _file(options):
     """the --file path (None without the option); --file without a path is an error (it is not silently ignored)"""
     target = options.get('file')
     if target is True: raise Error('missing file after --file', 'use --file <file.json>')
-    return target
+    return _path(target) if target else target
 
 
 def _write_file(target, text):
@@ -253,9 +259,9 @@ def _log(options, must_exist=True):
     """the --log path; it must exist unless the command waits for it (logs run --follow)"""
     v = options.get('log')
     if not v or v is True: raise Error('missing --log', 'point to the JSONL log of the runs: --log <file.jsonl> (the program that uses the library knows where its own is)')
-    if must_exist and not os.path.isfile(str(v)):
+    if must_exist and not os.path.isfile(_path(v)):
         raise Error(f'log not found: {v}', 'check the path given to --log: the log is the file the runs write (sentinel.Run or watch_process)')
-    return str(v)
+    return _path(v)
 
 
 def register_usage(con, collect=None):
@@ -319,6 +325,7 @@ def register_config(con):
         with_module = ', '.join(sorted(modules))
         if len(names) != 2: raise Error('missing backend or python', f'usage: {con.name} set backend-python <backend> <python>  (backends: {with_module})')
         if names[0] not in modules: raise Error(f'unknown backend: {names[0]}', f'use one of: {with_module}')
+        names = [names[0], _path(names[1])]
         if not os.path.isfile(names[1]): raise Error(f'python not found: {names[1]}', 'give the full path of python(.exe) inside the environment')
         if not common.python_has_module(names[1], modules[names[0]]):
             raise Error(f'{modules[names[0]]} is not installed in that python', getattr(plugins[names[0]], 'MEASURE_HINT', None) or
@@ -330,6 +337,7 @@ def register_config(con):
                  '[--add: keep the ones already there]', fields=CONFIG_FIELDS, options=('add',))
     def _python_search(names, options, rest):
         if not names: raise Error('missing folder', f'usage: {con.name} set python-search <folder> [folder...]')
+        names = [_path(n) for n in names]
         missing = [n for n in names if not os.path.isdir(n)]
         if missing: raise Error(f'folder not found: {missing[0]}', 'give folders that hold Python environments (each with Scripts/python.exe or bin/python)')
         d = common.read_config()                              # --add: adds to the ones already there, without repeating
