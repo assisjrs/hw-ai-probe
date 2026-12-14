@@ -2,7 +2,7 @@
 
 Instructions for any AI agent (or person) changing this repository. They record the project's rules for engineering,
 architecture and product. When a rule here conflicts with a habit of yours, the rule wins; when something is not covered, ask
-the project owner instead of guessing. README.md (in Portuguese; part 1 for people, part 2 for AI agents) describes the library and
+the project owner instead of guessing. README.md (part 1 is for people, part 2 for AI agents) describes the library and
 how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent loads to use it (inside the Claude Code plugin; a copy of hw_ai_probe/agent_skill.md, which ships in the package); this file describes how to change it.
 
 ## Non-negotiables
@@ -18,11 +18,12 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   - *Comments and docstrings* explain the code: what it does, its contract (inputs, outputs, units, when it returns None) and
     the non-obvious technical why. A test docstring says the behavior it protects and the defect it catches. When the why is a
     decision with context and alternatives, write a short pointer (`ADR-0007`) instead of the story.
-  - *ADRs* (`docs/adr/`, Portuguese) record each architectural decision: date, context, decision, alternatives, consequences,
+  - *ADRs* (`docs/adr/`) record each architectural decision: date, context, decision, alternatives, consequences,
     measured evidence and where it lives in the code. A new decision is a new ADR from `0000-modelo.md`, added to the index; an
     accepted ADR is not rewritten: a change is a new ADR that supersedes it ("Substituído por ADR-NNNN").
-  - *CHANGELOG.md* (Portuguese, Keep a Changelog format) lists what changed for whoever uses the library, per version:
-    Adicionado, Mudado, Corrigido, Removido. Add the entry under "Não lançado" in the same change.
+  - *CHANGELOG.md* (Keep a Changelog format) lists what changed for whoever uses the library, per version:
+    Adicionado, Mudado, Corrigido, Removido. Add the entry under "Não lançado" in the same change. Keep the text concise,
+    focused on the user of the library, with only the detail that matters to them.
   - *Commit messages* describe the change technically. The `Co-Authored-By` trailer is allowed (tool attribution,
     not conversation).
   - None of them exposes conversations (with people, assistants or tools: who asked, who reviewed, quotes) or personal data,
@@ -31,12 +32,12 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   - Example. Good: `# several sizes above twice the cache; the best one counts (ADR-0007)`. Not allowed: a comment saying who
     asked for it, quoting a chat, or crediting a review.
   - *ADR numbering:* the next free number, never reused; `0000` is the template. *CHANGELOG scope:* what a user of the library
-    notices (features, behaviour, output fields, fixes, removals); tests, CI and internal refactors stay out. *Release:* rename
+    notices (features, behaviour, output fields, fixes, removals); tests, CI and internal refactors stay out, and the hardware
+    something was tested on goes to `docs/reference-machines/`, not to the CHANGELOG. *Release:* rename
     "Não lançado" to `[X.Y.Z] - AAAA-MM-DD`, open a new empty "Não lançado", and publish a GitHub Release whose tag is
     `vX.Y.Z` (a pre-release with `vX.Y.ZrcN` is a TestPyPI rehearsal) and whose notes are that CHANGELOG section. The version comes
     from the tag: `.github/workflows/publish.yml` writes it into `VERSION` before building, so nobody edits the number by hand.
-    It publishes only when the repository variable `PUBLISH_PYPI` is `true` (off until the repository is public) and the suite
-    passes.
+    It publishes only when the repository variable `PUBLISH_PYPI` is `true` and the suite passes.
   - `tests/guards/test_adrs.py` checks only what something else relies on (unique numbers, title, status, date, index,
     references); the sections follow `0000-modelo.md`. The content rules above (no conversation, no personal data) have no
     test: the agent checks them before each commit (see Privacy and safety).
@@ -44,10 +45,12 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
 ## Product: what this library is (and is not)
 - It **measures, it does not decide.** It answers "what hardware is this machine and how does it perform": devices, backends,
   memory, disks, instruction sets, live usage, quick memory/disk benchmarks and run watchdogs. Deciding where and when to run
-  something is the job of the scheduler that uses this library. Never add scheduling policy, chip preferences or "best device"
-  logic here.
-- It **knows nothing about AI tasks or models.** AI benchmarks (models running on each chip with checked answers), the model ×
-  device matrix and the calibration of chip order live in the scheduler. Do not add task names, model names or model weights here.
+  something is the job of whoever uses this library (a scheduler, for example). Never add scheduling policy, chip preferences
+  or logic that picks the device here. It may say which chip or runtime measures best (e.g. `best_score`), but it does not
+  choose where to run.
+- It **does not deal with AI tasks or models.** AI benchmarks with models (models running on each chip with checked answers),
+  the model × device matrix and the calibration of chip order live in the scheduler. Do not add task names, model names or
+  model weights here; generic sizes (7B, int4) are fine.
   What it does measure for AI is synthetic and model-free: the declared and measured TOPS (matrix multiplication in int8 and
   fp16), the memory bandwidth (matrix × vector) and the AI score of each chip and of the machine (`hw_ai_probe/ai.py`; each
   runtime's measurement lives in its plugin, `_measure_<backend>.py`, run in that runtime's Python with `-I`).
@@ -55,22 +58,29 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   (`cpu.0`, `gpu.0`, `npu.0`); among GPUs, `gpu.0` has the most dedicated memory. A device the library does not recognise is
   never dropped: it is listed with `identified: false` and the raw system data. Identity comes from the operating system;
   backends (cuda, openvino, directml, vulkan, rocm, metal) are plugins that only add to `backends` and `hint`.
+  Brand words may appear in the plugins (`inventory/backends/`), where a piece of information or a check can only be identified
+  by the brand, and in comments and docstrings anywhere; nowhere else in the code (`tests/guards/test_core_without_brand.py`
+  checks it).
 - **Stable output for machines.** `-o json`, the files the library writes and the dicts of its Python API are a contract,
   written in `hw_ai_probe/contract.json` (schema ids: `hw-ai-probe/inventory/v3`, `hw-ai-probe/measurements/v2`). A breaking
   change gets a new version and a migration of existing files — no compatibility shims kept in the code.
 - **Users:** the scheduler (as a Python library and through the console) and other AIs (through `api-resources -o json` and
-  `explain <resource>`). Error messages must tell the reader what to do next.
+  `explain <resource>`). Error messages must tell the reader what to do next. Output that is not an error may carry a `hint`
+  too, to help whoever called the command.
 
 ## Architecture
-- **Stateless.** The caller says where to write (`--file`, `--path`, `--log`); the library keeps nothing between runs, except the
-  user's own configuration in `~/.hw-ai-probe/config.json` (or `HW_AI_PROBE_CONFIG`).
+- **Stateless, and it writes only where it is told to.** The caller says where to write (`--file`, `--folder`, `--log`); without
+  it, commands only show. The library keeps nothing between runs, except the user's own configuration in
+  `~/.hw-ai-probe/config.json` (or `HW_AI_PROBE_CONFIG`), which only `set backend-python` and `set python-search` write.
 - **Core = Python standard library only** (Python ≥ 3.10). Anything else is optional and discovered at run time: a plugin whose
   tool or module is missing simply does not report, without errors. A backend living in another Python environment is reached
   through the configuration (`backend_python`, `python_search`), never by importing it here.
 - **One responsibility per module** (SOLID): `inventory/` collects devices (one collector per OS, one plugin per backend),
-  `benchmarks.py` measures memory and disk, `usage.py`/`gpu_usage.py` read live usage, `sentinel.py` watches runs, `measurements.py`
-  reads and writes the measurements file, `console.py` is the generic console, `commands.py` registers the commands. Put new
-  code where its responsibility already lives; do not duplicate a reading that another module already does.
+  `benchmarks.py` measures memory and disk, `ai.py` measures the AI capability and computes the score, `usage.py`/`gpu_usage.py`
+  read live usage, `power.py` reads the power source and profile, `processes.py` reads the system processes, `sentinel.py`
+  watches runs, `measurements.py` reads and writes the measurements file, `contract.py` validates the outputs against
+  `contract.json`, `console.py` is the generic console, `commands.py` registers the commands. Put new code where
+  its responsibility already lives; do not duplicate a reading that another module already does.
 - **Data in files, named rulers in code.** Thresholds and limits are named constants (e.g. `PROBE_TIMEOUT_S`,
   `RECENT_HEARTBEAT_S`), not magic numbers. Avoid module-level mutable globals; keep caches in an instance or a function.
 - **When two options are about equal, pick the simpler one** to maintain.
@@ -94,19 +104,22 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   changes go together into the next version (an unreleased version's fingerprint may still be updated).
 - **TDD, always.** Write the test first, run it alone and see it fail for the right reason (it must catch the known defect),
   then write the code and see it pass. Every test you add must actually run — a test that cannot fail is a defect.
-- **Tests live in three folders:** `tests/guards/` (guardrails: the package, no network, the output contract, no brand words in
-  the core code, ADR links, the CI and publishing triggers, W^X of the cpuid page; they run first), `tests/unit/` (fake
-  system data; most tests go here) and `tests/integration/` (the real machine; check format and self-checks only). A new test
-  goes to the folder of its kind.
+- **Tests live in three folders:** `tests/guards/` (guardrails, they run first; what each one protects is in the docstring of
+  its file), `tests/unit/` (fake system data; most tests go here) and `tests/integration/` (the real machine; check format and
+  self-checks only). A new test goes to the folder of its kind.
   A guard protects a promise that a machine can decide, that an innocent change elsewhere can break, and that nothing else
   catches (a behaviour test, the build, a CI job). A test that copies the text of a doc, the YAML or `pyproject.toml` is not a
   guard: wording and headings are reviewed, not tested.
+- **One branch per change, a PR to `main`.** Never commit straight to `main`: create a branch from the updated `main`, with the
+  kind and a short name in English (`fix/…`, `feat/…`, `docs/…`; `release/X.Y.Z` for a release). The change reaches `main`
+  through a PR, with CI passing (it runs on every push and every PR). Pushing, opening the PR and merging are decisions of the
+  project owner (see Privacy and safety).
 - **Never commit without reading the test results.** Run the whole suite (`python -m pytest tests -q`) before each commit and
   read the outcome; do not chain a commit after tests blindly.
 - **Every benchmark self-checks.** A result always carries `checked` and `check` (e.g. the sha256 of what was copied or read
   back). There is no "unchecked" measurement: if a result cannot be verified automatically, design a check before shipping it.
-- **Dates in UTC, format `YYYY-mm-ddTHH:MMZ`** everywhere (measurements, configuration, inventory). The one documented
-  exception is the run log (`ts`, `started`): ISO 8601 UTC with seconds.
+- **Dates in UTC, format `YYYY-mm-ddTHH:MMZ`** in every date the library writes (today, the measurements file: `measured_at`,
+  `updated_at`). The one documented exception is the run log (`event_at`, `started_at`): ISO 8601 UTC with seconds.
 - **Language.** The code is in English: module, function, class and variable names, comments, docstrings, and everything a
   user or a machine sees (commands, help, errors, hints, JSON keys and values, package metadata). The project is moving to
   English as its first language, gradually: new documents for people are written in English (`docs/reference-machines/`); the
@@ -127,9 +140,7 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
 - **Shape:** `hw-ai-probe <verb> <resource> [name...] [--option value | --flag] [-o table|wide|json] [--no-headers]`.
   `--option=value` is the same as `--option value`, for every option, `-o`/`--output` included (`--output=json`).
   Verbs are plain English actions (`get`, `describe`, `scan`, `run`, `set`, `logs`); resources are nouns, plural for lists
-  (`get devices`) and singular for one item (`describe device gpu.0`). The console passes what comes after `--` untouched only
-  to a command registered with `takes_command=True`; every other command refuses it (exit 2), and the usage line shows
-  `[-- command...]` only when some command takes one. No hw-ai-probe command takes one today.
+  (`get devices`) and singular for one item (`describe device gpu.0`).
 - **Always present:** `api-resources` (every verb and resource, `-o json` for an AI), `explain <resource>` (what each field
   means), `completion powershell|bash` (Tab completion), `version` and `help`.
 - **A command is a function** `f(names, options, rest)` registered with `@console.command(verb, resource, help_text, aliases=(...),
@@ -143,11 +154,11 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
 - **Errors:** raise `Error(message, hint)`: stderr gets `error: …` and `hint: …` (what to do next), exit code 2; with `-o json`
   the output is `{"error": "...", "hint": "..."}`. An unexpected failure exits with code 1 and the exception type. Messages,
   hints and unexpected-error text are sanitized (no home folder, user or host names).
-- **Language:** commands, help, field descriptions, errors, hints, JSON and the Python names are English.
 - **Field names (the same in every command and every tool):** the same information has the same name wherever it appears,
   so a reader knows two outputs talk about the same thing. English `snake_case`, and:
-  - a measure ends with its unit: `_mb`, `_gb`, `_mhz`, `_c`, `_pct`, `_s`, `_gb_s`, `_mb_s` (`memory_mb` is a memory size in
-    every output: a device's, a usage row's, a RAM module's); the pair `value` + `unit` only where the unit varies (measurements);
+  - a measure ends with its unit: `_mb`, `_gb`, `_mhz`, `_c`, `_pct`, `_s`, `_gb_s`, `_mb_s`, `_tops`, `_ms`, `_tok_s` (the
+    list that counts is `units` in `contract.json`; `memory_mb` is a memory size in every output: a device's, a usage row's, a
+    RAM module's); the pair `value` + `unit` only where the unit varies (measurements);
   - a count ends with `_count` (`device_count`, `run_count`, `thread_count`); an index is `index`;
   - a point in time ends with `_at` and is ISO 8601 UTC ending in `Z` (`started_at`, `event_at`, `measured_at`);
   - a reference to a device is `device` (`gpu.0`); inside the inventory the device's own id is `id`;
@@ -157,7 +168,6 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
   hw-ai-probe keeps these rules in `hw_ai_probe/contract.json` (every field, type and nullability), checked by
   `tests/guards/test_contract.py`; a change of a field bumps the contract version and migrates stored files.
 - **Paths in output** show the home folder as `~`.
-- **Options are explicit:** nothing writes a file unless told where (`--file`, `--folder`, `--log`); without it, commands only show.
 
 ## Working environment
 - Run the tests from the repository root: `python -m pytest tests -q -p no:cacheprovider` (the guards in `tests/guards/` run
@@ -191,7 +201,8 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
   using cloud services, and matters of taste. Everything else that is proven by tests can go ahead, with a report.
 
 ## Workflow checklist for a change
-1. Read README.md, this file and the module you will touch.
+1. Create the branch of the change from the updated `main`; read this file, the module you will touch and, in README.md, the
+   part that describes what will change.
 2. Write the failing test; run it alone; see it fail.
 3. Write the code; run the test; run the whole suite.
 4. Update README.md (both parts) and the skill if behaviour or commands changed (`explain` text too): edit
