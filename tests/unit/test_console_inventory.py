@@ -257,3 +257,11 @@ def test_the_benchmark_help_names_the_options_of_each_benchmark(capsys):
     for name, options in commands.BENCHMARK_OPTIONS.items():
         for o in options:
             assert f'--{o.replace("_", "-")}' in (parts[name] if o != 'file' else text), (name, o)
+
+
+def test_file_with_an_empty_path_is_an_error(capsys, monkeypatch):
+    """--file= (an empty path) was ignored in silence: the result was not written and nothing said so"""
+    from hw_ai_probe import benchmarks
+    monkeypatch.setattr(benchmarks, 'memory', lambda **k: {'benchmark': 'memory'})
+    exit_code, out, _ = run_cmd(capsys, 'run', 'benchmark', 'memory', '--file=', '-o', 'json')
+    assert exit_code == 2 and json.loads(out)['error'] == 'missing file after --file'

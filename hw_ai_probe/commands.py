@@ -200,7 +200,7 @@ def _path(v):
 def _file(options):
     """the --file path (None without the option); --file without a path is an error (it is not silently ignored)"""
     target = options.get('file')
-    if target is True: raise Error('missing file after --file', 'use --file <file.json>')
+    if target is True or target == '': raise Error('missing file after --file', 'use --file <file.json>')
     return _path(target) if target else target
 
 
@@ -234,7 +234,7 @@ def _seconds(options, default):
     if v is True or v == '': raise Error('missing value for --seconds', 'use a positive number of seconds per test, e.g. --seconds 2')
     try: s = float(v)
     except (TypeError, ValueError): s = 0
-    if v is True or s <= 0: raise Error(f'invalid --seconds: {v}', 'use a positive number of seconds per test, e.g. --seconds 2')
+    if s <= 0: raise Error(f'invalid --seconds: {v}', 'use a positive number of seconds per test, e.g. --seconds 2')
     return s
 
 

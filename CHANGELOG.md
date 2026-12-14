@@ -12,6 +12,11 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **Revisão dos benchmarks de memória e disco:** o bloco padrão do `memory` passa a ter teto de 1024 MB (numa CPU de cache enorme ia a
+  4 GB, alocado duas vezes); a nota de bloco pequeno não pede mais um tamanho que a RAM livre recusaria, e com quase nenhuma RAM
+  livre a medida não começa (antes copiava um bloco de 0 MB e dizia 0 GB/s conferido). No `disk`, uma montagem sobre outra no mesmo
+  ponto passa a valer a de cima, e os escapes octais do `/proc/mounts` são lidos. `--file=` vazio deixa de ser ignorado. A decisão
+  do tamanho do bloco fica no ADR-0015.
 - **Ajuda do `run benchmark`:** citava o `--size-mb` só para o `disk`, embora o `memory` também o aceite. A ajuda lista as opções
   de cada benchmark, e um teste a confere contra a tabela de opções aceitas.
 - **Caminhos com `~` e relativos:** a ferramenta mostra a pasta pessoal como `~`, mas `--folder '~/x'` dava `folder not found` (só o

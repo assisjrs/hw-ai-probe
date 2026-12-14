@@ -1,5 +1,5 @@
 """Quick memory and disk benchmarks, standard library only, always with an automatic check."""
-import hashlib, os, time
+import hashlib, os, sys, time
 
 import pytest
 
@@ -23,8 +23,8 @@ def test_memory_catches_a_copy_that_did_not_happen():
 
 
 def test_memory_out_of_memory_becomes_an_error_with_a_hint(monkeypatch):
-    with pytest.raises(Error) as e: benchmarks.memory(size_mb=10 ** 9)
-    assert '--size-mb' in e.value.hint
+    with pytest.raises(Error) as e: benchmarks.memory(size_mb=10 ** 9, available_mb=lambda: None)     # free memory unknown: the allocation fails
+    assert e.value.message.startswith('not enough memory') and '--size-mb' in e.value.hint
 
 
 def test_disk_writes_reads_checks_and_deletes(tmp_path):
@@ -59,6 +59,7 @@ def test_disk_in_a_folder_it_cannot_write_is_an_error_not_a_crash(tmp_path, monk
     assert e.value.message.startswith('not a folder: ') and e.value.message.endswith('plain.txt')
 
 
+@pytest.mark.skipif(sys.platform == 'win32', reason='a mount table (/proc/mounts) exists only on Linux')
 def test_disk_in_a_folder_held_in_memory_says_it_measured_the_ram(tmp_path):
     """/tmp on tmpfs gave reads of 2.8 GB/s with the note 'it reflects the disk itself': there is no disk there. A folder on a
     filesystem held in memory (tmpfs, ramfs) gets a note that says so; the mount that holds the folder is the longest one above it"""
@@ -70,6 +71,15 @@ def test_disk_in_a_folder_held_in_memory_says_it_measured_the_ram(tmp_path):
     r = benchmarks.disk(str(tmp_path / 'disk x'), size_mb=1, mounts=lambda: mounts)
     assert 'RAM' not in r['note']
     assert 'RAM' not in benchmarks.disk(str(tmp_path), size_mb=1, mounts=lambda: None)['note']     # no mount table: nothing to say
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='a mount table (/proc/mounts) exists only on Linux')
+def test_the_last_mount_on_a_point_is_the_one_that_holds_the_folder():
+    """two mounts on the same point: the later one in /proc/mounts covers the earlier (a tmpfs over a disk, or a disk over a tmpfs);
+    escaped characters in a mount point (\\040 space, \\011 tab, \\134 backslash) are decoded"""
+    assert benchmarks._filesystem_of('/data/x', '/dev/sda1 / ext4 rw 0 0\n/dev/sdb1 /data ext4 rw 0 0\ntmpfs /data tmpfs rw 0 0\n') == 'tmpfs'
+    assert benchmarks._filesystem_of('/data/x', '/dev/sda1 / ext4 rw 0 0\ntmpfs /data tmpfs rw 0 0\n/dev/sdb1 /data ext4 rw 0 0\n') == 'ext4'
+    assert benchmarks._filesystem_of('/m n\tb\\c/x', '/dev/sda1 / ext4 rw 0 0\ntmpfs /m\\040n\\011b\\134c tmpfs rw 0 0\n') == 'tmpfs'
 
 
 def test_disk_does_not_show_the_user_folder(tmp_path):
@@ -115,16 +125,17 @@ def test_a_block_that_does_not_fit_in_the_free_memory_is_refused_before_allocati
 
 def test_the_disk_write_time_does_not_count_the_hash(tmp_path, monkeypatch):
     """the sha256 of the data was computed inside the timed write: on a slow CPU (360 MB/s of sha256) it halved the write speed of an
-    SSD. The hash is computed apart; here a hash that takes 0.1 s per block would cap the write near 40 MB/s if it were counted"""
+    SSD. The hash is computed apart; here a hash that takes 1 s per block would make the 4 MB write take over 1 s if it were counted
+    (any disk writes 4 MB with fsync well under that)"""
     import hashlib
     real = hashlib.sha256
     class Slow:
         def __init__(self, *a): self.h = real(*a)
-        def update(self, data): time.sleep(0.1); self.h.update(data)
+        def update(self, data): time.sleep(1.0); self.h.update(data)
         def hexdigest(self): return self.h.hexdigest()
     monkeypatch.setattr(benchmarks.hashlib, 'sha256', Slow)
-    r = benchmarks.disk(str(tmp_path), size_mb=8)
-    assert r['checked'] is True and r['result']['write_mb_s'] > 100
+    r = benchmarks.disk(str(tmp_path), size_mb=4, mounts=lambda: None)
+    assert r['checked'] is True and r['result']['file_mb'] * benchmarks.MB / 1e6 / r['result']['write_mb_s'] < 1.0
 
 
 def test_the_ram_block_follows_the_cpu_cache_of_the_machine():
@@ -137,8 +148,10 @@ def test_the_ram_block_follows_the_cpu_cache_of_the_machine():
     assert benchmarks.ram_block(None, cache_mb=96, available_mb=1000) == (int(1000 * share / 2), 96 * f)  # but fits the free memory
     assert benchmarks.ram_block(16, cache_mb=4, available_mb=None) == (16, 4 * f)                       # the caller's block is kept
     assert benchmarks.ram_block(None, cache_mb=None, available_mb=None) == (benchmarks.DEFAULT_BLOCK_MB, benchmarks.RAM_BLOCK_MB)
+    assert benchmarks.ram_block(None, cache_mb=504, available_mb=None) == (benchmarks.MAX_DEFAULT_BLOCK_MB, 504 * f)   # quick: a ceiling
     small = benchmarks.memory(size_mb=2, target_time_s=0.01, available_mb=lambda: None, cache_mb=lambda: 4)
-    assert f'under {4 * f} MB' in small['note'] and 'not the RAM' in small['note'] and '4 MB' in small['note']
+    assert f'under the {4 * f} MB' in small['note'] and 'CPU cache' in small['note'] and '4 MB' in small['note']
+    assert f'--size-mb {4 * f} or more' in small['note']
     assert 'note' not in benchmarks.memory(size_mb=4 * f, target_time_s=0.01, available_mb=lambda: None, cache_mb=lambda: 4)
 
 
@@ -199,3 +212,16 @@ def test_disk_in_plain_mode_still_catches_a_read_differing_from_the_write(tmp_pa
     def refuses(filepath, block): raise OSError('no')
     r = benchmarks.disk(str(tmp_path), size_mb=1, uncached=refuses, reader=lambda filepath, block: hashlib.sha256(b'something else').hexdigest(), mounts=lambda: None)
     assert r['checked'] is False and 'mismatch' in r['check'] and os.listdir(tmp_path) == []
+
+
+def test_the_memory_notes_and_hints_never_ask_for_what_does_not_fit(monkeypatch):
+    """the default block cut by the free memory said 'use --size-mb 768 or more', a size the free-memory check refuses; with almost no
+    free memory the block became 0 MB (0 GB/s, checked) and the refusal said '--size-mb 0 or less'"""
+    cut = benchmarks.memory(target_time_s=0.01, available_mb=lambda: 100, cache_mb=lambda: 96, copy_fn=lambda d, o, t: None)
+    assert cut['result']['block_mb'] == 37 and 'free memory' in cut['note'] and '--size-mb 768' not in cut['note']
+    ceiling = benchmarks.ram_block(None, cache_mb=504, available_mb=None)[0]
+    assert ceiling == benchmarks.MAX_DEFAULT_BLOCK_MB
+    with pytest.raises(Error) as e: benchmarks.memory(target_time_s=0.01, available_mb=lambda: 2, cache_mb=lambda: 4)
+    assert e.value.message == 'not enough free memory for the memory benchmark: 2 MB are free' and 'close' in e.value.hint
+    with pytest.raises(Error) as e: benchmarks.memory(size_mb=8, available_mb=lambda: 2, cache_mb=lambda: 4)
+    assert '0 or less' not in e.value.hint and 'close' in e.value.hint

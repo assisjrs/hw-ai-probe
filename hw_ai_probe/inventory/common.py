@@ -187,6 +187,7 @@ def _default_classes():
 
 
 def largest_cache_mb():
+    """the largest CPU cache of this machine in MB (the L3 on most), or None when the system does not say"""
     return _default_cache()
 
 

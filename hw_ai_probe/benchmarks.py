@@ -2,15 +2,16 @@
 Each returns {"benchmark", "device", "result", "elapsed_s", "checked", "check"}; the check is mandatory: the hash of what was
 read/copied must match the hash of what was written/the original (checked=false says it did not match).
 It measures, it does not decide: nothing here chooses where to run; the disk benchmark only runs in the folder the caller gives."""
-import ctypes, hashlib, mmap, os, sys, tempfile, threading, time
+import ctypes, hashlib, mmap, os, re, sys, tempfile, threading, time
 
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import common
 
 MB = 1048576
 DEFAULT_BLOCK_MB = 128
-CACHE_FACTOR = 8               # a block under this many times the largest CPU cache measures the cache and each copy's cost, not the RAM
+CACHE_FACTOR = 8               # ADR-0015: a block under this many times the largest CPU cache measures the cache and each copy's cost, not the RAM
 RAM_BLOCK_MB = 64              # that limit when the cache size is unknown
+MAX_DEFAULT_BLOCK_MB = 1024    # the default block stops here, so the benchmark stays quick (a bigger one: --size-mb)
 TARGET_TIME_S = 2.0
 MIN_REPETITIONS = 3
 DEFAULT_FILE_MB = 256
@@ -53,31 +54,47 @@ def _available_mb():
     return usage.memory_available_mb()
 
 
-def _cache_mb():
-    from hw_ai_probe.inventory import common
-    return common.largest_cache_mb()
+def _cache_mb(): return common.largest_cache_mb()
+
+
+def _fits_mb(free_mb):
+    """the biggest block whose two copies fit in FREE_MEMORY_SHARE of the free memory"""
+    return int(free_mb * FREE_MEMORY_SHARE / 2)
 
 
 def ram_block(size_mb, cache_mb, available_mb):
-    """(block to copy in MB, the smallest block that measures the RAM on this machine): the limit is CACHE_FACTOR times the largest
-    CPU cache (RAM_BLOCK_MB if unknown); without size_mb the block is DEFAULT_BLOCK_MB or that limit, the bigger, within the free memory"""
+    """(block to copy in MB, the smallest block that measures the RAM on this machine), per ADR-0015: the limit is CACHE_FACTOR times
+    the largest CPU cache (RAM_BLOCK_MB if unknown); without size_mb the block is DEFAULT_BLOCK_MB or that limit, the bigger, up to
+    MAX_DEFAULT_BLOCK_MB (a quick benchmark) and within the free memory"""
     limit = int(CACHE_FACTOR * cache_mb) if cache_mb else RAM_BLOCK_MB
     if size_mb: return int(size_mb), limit
-    block = max(DEFAULT_BLOCK_MB, limit)
-    return (min(block, int(available_mb * FREE_MEMORY_SHARE / 2)) if available_mb else block), limit
+    block = min(max(DEFAULT_BLOCK_MB, limit), MAX_DEFAULT_BLOCK_MB)
+    return (min(block, _fits_mb(available_mb)) if available_mb else block), limit
+
+
+def _small_block_note(block, limit, cache, free, chosen):
+    """why a block under the limit does not measure the RAM, and what to do that will work"""
+    why = f'{CACHE_FACTOR}x the largest CPU cache, {cache:g} MB' if cache else 'the CPU cache size is unknown'
+    head = f'the block of {block} MB is under the {limit} MB ({why}) that measure the RAM here, so it also measures the CPU cache and the cost of each copy'
+    if free and _fits_mb(free) < limit: return f'{head}; the free memory ({free} MB) does not hold a bigger one'
+    if chosen: return f'{head}; use --size-mb {limit} or more'
+    return f'{head}; the default block stops at {MAX_DEFAULT_BLOCK_MB} MB to stay quick: use --size-mb {limit} to measure the RAM'
 
 
 def memory(size_mb=None, target_time_s=TARGET_TIME_S, copy_fn=_copy_in_threads, threads=None, available_mb=_available_mb, cache_mb=_cache_mb):
     """copy a block of size_mb in memory several times (>= MIN_REPETITIONS, up to target_time_s) in `threads` threads
     (default: min(CPUs, MAX_THREADS)); GB/s = 1e9 bytes per second; copy_fn(destination, origin, threads) is injectable.
-    The block is allocated twice: one that does not fit in FREE_MEMORY_SHARE of the free memory is refused before allocating
-    (an operating system that lends memory it does not have would send the machine into swap)"""
-    free, cache = available_mb(), cache_mb()
+    Without size_mb the block follows the CPU cache (ram_block). The block is allocated twice: one that does not fit in
+    FREE_MEMORY_SHARE of the free memory is refused before allocating (an operating system that lends memory it does not have would
+    send the machine into swap)"""
+    free, cache, chosen = available_mb(), cache_mb(), bool(size_mb)
     size_mb, limit = ram_block(size_mb, cache, free)
+    close = 'close some programs and try again'
+    if size_mb < 1: raise Error(f'not enough free memory for the memory benchmark: {free} MB are free', close)
     t0 = time.perf_counter(); n = int(size_mb) * MB; threads = int(threads) if threads else _default_threads()
     if free and 2 * int(size_mb) > free * FREE_MEMORY_SHARE:
         raise Error(f'a {size_mb} MB block needs about {2 * int(size_mb)} MB of free memory; {free} MB are free',
-                    f'use a smaller block: --size-mb {int(free * FREE_MEMORY_SHARE / 2)} or less')
+                    f'use a smaller block: --size-mb {_fits_mb(free)} or less' if _fits_mb(free) >= 1 else close)
     try:
         destination = bytearray(n); origin = os.urandom(n)
     except (MemoryError, OverflowError, ValueError):
@@ -88,9 +105,7 @@ def memory(size_mb=None, target_time_s=TARGET_TIME_S, copy_fn=_copy_in_threads, 
     spent = time.perf_counter() - t_start
     same = hashlib.sha256(destination).digest() == hashlib.sha256(origin).digest()
     copy_rate = reps * n / 1e9 / spent
-    why = f'{CACHE_FACTOR}x the largest CPU cache, {cache:g} MB' if cache else 'the CPU cache size is unknown'
-    note = ({'note': f'a block under {limit} MB ({why}) measures the CPU cache and the cost of each copy, not the RAM; '
-                     f'use --size-mb {limit} or more'} if int(size_mb) < limit else {})
+    note = {'note': _small_block_note(int(size_mb), limit, cache, free, chosen)} if int(size_mb) < limit else {}
     return {'benchmark': 'memory', 'device': 'memory',
             'result': {'copy_gb_s': round(copy_rate, 3), 'read_write_gb_s': round(2 * copy_rate, 3), 'block_mb': int(size_mb), 'repetition_count': reps,
                        'thread_count': threads},
@@ -186,9 +201,9 @@ def _filesystem_of(folder, mounts):
     for line in (mounts or '').splitlines():
         parts = line.split()
         if len(parts) < 3: continue
-        point = parts[1].replace('\\040', ' ')
+        point = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m.group(1), 8)), parts[1])        # /proc/mounts escapes as \\040 (octal)
         inside = path == point or path.startswith(point.rstrip('/') + '/')
-        if inside and len(point) > best[0]: best = (len(point), parts[2])
+        if inside and len(point) >= best[0]: best = (len(point), parts[2])           # on the same point, the later mount covers
     return best[1]
 
 
