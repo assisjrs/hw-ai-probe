@@ -8,7 +8,7 @@ import pytest
 from hw_ai_probe import benchmarks, contract, inventory, sentinel, usage
 
 # the fingerprint of each contract version: changed a field without bumping the version (and migrating the stored files)? it breaks here
-FINGERPRINTS = {1: '9c65a682b967394b'}
+FINGERPRINTS = {1: '9c65a682b967394b', 2: 'cfe56af7671cbb88'}   # 2: temperatures and power profile (ADR-0017)
 
 
 def _fingerprint():

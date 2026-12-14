@@ -23,3 +23,4 @@ não é óbvia pela leitura.
 | [0014](0014-medida-cabe-na-ram-livre.md) | A medida de IA só usa tamanhos que cabem na RAM livre | Aceito |
 | [0015](0015-bloco-da-memoria-conforme-o-cache.md) | O bloco do benchmark de memória segue o cache da máquina e cabe na RAM livre | Aceito |
 | [0016](0016-precisao-que-o-chip-nao-tem-fica-de-fora.md) | Uma precisão que o chip não roda nativamente fica de fora, sem reprovar a medida | Aceito |
+| [0017](0017-condicoes-da-medida.md) | O resultado diz em que condições mediu: perfil de energia e temperaturas | Aceito |

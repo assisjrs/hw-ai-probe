@@ -7,6 +7,13 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 ## [Não lançado]
 
 ### Adicionado
+- **Condições da medida (contrato versão 2, ADR-0017):** o `run benchmark ai` passa a trazer o perfil de energia (`power_profile`:
+  no Windows o plano ativo, no Linux o perfil do firmware, a preferência de energia da CPU ou o governor; `power_profile_source` diz
+  de onde veio) e, por chip, a maior temperatura enquanto ele era medido (`peak_temperature_c` do próprio chip e
+  `peak_cpu_temperature_c` da CPU). A sentinela aceita `sensors` (por exemplo `usage.temperatures`): grava as temperaturas nos eventos
+  e `get runs`/`get health` mostram o pico de cada dispositivo (`peak_temperatures`). `usage.temperatures()` lê só os sensores (27 ms,
+  contra 229 ms da leitura inteira do uso) e não acorda uma placa em suspensão. No Windows, o "modo de energia" do Windows 11 ainda não
+  é lido, e a temperatura da CPU é a zona térmica ACPI mais quente.
 - **`run benchmark ai --backend <runtime[,runtime]>`:** mede só com os runtimes pedidos. Com `run benchmark ai gpu.0 --backend cuda`,
   uma placa que também aparece no OpenVINO é medida só pelo PyTorch, e o outro runtime nem começa. Um chip sem nenhum dos runtimes
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.

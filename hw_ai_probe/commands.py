@@ -82,6 +82,17 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
              'mean of the checked int8 and fp16; no ceiling (older chips below 1000, newer above); null without measures',
     'checked': 'true when every measured number passed its check', 'check': 'what was checked and the errors found',
     'problem': 'why the chip was not measured', 'hint': 'what to do about it',
+    'peak_temperature_c': 'the hottest reading of the chip own sensor while it was measured; null when the library does not read '
+                          'its sensor (today, the cards a runtime plugin reads usage from) or the chip has none: an integrated GPU '
+                          'shares the CPU die, see peak_cpu_temperature_c',
+    'peak_cpu_temperature_c': 'the hottest CPU reading while this chip was measured (the CPU drives every test and shares the die '
+                              'with an integrated GPU or NPU); a chip near its limit slows its clock and measures less. Linux: the CPU '
+                              'sensor; Windows: the hottest ACPI thermal zone, which may not be the die itself',
+    'power_profile': 'the power profile the clocks followed (Windows: the power plan, balanced, high_performance, power_saver, '
+                     'ultimate_performance or custom, without the power mode slider of Windows 11, which is not read; Linux: as '
+                     'the system names it); on a laptop it moves the numbers more than the operating system does; null when unknown',
+    'power_profile_source': 'where power_profile was read: power_plan (Windows), platform_profile (the firmware profile), '
+                            'energy_performance_preference (the CPU preference) or cpufreq_governor',
     'reference': 'the fixed chip worth 1000 points (changing it is a new contract version)',
     'tests': 'every test of every runtime of every chip: device, backend, test (the shape: square matmul, LLM-prefill matmul, 3×3 '
              'convolution), precision, throughput_tops, error_pct (relative error against the CPU, in %) and checked; a chip keeps its '
@@ -98,7 +109,7 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
                'parallel; integrated GPU, NPU and CPU share the system RAM), total_int8_tops and total_fp16_tops (the measured TOPS of '
                'the chips added up) and declared_total_int8_tops / declared_total_fp16_tops (the same for the declared)'}
 AI_COLUMNS = {'devices': ('device', 'name', 'backend', 'int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s', 'memory_mb', 'llm_7b_int4_tok_s',
-                          'score', 'checked', 'problem', 'hint'),
+                          'score', 'peak_temperature_c', 'peak_cpu_temperature_c', 'checked', 'problem', 'hint'),
               'tests': ('device', 'backend', 'test', 'precision', 'runs_as', 'throughput_tops', 'bandwidth_gb_s', 'latency_ms', 'error_pct',
                         'checked')}
 
@@ -242,7 +253,11 @@ def _seconds(options, default):
 RUN_FIELDS = {'run': 'the run name or id', 'status': 'ok, error, running, stalled or lost (in logs run, only the end event has it: ok)', 'task': 'what kind of job', 'device': 'where it ran',
                    'started_at': 'start time (ISO 8601 UTC)', 'elapsed_s': 'seconds so far, or in total (in logs run: since the start, at that event)', 'expected_s': 'seconds it was expected to take',
                    'error_class': 'out_of_memory, timeout, device_lost, device_error, missing_file, interrupted, nonzero_exit or unknown',
-                   'problem': 'why it is stalled or lost, or the end of the error message'}
+                   'problem': 'why it is stalled or lost, or the end of the error message',
+                   'peak_temperatures': 'the hottest reading of each device during the run, [{device, temperature_c}]; only when the '
+                                        'program that runs it gave the sentinel its sensors (e.g. sensors=lambda: '
+                                        'usage.temperatures(inventory=inv))',
+                   'temperature_c': 'the temperature of one device, in degrees Celsius'}
 HEALTH_FIELDS = {'log': 'the log read', 'run_count': 'runs in the log', 'ok_count': 'finished well', 'error_count': 'finished with an error',
                 'running_count': 'running and alive', 'stalled_count': 'no heartbeat for too long, or far beyond the expected time', 'lost_count': 'its process is gone without an end event',
                 'healthy': 'true when nothing is stalled or failed', 'problems': 'the stalled and failed runs, each with the fields below',
@@ -252,7 +267,10 @@ EVENT_FIELDS = {'event_at': 'time of the event (ISO 8601 UTC)', 'run': 'the run'
                  'status': 'end event only: ok (the run finished without error)',
                  'pid': 'start and process events: the process id being watched',
                  'pid_started_at': 'start and process events: when that process started (ISO 8601 UTC), so a reused pid is not mistaken for it',
-                 'heartbeat_max_s': 'start event: seconds without a heartbeat before the run counts as stalled'}
+                 'heartbeat_max_s': 'start event: seconds without a heartbeat before the run counts as stalled',
+                 'temperatures': 'start, end, error and some heartbeats (at most one reading every sensors_every_s): the temperature of '
+                                 'each device with a sensor, [{device, temperature_c}]; only when the run was given sensors',
+                 'temperature_c': RUN_FIELDS['temperature_c']}
 
 
 def _log(options, must_exist=True):

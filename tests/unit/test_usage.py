@@ -238,3 +238,44 @@ def test_off_windows_a_gpu_no_plugin_reads_gets_the_clock_the_kernel_shows():
                              list_sys=lambda rel: folders.get(rel, []))
     # f is in runtime suspend: reading its clock could wake it, so it stays unknown; g sleeps (the kernel says 0 MHz)
     assert {r['name']: r['clock_mhz'] for r in rows} == {'a': 300, 'b': 1800, 'c': 1250, 'd': 135, 'e': None, 'f': None, 'g': 0}
+
+
+def test_the_temperatures_now_are_the_devices_that_have_a_sensor():
+    """the temperature of each device that has a sensor, for whoever samples it while a job runs (the AI benchmark, the run
+    sentinel): the rows without a reading and the RAM are left out; the inventory is passed on, not collected again (usage.read
+    takes it as a function that returns it: given as a dict it broke, and the AI benchmark came out with no temperature at all)"""
+    seen = {}
+    def read(inventory=None):                                    # as usage.read: the inventory is a function that returns it
+        seen['inventory'] = inventory()
+        return [{'device': 'memory', 'temperature_c': None}, {'device': 'cpu.0', 'temperature_c': 61.0},
+                {'device': 'gpu.0', 'temperature_c': 47}, {'device': 'gpu.1', 'temperature_c': None}]
+    assert usage.temperatures(inventory={'devices': []}, read_fn=read) == [{'device': 'cpu.0', 'temperature_c': 61.0},
+                                                                            {'device': 'gpu.0', 'temperature_c': 47}]
+    assert seen['inventory'] == {'devices': []}
+    assert usage.temperatures(read_fn=lambda inventory=None: (_ for _ in ()).throw(OSError('no sensor'))) == []   # a failure: no reading
+
+
+def test_on_linux_the_temperatures_read_only_the_sensors_and_do_not_wake_a_sleeping_gpu():
+    """the temperatures went through the whole usage reading every 2 s (the /proc/stat window, the clocks, the PCIe link) and called the
+    card's tool even while that card was in runtime suspend, waking it up and heating the shared cooler during a CPU measure: on Linux
+    only the CPU sensor and the cards' plugins are read, and a plugin is read only when one of its cards is awake"""
+    cpu = {'id': 'cpu.0', 'type': 'cpu', 'name': 'cpu', 'backends': []}
+    gpu = {'id': 'gpu.0', 'type': 'gpu', 'name': 'card', 'backends': [{'name': 'cuda', 'index': 0}], 'raw': {'pci_slot': '0000:01:00.0'}}
+    inv = {'devices': [cpu, gpu]}; asked = []
+    def readings(only=None):
+        asked.append(only('cuda'))
+        return [{'backend': 'cuda', 'index': 0, 'temperature_c': 52}] if only('cuda') else []
+    def sysfs(status): return lambda rel: status if rel.endswith('power/runtime_status') else None
+    awake = usage.temperatures(inventory=inv, system='Linux', cpu_temperature=lambda: 61.0, readings=readings, read_sys=sysfs('active'))
+    assert awake == [{'device': 'cpu.0', 'temperature_c': 61.0}, {'device': 'gpu.0', 'temperature_c': 52}]
+    asleep = usage.temperatures(inventory=inv, system='Linux', cpu_temperature=lambda: 61.0, readings=readings, read_sys=sysfs('suspended'))
+    assert asleep == [{'device': 'cpu.0', 'temperature_c': 61.0}] and asked == [True, False]
+
+
+def test_the_cpu_temperature_is_the_hottest_cpu_sensor(tmp_path):
+    def sensor(n, name, temps):
+        d = tmp_path / 'sys' / 'class' / 'hwmon' / f'hwmon{n}'; d.mkdir(parents=True); (d / 'name').write_text(name + '\n')
+        for i, t in enumerate(temps, 1): (d / f'temp{i}_input').write_text(f'{t}\n')
+    sensor(0, 'acpitz', [99000]); sensor(1, 'coretemp', [48000, 55000, 53000])
+    assert usage.linux_cpu_temperature(str(tmp_path)) == 55.0
+    assert usage.linux_cpu_temperature(str(tmp_path / 'none')) is None

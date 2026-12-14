@@ -719,3 +719,55 @@ def test_the_hint_without_a_runtime_names_only_the_runtimes_asked_for():
     r = ai.measure(_inventory(), None, ['gpu.0'], meters={'cuda': lambda c, a, s: None, 'openvino': lambda c, a, s: None},
                    declared_from=lambda inv: [], measure_hints=hints)
     assert 'PyTorch' in r['devices'][0]['hint'] and 'OpenVINO' in r['devices'][0]['hint']      # without --backend, every runtime of the chip
+
+
+def test_each_chip_has_its_peak_temperature_and_the_cpu_one_while_it_was_measured():
+    """the temperatures were only watched by hand, outside the tool: each chip row keeps the hottest reading of its own sensor and
+    of the CPU while that chip was measured (an integrated GPU without its own sensor shares the CPU die: the CPU peak tells); a
+    chip with no sensor has null; a sensor that fails does not stop the measure"""
+    calls = []
+    def temperatures():
+        calls.append(1); n = len(calls)
+        return [{'device': 'cpu.0', 'temperature_c': 50.0 + 10 * n}, {'device': 'gpu.0', 'temperature_c': 40.0 + 5 * n}]
+    meters = {'openvino': lambda c, a, s: _m(1.0, 1.0, 50.0, []), 'cuda': lambda c, a, s: _m(2.0, 2.0, 100.0, [])}
+    r = ai.measure(_inventory(), None, ['gpu.0', 'gpu.1'], meters=meters, declared_from=lambda inv: [], temperatures_fn=temperatures)
+    g0, g1 = r['devices']
+    assert len(calls) >= 4                                            # at least before and after each chip
+    assert g0['peak_temperature_c'] is not None and g0['peak_cpu_temperature_c'] > g0['peak_temperature_c']
+    assert g1['peak_temperature_c'] is None and g1['peak_cpu_temperature_c'] > g0['peak_cpu_temperature_c']   # measured after gpu.0
+    broken = ai.measure(_inventory(), None, ['gpu.1'], meters=meters, declared_from=lambda inv: [],
+                        temperatures_fn=lambda: (_ for _ in ()).throw(OSError('sensor gone')))['devices'][0]
+    assert broken['fp16_tops'] == 1.0 and broken['peak_temperature_c'] is None and broken['peak_cpu_temperature_c'] is None
+    assert contract.validate(r, 'run benchmark ai') == []
+
+
+def test_the_sampler_reads_while_the_chip_is_measured_and_survives_bad_or_slow_sensors():
+    """the test above used instant meters, so the periodic reading never ran: one that only read before and after would pass. Here the
+    measure lasts several periods; a reading that is not a number is skipped; a sensor stuck past the wait does not hold the measure"""
+    import threading, time as _time
+    calls = []
+    def read(): calls.append(1); return [{'device': 'cpu.0', 'temperature_c': 50.0 + len(calls)}, {'device': 'gpu.0', 'temperature_c': 'n/a'}]
+    with ai._peaks(read, every_s=0.02) as peaks: _time.sleep(0.2)
+    assert len(calls) >= 6 and peaks == {'cpu.0': 50.0 + len(calls)}
+    release = threading.Event()
+    def stuck(): release.wait(5); return []
+    t = _time.perf_counter()
+    with ai._peaks(stuck, every_s=0.01, wait_s=0.1, final=False) as peaks: _time.sleep(0.05)
+    release.set()
+    assert _time.perf_counter() - t < 1.0 and peaks == {}
+
+
+def test_the_benchmark_reads_the_sensors_with_its_inventory_and_only_for_chips_it_measures(monkeypatch):
+    """the tests replace the real sensors (conftest); here the default reading must get the inventory already collected (without it,
+    each reading would collect it again) and a chip with no runtime to measure it gets no reading"""
+    seen = []
+    monkeypatch.setattr(ai, '_temperatures', lambda inventory=None: seen.append(inventory) or [{'device': 'gpu.1', 'temperature_c': 60.0}])
+    inv = _inventory()
+    r = ai.measure(inv, None, ['gpu.1', 'npu.0'], meters={'openvino': lambda c, a, s: _m(1.0, 1.0, 50.0, []) if a == 'GPU.0' else None},
+                   declared_from=lambda inv: [])
+    assert seen and all(x is inv for x in seen)
+    rows = {x['device']: x for x in r['devices']}
+    assert rows['gpu.1']['peak_temperature_c'] == 60.0
+    before = len(seen)
+    ai.measure(inv, None, ['npu.0'], meters={}, declared_from=lambda inv: [])
+    assert len(seen) == before                                        # no runtime: nothing measured, no sensor read

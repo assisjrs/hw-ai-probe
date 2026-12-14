@@ -114,6 +114,12 @@ def linux_cpu(root='/', read_stat=None):
     try: cores = [d for d in os.listdir(base) if re.fullmatch(r'cpu\d+', d)]
     except OSError: cores = []
     clocks = [c for c in (_number(os.path.join(base, d, 'cpufreq', 'scaling_cur_freq'), 1000) for d in cores) if c]
+    return {'utilization_pct': util, 'clock_mhz': round(sum(clocks) / len(clocks)) if clocks else None,
+            'temperature_c': linux_cpu_temperature(root)}
+
+
+def linux_cpu_temperature(root='/'):
+    """the hottest reading of the CPU sensors in hwmon (CPU_SENSORS), in °C, or None"""
     temps = []
     hw = os.path.join(root, 'sys', 'class', 'hwmon')
     try: sensors = os.listdir(hw)
@@ -124,8 +130,7 @@ def linux_cpu(root='/', read_stat=None):
         except OSError: continue
         if sensor_name not in CPU_SENSORS: continue
         temps += [t for t in (_number(os.path.join(hw, sensor, a), 1000) for a in os.listdir(os.path.join(hw, sensor)) if re.fullmatch(r'temp\d+_input', a)) if t]
-    return {'utilization_pct': util, 'clock_mhz': round(sum(clocks) / len(clocks)) if clocks else None,
-            'temperature_c': round(max(temps), 1) if temps else None}
+    return round(max(temps), 1) if temps else None
 
 
 def _cpu_name():
@@ -283,6 +288,40 @@ def _process_inventory():
     does not rerun the plugins on every reading; a card plugged in later shows up in the next process)"""
     from hw_ai_probe import inventory as _inventory
     return _inventory.collect()
+
+
+def _awake(inventory, backend, read_sys):
+    """True when a card of the inventory read by this backend is not in runtime suspend (asking its tool would wake it up)"""
+    for d in inventory.get('devices') or []:
+        if not any(b.get('name') == backend for b in d.get('backends') or []): continue
+        slot = (d.get('raw') or {}).get('pci_slot')
+        if not slot or (read_sys(f'sys/bus/pci/devices/{slot}/power/runtime_status') or '').strip() != 'suspended': return True
+    return False
+
+
+def temperatures(inventory=None, read_fn=None, system=None, cpu_temperature=None, readings=None, read_sys=None):
+    """[{'device', 'temperature_c'}] of each device that has a sensor now (the RAM and the rows without a reading are left out), for
+    whoever samples them while a job runs. Outside Windows only the sensors are read: the CPU one (hwmon) and the cards' plugins,
+    each only when one of its cards is awake. On Windows the CPU reading comes from the performance counters, so it is the whole
+    usage reading (about half a second). inventory: the one already collected (without it, it is collected once per process);
+    a failure gives no reading"""
+    system = system or platform.system()
+    try:
+        if read_fn or system == 'Windows':
+            rows = (read_fn or read)(inventory=(lambda: inventory) if inventory is not None else None)   # read takes a function
+        else:
+            inv = inventory if inventory is not None else _process_inventory(); read_sys = read_sys or _read_from_system
+            from hw_ai_probe import gpu_usage
+            cards = (readings or gpu_usage.read_devices)(only=lambda backend: _awake(inv, backend, read_sys))
+            rows = [{'device': 'cpu.0', 'temperature_c': (cpu_temperature or linux_cpu_temperature)()}]
+            by = {(l['backend'], l.get('index')): l for l in cards}
+            for d in inv.get('devices') or []:
+                if d['type'] in ('gpu', 'npu'):
+                    l = next((by[(b['name'], b.get('index'))] for b in d.get('backends') or [] if (b['name'], b.get('index')) in by), {})
+                    rows.append({'device': d['id'], 'temperature_c': l.get('temperature_c')})
+    except Exception: return []                                 # noqa: BLE001 — a sensor that fails never stops the job being watched
+    return [{'device': r['device'], 'temperature_c': r['temperature_c']} for r in rows
+            if r.get('device') != 'memory' and r.get('temperature_c') is not None]
 
 
 def read(dxgi=None, system=None, dxcore=None, inventory=None, readings=None, counters=None, cpu=None, pcie=None, read_sys=None, warn=None):

@@ -7,7 +7,7 @@ Hardware only: synthetic operations, no model and no task.
   score      of the chip: geometric mean of compute, bandwidth and capacity, each divided by the REFERENCE (worth 1000) — fixed and
              uncapped, for old machines (below 1000) and future ones (above); of the machine: the best chip and the sum of the chips
 No state: nothing is written here."""
-import math, time
+import contextlib, math, numbers, threading, time
 
 from hw_ai_probe.inventory import backends as _backends
 from hw_ai_probe import power
@@ -24,6 +24,8 @@ def memory_axis(mb):
     return r if r <= 1 else 1 + math.log2(r)
 AI_TYPES = ('cpu', 'gpu', 'npu')
 SECONDS_PER_MEASURE = 2.0
+TEMPERATURE_EVERY_S = 2.0       # the sensors are read this often while a chip is measured
+SENSOR_WAIT_S = 5.0             # past this, a stuck sensor is left behind when the chip measure ends
 BYTES_PER_CHANNEL = 8                 # each listed RAM module is one 64-bit channel
 SHARED_FRACTION = 0.5          # integrated GPU and NPU: Windows gives them up to half of the RAM
 
@@ -207,8 +209,46 @@ MEASURES = ('int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s')
 CHECK_BY_TEST = {'int8_tops': 'int8', 'fp16_tops': 'fp16', 'memory_bandwidth_gb_s': 'bandwidth'}
 EXTRAS = ('transfer_gb_s', 'compile_s', 'startup_s', 'release_s', 'memory_released', 'fp16_runs_as', 'int8_runs_as')
 PRECISION_SPELLING = {'f16': 'fp16', 'f32': 'fp32', 'bf16': 'bf16', 'fp16': 'fp16', 'fp32': 'fp32', 'i8': 'int8', 'u8': 'int8', 'int8': 'int8'}   # the runtime spelling → the tests spelling
-EMPTY_ROW = {**{k: None for k in MEASURES + EXTRAS}, 'backend': None, **{f'llm_{b}b_int4_tok_s': None for b in LLM_SIZES_BILLIONS}}
+EMPTY_ROW = {**{k: None for k in MEASURES + EXTRAS}, 'backend': None, **{f'llm_{b}b_int4_tok_s': None for b in LLM_SIZES_BILLIONS},
+             'peak_temperature_c': None, 'peak_cpu_temperature_c': None}
 TEST_FIELDS = ('test', 'precision', 'runs_as', 'throughput_tops', 'bandwidth_gb_s', 'latency_ms', 'error_pct', 'checked')
+
+
+def _temperatures(inventory=None):
+    from hw_ai_probe import usage
+    return usage.temperatures(inventory=inventory)
+
+
+def _power_profile():
+    return power.profile()
+
+
+def _celsius(x):
+    """the reading as a finite number of degrees, or None (a sensor that answers 'n/a', NaN or nothing)"""
+    v = x.get('temperature_c') if isinstance(x, dict) else None
+    return v if isinstance(v, numbers.Real) and not isinstance(v, bool) and math.isfinite(v) else None
+
+
+@contextlib.contextmanager
+def _peaks(read, every_s=TEMPERATURE_EVERY_S, wait_s=SENSOR_WAIT_S, final=True):
+    """{device: hottest reading} while the block runs: read before, every every_s and after (final); a read that fails or is not a
+    number is skipped; a sensor stuck past wait_s is left behind, so it never holds the measure (the result is filled on leaving)"""
+    peaks, result, lock, stop = {}, {}, threading.Lock(), threading.Event()
+    def sample():
+        try: readings = list(read() or [])
+        except Exception: return                                      # noqa: BLE001 — a sensor that fails never stops the measure
+        with lock:
+            for x in readings:
+                t = _celsius(x)
+                if t is not None and x.get('device') is not None: peaks[x['device']] = max(peaks.get(x['device'], t), t)
+    def loop():
+        while not stop.wait(every_s): sample()
+    watcher = threading.Thread(target=lambda: (sample(), loop()), daemon=True); watcher.start()
+    try: yield result
+    finally:
+        stop.set(); watcher.join(wait_s)
+        if final and not watcher.is_alive(): sample()
+        with lock: result.update(peaks)
 
 
 def _measure_all(d, ctx, meters, seconds, backends=None):
@@ -260,24 +300,32 @@ def _from_runtime(base, backend, m):
 
 
 def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, seconds=SECONDS_PER_MEASURE, power_source_fn=None,
-            measure_hints=None, backends=None):
+            measure_hints=None, backends=None, power_profile_fn=None, temperatures_fn=None):
     """measures each chip with every runtime of it that can measure and keeps the fully checked result (a partial one loses, even
     with a higher score; then, the highest score); joins the declared values and the score. backends: only these runtimes measure,
     and a chip without any of them is left out (None = all); measure_hints: {backend: what to install} for a chip none of whose
-    runtimes could measure (None = the plugins' MEASURE_HINT)"""
+    runtimes could measure (None = the plugins' MEASURE_HINT); temperatures_fn: the sensors read while each chip is measured
+    ([{'device', 'temperature_c'}]; None = usage.temperatures with this inventory)"""
     t0 = time.perf_counter()
     meters = meters if meters is not None else plugin_meters()
     hints = measure_hints if measure_hints is not None else plugin_measure_hints()
     decl = {x['device']: x for x in (declared_from or (lambda i: declared(i, ctx=ctx)))(inv)}
     ram = (inv.get('memory') or {}).get('memory_mb')
     rows, tests = [], []
+    read_temperatures = temperatures_fn or (lambda: _temperatures(inv))
+    cpu_ids = [x['id'] for x in inv.get('devices') or [] if x['type'] == 'cpu']
     for d in inv.get('devices') or []:
         if d['type'] not in AI_TYPES or (devices and d['id'] not in devices): continue
         if backends and not any(b['name'] in backends for b in d.get('backends') or []): continue     # excluded, not missing
         base = decl.get(d['id']) or {'device': d['id'], 'name': d.get('name'), 'declared_int8_tops': None, 'declared_fp16_tops': None,
                                      'declared_memory_bandwidth_gb_s': None, 'declared_source': None, 'memory_mb': _ai_memory(d, ram)}
         empty = {**base, **EMPTY_ROW, 'score': None, 'checked': False, 'check': None, 'problem': None, 'hint': None}
-        measures = _measure_all(d, ctx, meters, seconds, backends)
+        runnable = any(meters.get(b['name']) and (not backends or b['name'] in backends) for b in d.get('backends') or [])
+        with (_peaks(read_temperatures) if runnable else contextlib.nullcontext({})) as peaks:     # no runtime: nothing measured, no reading
+            measures = _measure_all(d, ctx, meters, seconds, backends)
+        cpu_peaks = [peaks[i] for i in cpu_ids if i in peaks]
+        heat = {'peak_temperature_c': peaks.get(d['id']), 'peak_cpu_temperature_c': max(cpu_peaks) if cpu_peaks else None}
+        empty.update(heat)
         if not measures:
             rows.append({**empty, 'problem': 'no AI runtime that can measure this device', 'hint': _no_runtime_hint(d, hints, backends)})
             continue
@@ -292,5 +340,7 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
         rows.append(chosen)
         tests += [{'device': d['id'], 'backend': b, **{k: t.get(k) for k in TEST_FIELDS}} for b, m in measures for t in m.get('tests') or []]
     measures = [x for x in rows if x['backend']]
+    profile = (power_profile_fn or _power_profile)()                  # the plan the clocks followed (ADR-0017)
     return {'benchmark': 'ai', 'reference': dict(REFERENCE), 'devices': rows, 'tests': tests, 'machine': machine_score(rows, memory_domains(inv)),
-            'elapsed_s': round(time.perf_counter() - t0, 1), 'power_source': (power_source_fn or power.source)(), 'checked': bool(measures) and all(x['checked'] for x in measures)}
+            'elapsed_s': round(time.perf_counter() - t0, 1), 'power_source': (power_source_fn or power.source)(),
+            'power_profile': profile[0] if profile else None, 'power_profile_source': profile[1] if profile else None, 'checked': bool(measures) and all(x['checked'] for x in measures)}

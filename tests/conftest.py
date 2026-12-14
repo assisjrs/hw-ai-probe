@@ -34,3 +34,5 @@ def no_real_config(monkeypatch, tmp_path, request):
     from hw_ai_probe.inventory import instructions                 # the real cpuid, cache and core classes too
     monkeypatch.setattr(instructions, 'cpuid', lambda leaf, subleaf=0: None)
     monkeypatch.setattr(_common, '_default_cache', lambda: None); monkeypatch.setattr(_common, '_default_classes', lambda: None)
+    from hw_ai_probe import ai                                # the real sensors and power plan of this machine too
+    monkeypatch.setattr(ai, '_temperatures', lambda inventory=None: []); monkeypatch.setattr(ai, '_power_profile', lambda: None)
