@@ -40,6 +40,6 @@ answer".
 - i7-6500U, OpenVINO, matmul 4096 em fp16: 2 s por execução; por uma execução, 0,07 TOPS; nas janelas (`--seconds 5`), 0,12 TOPS.
 
 ## No código
-- `hw_ai_probe/inventory/backends/_measure_openvino.py` e `_measure_cuda.py` (`_slow`, `_out_of_time`, `DEADLINE`)
-- `hw_ai_probe/ai.py` (`MEASURE_LIMIT_SHARE`, `measure_limit_s`); os plugins `openvino.py` e `cuda.py` passam o prazo
-- `tests/unit/test_measure_openvino.py`, `tests/unit/test_ai.py`, `tests/guards/test_measure_scripts.py`
+- `hw_ai_probe/inventory/backends/_measure_openvino.py`, `_measure_cuda.py` e `_measure_directml.py` (`_slow`, `_out_of_time`, `DEADLINE`)
+- `hw_ai_probe/ai.py` (`MEASURE_LIMIT_SHARE`, `measure_limit_s`); os plugins `openvino.py`, `cuda.py` e `directml.py` passam o prazo
+- `tests/unit/test_measure_openvino.py`, `tests/unit/test_measure_directml.py`, `tests/unit/test_ai.py`, `tests/guards/test_measure_scripts.py`

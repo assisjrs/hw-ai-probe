@@ -72,10 +72,12 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
     'compile_s': 'seconds to prepare (compile) the first computation on the chip', 'startup_s': 'seconds from the start of the '
     'measuring process to the first checked result (runtime load + device + compile)', 'release_s': 'seconds to release what was '
     'allocated', 'memory_released': 'true when the chip memory went back to its level before the test (null where unknown)',
-    'fp16_runs_as': 'the precision the runtime really used for the fp16 tests (fp16, or fp32 on a CPU without native fp16)',
+    'fp16_runs_as': 'the precision the runtime really used for the fp16 tests (fp16, or fp32 on a chip without native fp16: a CPU, an '
+                    'old GPU)',
     'int8_runs_as': 'the precision the runtime really used for the best int8 test, read from the compiled model (int8; fp16/fp32 = emulated, '
-                    'not counted; null = the runtime does not report it, e.g. an NPU)',
-    'runs_as': 'one test: the precision it really ran in, read from the compiled model (null when the runtime does not report it)',
+                    'not counted; null = the runtime does not report it, e.g. an NPU or DirectML)',
+    'runs_as': 'one test: the precision it really ran in, read from the compiled model or the model it ran (null when the runtime does '
+               'not report it)',
     'precision': 'one test: fp16 or int8',
     'score': 'the chip score: 1000 × cube root of (compute/10 TOPS × bandwidth/100 GB/s × memory axis); the memory axis is memory/8 GB '
              'up to 8 GB and then 1 point each time it doubles (16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5); compute is the geometric '
@@ -97,7 +99,8 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
     'tests': 'every test of every runtime of every chip: device, backend, test (the shape: square matmul, LLM-prefill matmul, 3×3 '
              'convolution), precision, throughput_tops, error_pct (relative error against the CPU, in %) and checked; a chip keeps its '
              'best checked test per precision, and the fully checked runtime with the best score',
-    'throughput_tops': 'tera-operations per second of one test (throughput: many requests at once)',
+    'throughput_tops': 'tera-operations per second of one test (throughput: requests one after another, as fast as the runtime '
+                       'takes them; some runtimes queue several at once)',
     'bandwidth_gb_s': 'one bandwidth test (matrix × vector of one size): GB/s read; the chip keeps the best size above twice its cache',
     'latency_ms': 'one request alone, waiting for its result (median), in milliseconds: what real-time voice and the first token of an '
                   'LLM feel; null when the test did not check', 'error_pct': 'relative error of one test against the CPU reference, in % (null when the result was not finite)',
@@ -187,7 +190,7 @@ def register(con, collect):
         size_mb = _size(options); target = _file(options)
         if names[0] == 'memory': r = benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
         else:
-            folder = options.get('folder'); folder = None if folder in (True, '') else _path(folder)
+            folder = options.get('folder'); folder = None if folder in (None, True, '') else _path(folder)   # _path(None) is '<cwd>/None'
             r = benchmarks.disk(folder, **({'size_mb': size_mb} if size_mb else {}))
         if target: _write_json(target, r)
         return r

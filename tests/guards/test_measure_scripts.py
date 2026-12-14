@@ -23,8 +23,8 @@ def test_every_runtime_rounds_the_compute_tops_the_same_way():
 
 def test_every_runtime_stops_in_time_the_same_way():
     """a slow chip ran past the plugin timeout and the whole measure was lost (ADR-0020): every script has the time limit and the
-    rule of the slow run, and takes the limit as its fifth argument"""
+    rule of the slow run, and takes the limit as its fifth argument (from sys.argv or the argv it is given)"""
     for path in SCRIPTS:
         text = path.read_text(encoding='utf-8')
-        for piece in (r'^DEADLINE = None', r'^SLOW_RUN_FACTOR = 5\b', r'^def _out_of_time\(', r'^def _slow\(', r'^def main\(.*budget_s=None\)', r'sys\.argv\[4\]'):
+        for piece in (r'^DEADLINE = None', r'^SLOW_RUN_FACTOR = 5\b', r'^def _out_of_time\(', r'^def _slow\(', r'^def main\(.*budget_s=None\)', r'\bargv\[4\]'):
             assert re.search(piece, text, re.M), f'{path.name}: {piece}'

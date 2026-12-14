@@ -39,11 +39,26 @@ def test_disk_catches_an_uncached_read_differing_from_the_write_and_still_delete
     assert r['checked'] is False and 'mismatch' in r['check'] and os.listdir(tmp_path) == []
 
 
-def test_disk_asks_for_the_folder_and_never_chooses_one(tmp_path):
+def test_disk_asks_for_the_folder_and_never_chooses_one():
     with pytest.raises(Error) as e: benchmarks.disk(None)
     assert '--folder' in e.value.hint
-    with pytest.raises(Error) as e: benchmarks.disk(str(tmp_path / 'does_not_exist'))
-    assert 'folder' in e.value.message
+
+
+def test_disk_creates_a_missing_folder_and_runs_in_it(tmp_path):
+    """a --folder that does not exist yet (even several levels) is created, like --file does; it used to fail with 'folder not found'"""
+    folder = tmp_path / 'new' / 'nested'
+    r = benchmarks.disk(str(folder), size_mb=1)
+    assert r['checked'] is True and folder.is_dir() and os.listdir(folder) == []         # created, used and left without the temporary file
+
+
+def test_disk_explains_when_the_folder_cannot_be_created(tmp_path):
+    """a path that cannot become a folder (here, one under an existing file) is an error with a hint, not a traceback; the file
+    itself given as the folder says it is not a folder"""
+    blocker = tmp_path / 'a_file'; blocker.write_text('x')
+    with pytest.raises(Error) as e: benchmarks.disk(str(blocker / 'sub'))
+    assert 'could not create the folder' in e.value.message and '--folder' in e.value.hint
+    with pytest.raises(Error) as e: benchmarks.disk(str(blocker))
+    assert e.value.message.startswith('not a folder: ')
 
 
 def test_disk_in_a_folder_it_cannot_write_is_an_error_not_a_crash(tmp_path, monkeypatch):

@@ -17,8 +17,18 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - **`run benchmark ai --backend <runtime[,runtime]>`:** mede só com os runtimes pedidos. Com `run benchmark ai gpu.0 --backend cuda`,
   uma placa que também aparece no OpenVINO é medida só pelo PyTorch, e o outro runtime nem começa. Um chip sem nenhum dos runtimes
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
+- **`run benchmark ai` mede GPUs pelo DirectML:** o backend `directml`, que só aparecia no inventário, passa a medir cada GPU
+  (adaptador DXGI) com ONNX Runtime + DirectML, no Python que o tem (`pip install onnxruntime-directml numpy onnx`). Alcança GPUs
+  que o PyTorch e o OpenVINO atuais não suportam, como a HD Graphics 4400 (Haswell) e a GeForce GT 740M (Kepler). Cada teste roda
+  só na GPU (o que ela não executa sozinha falha, em vez de ir para a CPU) e sem cálculo antecipado. Uma GPU sem fp16 mede o fp16
+  em fp32 (`fp16_runs_as: fp32`), um int8 que não confere com o NumPy não conta, e `int8_runs_as` fica `null` (o DirectML não
+  informa). A banda usa matrizes acima do cache das GPUs (ADR-0015).
 
-### Alterado
+### Mudado
+- **`run benchmark disk --folder` cria a pasta que falta:** uma pasta que ainda não existe (com as pastas acima dela) é criada e
+  fica no disco, como já fazia o `--file`; antes o comando parava com `folder not found`. Só o arquivo temporário do teste é
+  apagado. Um caminho que não pode virar pasta (abaixo de um arquivo, sem permissão) dá `could not create the folder` com a dica;
+  um arquivo passado como pasta dá `not a folder`.
 - **Windows e Linux com o mesmo suporte (ADR-0019, substitui o ADR-0011):** nenhum dos dois é mais o sistema principal.
 
 ### Corrigido
@@ -103,6 +113,17 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   com erro (`run lost: process <pid> is gone without an end event`, código 2). Uma execução só fica `lost` quando nem o vigia
   (o processo que gravou o início) nem o filho estão vivos: um filho que saiu enquanto um neto ainda escreve não conta mais como
   perdido. O `--follow` lê só os eventos da execução que segue.
+- **`nvidia-smi` dos drivers antigos (Windows):** drivers anteriores aos DCH (369.09, GeForce GT 740M) instalam o `nvidia-smi` em
+  `Program Files\NVIDIA Corporation\NVSMI`, fora do PATH e do System32. A placa ficava sem o backend `cuda`, sem banda declarada,
+  sem temperatura no `get usage` e com a dica de instalar o driver que já tinha. O inventário e o uso ao vivo procuram também ali.
+- **GPU NVIDIA Kepler (3.x) sem TOPS declarado:** a arquitetura faltava na tabela por SM. Como a Maxwell, não tem aritmética fp16
+  nem produto int8: o fp16 conta a taxa fp32 (192 núcleos × 2 por SM) e o int8 fica `null` (a GeForce GT 740M sai com 0,79 TOPS fp16).
+- **Dica de um chip que o runtime instalado não lista:** com o OpenVINO instalado (ele mede a CPU), a HD Graphics 4400, que ele
+  não lista, continuava com a dica de instalar o OpenVINO. Quando o runtime da dica já respondeu por outro chip da máquina, a dica
+  diz que ele está instalado mas não lista este (pode não suportar essa geração).
+- **`declared_source` cobre todos os números declarados:** uma GPU integrada ou NPU sem runtime recebia a banda da RAM do sistema e
+  saía com `declared_source: null`; com o catálogo de um runtime, a origem falava só dos TOPS. Quando a banda vem da RAM, a origem
+  diz isso (`memory bandwidth: the system RAM …`), também na CPU.
 - **PCIe de um chip sem link (Linux):** uma GPU integrada que o sysfs descreve com `Unknown` e largura `255` (HD Graphics 520)
   saía com `max_pcie_lane_count: 255`. Só vale uma largura real (1, 2, 4, 8, 12, 16 ou 32); o resto vira `null`, como a geração.
 - **Dica de um chip cujo runtime não mede:** uma placa que já lista um runtime (`cuda:0`, pelo `nvidia-smi`) mas sem Python que

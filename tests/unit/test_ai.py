@@ -47,6 +47,15 @@ def test_the_nvidia_card_from_the_driver_computation():
                   'declared_source': 'driver: SM count × clock × the per-SM dense rate of compute capability 8.9'}]
 
 
+def test_a_kepler_card_counts_its_fp32_rate_for_fp16():
+    """Kepler (3.x: 192 cores per SM, no fp16 arithmetic nor int8 dot product) was missing from the table and came out with no TOPS.
+    The driver attributes of a GeForce GT 740M (3.5, 2 SMs at 1032.5 MHz, 900 MHz × 64-bit DDR3), read on that card"""
+    from hw_ai_probe.inventory.backends import cuda
+    r = cuda.capability(None, attributes=lambda: {0: {16: 2, 13: 1032500, 36: 900000, 37: 64, 75: 3, 76: 5}})[0]
+    assert r['declared_fp16_tops'] == pytest.approx(2 * 1.0325e9 * 384 / 1e12, abs=0.01) and r['declared_int8_tops'] is None
+    assert r['declared_memory_bandwidth_gb_s'] == pytest.approx(14.4)
+
+
 def test_an_nvidia_card_of_unknown_architecture_has_no_tops_but_has_bandwidth():
     from hw_ai_probe.inventory.backends import cuda
     r = cuda.capability(None, attributes=lambda: {0: {16: 100, 13: 2000000, 36: 10000000, 37: 256, 75: 15, 76: 0}})[0]
@@ -75,6 +84,18 @@ def test_declared_merges_the_sources_per_device():
     assert r['npu.0']['declared_int8_tops'] is None and r['npu.0']['memory_mb'] == 16000
     assert r['cpu.0']['memory_mb'] == 32000 and r['cpu.0']['declared_int8_tops'] == pytest.approx(6.14, abs=0.01)
     assert all(contract.validate(x, 'capability_row') == [] for x in r.values())
+
+
+def test_the_source_says_when_the_bandwidth_is_the_system_ram():
+    """an integrated GPU or NPU with no plugin entry took the RAM bandwidth but kept declared_source null (a number with no
+    source: seen on an Intel HD Graphics 4400 with no runtime); with a plugin entry for the TOPS, the source covered only the TOPS"""
+    r = {x['device']: x for x in ai.declared(_inventory(), plugins=lambda: [
+        {'backend': 'openvino', 'device': 'GPU.0', 'declared_int8_tops': 18.43, 'declared_fp16_tops': 9.22,
+         'declared_memory_bandwidth_gb_s': None, 'declared_source': 'OpenVINO DEVICE_GOPS'}])}
+    assert r['npu.0']['declared_memory_bandwidth_gb_s'] and r['npu.0']['declared_source'] == ai.RAM_BANDWIDTH_SOURCE
+    assert r['gpu.1']['declared_source'] == f'OpenVINO DEVICE_GOPS; {ai.RAM_BANDWIDTH_SOURCE}'
+    assert r['cpu.0']['declared_source'].endswith(f'; {ai.RAM_BANDWIDTH_SOURCE}')
+    assert r['gpu.0']['declared_source'] is None and r['gpu.0']['declared_memory_bandwidth_gb_s'] is None   # discrete, no entry: nothing declared
 
 
 # ---------------- score ----------------

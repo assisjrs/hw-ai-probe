@@ -1,7 +1,15 @@
 """DirectML: present when ONNX Runtime has the DmlExecutionProvider (here or in the Python the library configuration points to). The
-DirectML index (the ONNX Runtime device_id) is the adapter order in DXGI: each GPU gets its own; without DXGI, it applies to all."""
+DirectML index (the ONNX Runtime device_id) is the adapter order in DXGI: each GPU gets its own; without DXGI, it applies to all.
+It also measures each adapter (_measure_directml.py), in the Python that has ONNX Runtime with DirectML, NumPy and ONNX."""
+import json, os
+
 NAME = 'directml'
 MODULE = 'onnxruntime'
+MEASURED_TYPES = ('gpu',)                 # run benchmark ai: the DXGI adapters
+MEASURE_HINT = ('install ONNX Runtime with DirectML, NumPy and ONNX in a Python environment (pip install onnxruntime-directml numpy onnx), '
+                'then: hw-ai-probe set backend-python directml <that python>')
+MEASURE_TIME_S = 900                      # a 2013 integrated GPU runs a 4096 matmul in ~6 s; the script times each test for seconds
+LARGEST_GPU_CACHE_MB = 128               # the largest last-level cache of a GPU (RX 6900: 128 MB Infinity Cache); DirectML does not report it
 PROVIDER = 'DmlExecutionProvider'
 QUERY = 'import json, onnxruntime; print(json.dumps(onnxruntime.get_available_providers()))'
 
@@ -24,3 +32,21 @@ def detect(ctx):
     if not adapters: return [{'type': 'gpu', 'name': None, 'backend': {'name': NAME}, 'all': True}]
     return [{'type': 'gpu', 'name': a['name'], **({'model': f'pci:{a["vendor_id"]}:{a["device_id"]}'} if a.get('vendor_id') and a.get('device_id') else {}),
              'backend': {'name': NAME, 'index': a['index']}} for a in adapters]
+
+
+def measure(ctx, target, seconds):
+    """measures the adapter `target` (the DirectML index) in the Python that has ONNX Runtime with DirectML; without that Python, or
+    without an adapter index (no DXGI: DirectML listed for every GPU), None"""
+    if target is None: return None
+    py = ctx.python_for(NAME, MODULE, accepts=(QUERY, lambda v: isinstance(v, list) and PROVIDER in v))
+    if not py: return None
+    from hw_ai_probe import ai
+    sizes, no_room = ai.host_bandwidth_sizes(ctx, f'adapter {target}')      # the matrices are built in the host RAM first (ADR-0014)
+    if no_room: return no_room
+    sizes = [t for t in sizes if t >= 2 * LARGEST_GPU_CACHE_MB] or [max(sizes)]   # above the GPU's own cache too (ADR-0007, ADR-0015)
+    script = os.path.join(os.path.dirname(__file__), '_measure_directml.py')
+    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), ','.join(str(t) for t in sizes), str(ai.measure_limit_s(MEASURE_TIME_S))],
+                         MEASURE_TIME_S)   # -I: no plugins folder on the path; the limit lets the script answer in time (ADR-0020)
+    try: return json.loads((output or '').strip().splitlines()[-1])
+    except (ValueError, IndexError): return {'problem': f'the DirectML measurement on adapter {target} gave no answer (timeout or crash)',
+                                             'hint': 'run it again; if it repeats, update the GPU driver and onnxruntime-directml'}

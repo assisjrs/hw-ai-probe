@@ -27,6 +27,19 @@ def test_cuda_retries_without_the_capability_field():
     assert r[0]['name'] == 'Old GPU' and r[0]['instructions'] == [] and r[0]['precisions'] == ['fp32']
 
 
+def test_cuda_finds_the_tool_of_older_drivers_outside_path(monkeypatch):
+    """drivers before the DCH ones (369.09, GeForce GT 740M) install nvidia-smi in Program Files\\NVIDIA Corporation\\NVSMI, outside
+    PATH and System32: the card had no cuda backend and its hint asked to install the driver it already had"""
+    import os
+    monkeypatch.setenv('ProgramW6432', 'C:\\PF')
+    old = os.path.join('C:\\PF', 'NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe')
+    cmds = []
+    def run_cmd(cmd, timeout=60): cmds.append(cmd); return None if 'compute_cap' in cmd[1] else '0, GeForce GT 740M, 2048, 369.09\n'
+    r = cuda.detect(ctx(system='Windows', run_cmd=run_cmd, find=lambda n: n if n == old else None))
+    assert r[0]['name'] == 'GeForce GT 740M' and r[0]['backend'] == {'name': 'cuda', 'index': 0} and cmds[0][0] == old
+    assert cuda.detect(ctx(system='Linux', run_cmd=run_cmd, find=lambda n: n if n == old else None)) is None   # a Windows folder only
+
+
 def test_cuda_disappears_without_the_tool_or_with_bad_output():
     assert cuda.detect(ctx()) is None
     assert cuda.detect(ctx(run_cmd=lambda c, timeout=60: 'garbage', find=lambda n: '/x')) is None
