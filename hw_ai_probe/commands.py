@@ -84,7 +84,8 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
              'up to 8 GB and then 1 point each time it doubles (16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5); compute is the geometric '
              'mean of the checked int8 and fp16; no ceiling (older chips below 1000, newer above); null without measures',
     'checked': 'true when every measured number passed its check', 'check': 'what was checked and the errors found',
-    'problem': 'why the chip was not measured', 'hint': 'what to do about it',
+    'problem': 'why the chip was not measured', 'hint': 'what to do about it; on a chip measured by a runtime that measures no compute '
+                                                        '(vulkan: bandwidth only), what gives it TOPS and a score',
     'peak_temperature_c': 'the hottest reading of the sensor of the chip itself while it was measured; null when the library does not read '
                           'its sensor (today, the cards a runtime plugin reads usage from) or the chip has none: an integrated GPU '
                           'shares the CPU die, see peak_cpu_temperature_c',

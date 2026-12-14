@@ -127,7 +127,8 @@ Run the same day in 25 s, matrix × vector in fp32 in a compute shader, checked 
 | `gpu.0` RTX 4060 | 225.8 GB/s | 241.8 GB/s | 241.8 GB/s (94%) | 256.0 | CUDA 248.2, DirectML 228.8 | 1.5B 293.1, 3B 146.5, 7B 62.8 |
 | `gpu.1` Arc | 68.7 GB/s | 68.7 GB/s | 68.7 GB/s (77%) | 89.6 | OpenVINO 48.6, DirectML 71.1 | 3B 41.6, 7B 17.8, 14B 8.9 |
 
-Both rows are `checked: true` with int8 and fp16 `null` ("not measured by vulkan") and no score. On the Arc, Vulkan holds about
+Both rows are `checked: true` with int8 and fp16 `null` ("not measured by vulkan") and no score. With only wgpu installed, the
+Arc's row also has a `hint` for TOPS and score (DirectML or OpenVINO); with `--backend vulkan`, none. On the Arc, Vulkan holds about
 69 GB/s at both sizes, where OpenVINO and DirectML fell to 7 and 23 GB/s at some sizes.
 
 ### LLM size band (ADR-0021)

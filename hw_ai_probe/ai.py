@@ -261,24 +261,36 @@ def _bandwidth_only_backends():
             and not {'int8', 'fp16'} & set(mod.MEASURES)}
 
 
+def _hint_text(d, hints, names):
+    """the measuring hints of these backends for the chip (hints: {backend: text or function of the device}), joined"""
+    return '; or '.join(dict.fromkeys(h(d) if callable(h) else h for h in (hints[n] for n in names)))
+
+
+def _compute_hint(d, hints, measured=()):
+    """what gives TOPS and a score to a chip whose runtimes measure no compute (only bandwidth, such as Vulkan; ADR-0024): the
+    measuring hint of the compute runtimes it lists that measured nothing, else the compute runtimes that can measure it; None
+    when no runtime can"""
+    bw_only = _bandwidth_only_backends()
+    listed = [b['name'] for b in d.get('backends') or [] if b['name'] in hints and b['name'] not in bw_only and b['name'] not in measured]
+    if listed: return 'for TOPS and score: ' + _hint_text(d, hints, listed)
+    compute = [n for n in measuring_backends(d) if n not in bw_only]
+    if not compute: return None
+    backend = compute[0] if len(compute) == 1 else '<backend>'
+    return (f"for TOPS and score, install {' or '.join(compute)} in a Python environment and point the library to it: "
+            f'hw-ai-probe set backend-python {backend} <python> (or set python-search <folder>)')
+
+
 def _no_runtime_hint(d, hints, backends=None):
     """what to do when no runtime measures the chip: the device hint (what to install for it); else what the runtimes it already
-    lists need in order to measure (hints: {backend: text or function of the device}), plus compute runtimes when all listed
-    backends only measure bandwidth (unless filtered by --backend); else the runtimes that can measure it.
+    lists need in order to measure (hints: {backend: text or function of the device}), plus what gives it TOPS and a score when
+    those runtimes measure no compute (unless the run was limited with --backend); else the runtimes that can measure it.
     backends: only the runtimes the run was asked to use (None = all)"""
     if d.get('hint'): return d['hint']
     listed_names = [b['name'] for b in d.get('backends') or [] if b['name'] in hints and (not backends or b['name'] in backends)]
-    listed = list(dict.fromkeys(h(d) if callable(h) else h for h in (hints[n] for n in listed_names)))
-    if listed:
-        text = '; or '.join(listed)
-        bw_only = _bandwidth_only_backends()
-        if not backends and set(listed_names) <= bw_only:
-            compute = [n for n in measuring_backends(d) if n not in bw_only and n not in listed_names]
-            if compute:
-                backend = compute[0] if len(compute) == 1 else '<backend>'
-                text += (f"; for TOPS and score, install {' or '.join(compute)} in a Python environment and point the library to it: "
-                         f'hw-ai-probe set backend-python {backend} <python> (or set python-search <folder>)')
-        return text
+    if listed_names:
+        text = _hint_text(d, hints, listed_names)
+        compute = None if backends or not set(listed_names) <= _bandwidth_only_backends() else _compute_hint(d, hints)
+        return f'{text}; {compute}' if compute else text
     found = measuring_backends(d); backend = found[0] if len(found) == 1 else '<backend>'
     return (f"install {' or '.join(found) or 'an AI runtime'} in a Python environment and point the library to it: "
             f'hw-ai-probe set backend-python {backend} <python> (or set python-search <folder>)')
@@ -422,6 +434,8 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
                                                 x['score'] or 0))
         others = [f"{x['backend']}: {x['problem']}" for x in candidates if x is not chosen and x.get('problem')]
         if others: chosen['check'] = '; '.join([*([chosen['check']] if chosen.get('check') else []), *others])
+        if not backends and not chosen.get('problem') and chosen['backend'] in _bandwidth_only_backends():   # measured, no compute: what gives TOPS
+            chosen['hint'] = _compute_hint(d, hints, measured={b for b, _ in measures})
         bandwidths = [chosen.get('memory_bandwidth_gb_s')] + [t.get('bandwidth_gb_s') for b, m in measures if b == chosen['backend']
                                                              for t in m.get('tests') or [] if t.get('checked') and t.get('bandwidth_gb_s')]
         chosen.update(llm_tokens(max((x for x in bandwidths if x), default=None), chosen.get('memory_mb')))

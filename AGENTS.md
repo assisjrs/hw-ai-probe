@@ -126,6 +126,7 @@ error shape for every command, so whoever learns one command can guess the other
 `api-resources`. The engine is `hw_ai_probe/console.py` (generic: it knows nothing about hardware, so a program that uses the lib
 can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
 - **Shape:** `hw-ai-probe <verb> <resource> [name...] [--option value | --flag] [-o table|wide|json] [--no-headers]`.
+  `--option=value` is the same as `--option value`, for every option, `-o`/`--output` included (`--output=json`).
   Verbs are plain English actions (`get`, `describe`, `scan`, `run`, `set`, `logs`); resources are nouns, plural for lists
   (`get devices`) and singular for one item (`describe device gpu.0`). The console passes what comes after `--` untouched only
   to a command registered with `takes_command=True`; every other command refuses it (exit 2), and the usage line shows
