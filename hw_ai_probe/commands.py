@@ -318,7 +318,9 @@ def register_sentinel(con):
     @con.command('get', 'runs', 'the runs in a log and the state of each one: --log <file.jsonl>', aliases=('run',),
                  columns=('run', 'status', 'task', 'device', 'elapsed_s', 'problem'), fields=RUN_FIELDS, options=('log',))
     def _runs(names, options, rest):
-        return common.sanitize([r for r in sentinel.health(_log(options)) if not names or r['run'] in names])
+        rs = sentinel.health(_log(options)); missing = [n for n in names if n not in {r['run'] for r in rs}]
+        if missing: raise Error(f'unknown run: {missing[0]}', 'list the runs with: get runs --log <file.jsonl>')
+        return common.sanitize([r for r in rs if not names or r['run'] in names])
 
     @con.command('get', 'health', 'health check of the runs in a log (stalled and failed ones): --log <file.jsonl>', fields=HEALTH_FIELDS, options=('log',))
     def _health(names, options, rest):

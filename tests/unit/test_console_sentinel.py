@@ -63,6 +63,14 @@ def test_logs_run_follow_also_removes_the_user_folder(capsys, tmp_path):
     assert exit_code == 0 and 'secret' in out and home_dir.lower() not in out.lower() and home_dir.replace('\\', '\\\\').lower() not in out.lower()
 
 
+def test_get_runs_with_a_name_not_in_the_log_is_an_error(log, capsys):
+    """get runs <typo> answered '(nothing)' with exit 0, as if the run had not started yet; logs run <typo> already said 'unknown run'.
+    A name that is not in the log is an error that says how to list them; the names that are there still filter"""
+    assert [r['run'] for r in _json(capsys, 'get', 'runs', 'ok-1', '--log', log)] == ['ok-1']
+    e = _json(capsys, 'get', 'runs', 'ok-1', 'typo', '--log', log, code=2)
+    assert e['error'] == 'unknown run: typo' and 'get runs --log' in e['hint']
+
+
 def test_logs_run_follow_ends_when_the_run_is_lost(capsys, tmp_path, monkeypatch):
     """a run whose process died without an end event never writes one: --follow waited forever. Once the run is lost (as get runs
     says), it prints what there is and ends with an error that names the process"""
