@@ -27,7 +27,7 @@ Each runtime lives in its own Python environment; the library found them with `s
 |---|---|---|
 | PyTorch 2.7.1 + CUDA 12.8, NumPy 2.3.5, Python 3.12.16 | yes (the first environment with `torch` in the search folder) | `gpu.0` as `cuda:0` |
 | OpenVINO 2026.5.0 + NumPy 2.5.5, Python 3.12.16 | yes | all four chips: `CPU`, `GPU.0` (the Arc), `GPU.1` (the RTX 4060, through its OpenCL driver) and `NPU` |
-| ONNX Runtime with DirectML | no (the installed ONNX Runtime builds have CUDA, TensorRT or Azure, not DirectML) | — |
+| ONNX Runtime 1.24.4 with DirectML + NumPy 2.5.5 + ONNX 1.23.2, Python 3.12.16 | yes, in an environment of its own added to the search folders (`set python-search <folder> --add`) | both GPUs: `directml:1` the RTX 4060, `directml:0` the Arc (the DXGI order of this laptop) |
 
 Vulkan is listed as a backend of both GPUs (`vulkan:0` the Arc, `vulkan:1` the RTX); the library does not measure with it.
 
@@ -38,7 +38,7 @@ Vulkan is listed as a backend of both GPUs (`vulkan:0` the Arc, `vulkan:1` the R
 | `version`, `help`, `api-resources` (also `-o json`) | name, version, every verb and resource | as expected (0.3.1; 13 commands plus the built-in ones) |
 | `explain <resource>` for each resource, `explain <unknown>` | the meaning of each field; an unknown resource is an error with a hint | as expected; the singular aliases (`device`, `run`) give the same text |
 | `completion powershell`, `completion bash`, `completion zsh` | a Tab-completion script for `hw-ai-probe` and `hw`; an unknown shell is an error | as expected |
-| `get devices -o wide` | `cpu.0`, `gpu.0` (the card with the most dedicated memory), `gpu.1`, `npu.0`; backends per chip; a hint where a chip has none | as expected, in 2-3 s. Without the runtimes: `gpu.0` `cuda:0, vulkan:1` (from the driver), `gpu.1` `vulkan:0`, `npu.0` with the OpenVINO hint, and `gpu.1` with no hint (Vulkan counts as a backend, as the `hint` field promises). With them: `cpu.0` `openvino:CPU`, `gpu.0` adds `openvino:GPU.1`, `gpu.1` `openvino:GPU.0`, `npu.0` `openvino:NPU`, and the precisions of the Arc (`fp32, fp16, int8`) and the NPU (`fp16, int8`) |
+| `get devices -o wide` | `cpu.0`, `gpu.0` (the card with the most dedicated memory), `gpu.1`, `npu.0`; backends per chip; a hint where a chip has none | as expected, in 2-3 s. Without the runtimes: `gpu.0` `cuda:0, vulkan:1` (from the driver), `gpu.1` `vulkan:0`, `npu.0` with the OpenVINO hint, and `gpu.1` with no hint (Vulkan counts as a backend, as the `hint` field promises). With them: `cpu.0` `openvino:CPU`, `gpu.0` adds `openvino:GPU.1`, `gpu.1` `openvino:GPU.0`, `npu.0` `openvino:NPU`; with DirectML too, `gpu.0` adds `directml:1` and `gpu.1` `directml:0`; and the precisions of the Arc (`fp32, fp16, int8`) and the NPU (`fp16, int8`) |
 | `describe device <id>`, unknown id, missing id | every field of the device; an error with a hint | as expected |
 | `scan devices`, `scan devices --file <new folder>/inv.json` | the inventory shown or written, missing folders created | as expected (4 devices, RAM modules, disk, 6 sound devices, `warnings: []`) |
 | `get capability -o wide` | declared TOPS, bandwidth and AI memory per chip, with the source | as expected; the Arc and the NPU have declared TOPS only with OpenVINO installed (`DEVICE_GOPS`), see the table below |
@@ -48,6 +48,7 @@ Vulkan is listed as a backend of both GPUs (`vulkan:0` the Arc, `vulkan:1` the R
 | `run benchmark memory` (also `--size-mb 512 -o json`) | GB/s of a checked copy | as expected (below) |
 | `run benchmark disk --folder <new folder>` (also `--size-mb 1024 --file <f.json>`); without `--folder`; `memory --folder` | MB/s of a checked write and unbuffered read, the folder created; the two errors with hints | as expected; the test file is removed, the folder stays |
 | `run benchmark ai` | each chip measured by a runtime, or a row that says what to install | all four chips measured and checked in 404 s (below). Without any runtime: every chip unmeasured in 2 s, with `problem` and `hint`; before the fix, the hint of the Arc offered CUDA (see Problems) |
+| `run benchmark ai gpu.0 gpu.1 --backend directml` | both GPUs measured by DirectML only; a wrong result is rejected by the check | both measured and checked in 64 s, each with its own numbers (the RTX at 71 °C while measured: the adapter goes by its LUID, see CHANGELOG.md, "Não lançado"); on the Arc, the two fp16 matmuls gave wrong results and were rejected (below) |
 | `run benchmark ai` errors (`--backend bogus`, `gpu.9`, `--seconds abc`), `run benchmark bogus` | `error:` + `hint:`, exit code 2 | as expected |
 | `get runs`, `get health`, `logs run` | the state of each run; `out_of_memory`, `nonzero_exit` and `timeout` classified; temperatures with `sensors`; a run whose process is gone becomes `lost` | as expected: a run that ends well (`ok`, 0.9 s, `gpu.0:53`), one that raises a CUDA out-of-memory (`out_of_memory`), a command that printed `working` and exited with 3 (`exit code 3: working`), a command stopped after 2 s (`timeout`, exit code 124), and a run whose process exited without an end event (`running` for the first 60 s, then `lost`) |
 | errors (unknown option, output format, verb, resource, device, run; `--` with a command; a missing or absent `--log`) | `error:` + `hint:`, exit code 2 (`-o json`: `{"error", "hint"}`) | as expected |
@@ -96,6 +97,26 @@ Measured against declared: `cpu.0` int8 2.26 of 4.22 TOPS (54%), fp16 0.68 of 1.
 bandwidth 248.2 of 256 (97%); `gpu.1` int8 6.81 of 18.43 (37%), fp16 3.14 of 9.22 (34%), bandwidth 48.6 of 89.6 (54%); `npu.0`
 int8 4.61 of 11.47 (40%), fp16 2.62 of 5.73 (46%), bandwidth 48.5 of 89.6 (54%).
 
+### DirectML (`--backend directml`)
+
+Run the same day, in 64 s, with the GPUs idle (checked against NumPy by the maxima and sums of each row/channel):
+
+| Test | Precision | `gpu.0` RTX 4060 | `gpu.1` Arc |
+|---|---|---|---|
+| matmul 4096 | fp16 | 30.27 TOPS, error 0.33% | wrong result (error 1986%), rejected |
+| matmul 4096 | int8 | 4.64 TOPS, exact | 0.23 TOPS, exact |
+| matmul 512x4096 (LLM prefill) | fp16 | 26.48 TOPS | wrong result (error 764%), rejected |
+| matmul 512x4096 (LLM prefill) | int8 | 4.38 TOPS | 0.22 TOPS |
+| conv3x3 512ch 28x28 | fp16 | 12.38 TOPS | 1.74 TOPS, error 0.99% |
+| matrix × vector 256 / 512 MB | fp16 | 184.9 / 228.8 GB/s | 22.8 / 71.1 GB/s |
+| chip | | int8 4.64, fp16 30.27, 228.8 GB/s, startup 3.2 s, score 1394, peak 71 °C | int8 0.23, fp16 1.74, 71.1 GB/s, startup 5.4 s, score 460 |
+
+Against the other runtimes: on the RTX, DirectML's fp16 matmul (30.3 TOPS, with the 0.3% error of fp16 accumulation) beats the
+fp32-accumulation rate of CUDA (25.1), but its int8 (`MatMulInteger`) reaches only 4.6 TOPS against 84.9 with CUDA, so CUDA keeps
+the best score (2254 against 1394). On the Arc, DirectML's bandwidth (71.1 GB/s at 512 MB, 79% of the RAM) is higher than
+OpenVINO's (48.6 GB/s), but its int8 is 30× slower and its fp16 matmul is wrong; OpenVINO keeps the best score (787 against 460).
+DirectML reports neither `int8_runs_as` nor `release_s`, as documented.
+
 ### LLM size band (ADR-0021)
 
 Ceilings in tokens/s, int4, from each chip's best checked bandwidth (the three largest sizes that fit its memory with 1 GB
@@ -134,7 +155,13 @@ Open:
   `run benchmark ai` cannot measure with it; the hint to install a measuring runtime appears only in the benchmark row.
 - No CPU temperature: the ACPI thermal zone this library reads on Windows (`MSAcpi_ThermalZoneTemperature`) is not supported by
   this laptop's firmware, so `get usage` and every `peak_cpu_temperature_c` are null. This is the documented behaviour; it means
-  the CPU and the two chips that share its die (Arc, NPU) have no temperature here.
+  the CPU and the two chips that share its die (Arc, NPU) have no temperature here. Other sources tried without administrator
+  rights, none with a reading: the `Thermal Zone Information` performance counter (absent), `Win32_TemperatureProbe` (5 probes,
+  all without a reading), Level Zero Sysman (`ze_loader.dll` of the Intel driver: the Arc, no temperature sensor), the Intel
+  Graphics Control Library (`ControlLib.dll`: the Arc reports clock, energy and activity, not its temperature) and the vendor's
+  WMI namespace (access denied).
+- DirectML on the Arc: both fp16 matmuls give wrong results (the check rejects them; the fp16 convolution and every int8 test
+  are right), with driver 32.0.101.9028. Not a library defect; whether another driver fixes it was not checked.
 - `memory_mb` of the RTX 4060 is 8188 in `get devices` and `get capability` but 7956 in `get usage` (the total minus the 232 MB the
   driver reserves, as `nvidia-smi` shows it): the same field with two values.
 - The Arc's bandwidth falls from 48 GB/s (64 and 128 MB) to about 7 GB/s (256 and 512 MB), with 74% of the RAM in use by other
