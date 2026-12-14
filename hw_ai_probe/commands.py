@@ -12,7 +12,7 @@ DEVICE_FIELDS = {
     'type': 'cpu, gpu, npu or unknown (in disks: ssd, hdd or unknown; in memory modules: DDR4, DDR5…)', 'identified': 'true when the operating system said what the device is (false: raw has what it said)',
     'vendor': 'manufacturer as reported', 'name': 'commercial name (in audio: the sound device)', 'model': 'model or hardware id (pci:<vendor>:<device> for PCI)',
     'driver_version': 'driver version', 'firmware_version': 'firmware version, when known', 'memory_mb': 'dedicated memory in MB (null if unknown); in memory: the system RAM; in modules: the size of the module',
-    'shared_memory': 'true when it uses system memory',
+    'shared_memory': 'true when a GPU or NPU uses system memory instead of memory of its own (false for the CPU)',
     'max_pcie_generation': 'the highest PCIe generation of its link (4 = PCIe 4.0); null for chips inside the processor (no PCIe link)',
     'max_pcie_lane_count': 'the most PCIe lanes of its link (16 = x16); it decides how fast a model loads and how offload suffers', 'instructions': 'instruction sets (cpu) or architecture tags',
     'precisions': 'numeric precisions it computes in (fp32, fp16, bf16, int8…)',
@@ -77,7 +77,7 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
     'int8_runs_as': 'the precision the runtime really used for the best int8 test, read from the compiled model (int8; fp16/fp32 = emulated, '
                     'not counted; null = the runtime does not report it, e.g. an NPU or DirectML)',
     'runs_as': 'one test: the precision it really ran in, read from the compiled model or the model it ran (null when the runtime does '
-               'not report it)',
+               'not report it or the test did not run)',
     'precision': 'one test: fp16 or int8',
     'score': 'the chip score: 1000 × cube root of (compute/10 TOPS × bandwidth/100 GB/s × memory axis); the memory axis is memory/8 GB '
              'up to 8 GB and then 1 point each time it doubles (16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5); compute is the geometric '

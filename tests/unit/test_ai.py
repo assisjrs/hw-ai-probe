@@ -202,6 +202,61 @@ def test_the_measurement_scripts_run_isolated_from_the_plugins_folder():
     assert all(c[1] == '-I' for c in calls) and len(calls) == 2
 
 
+def _cuda_measure_with(answer):
+    from hw_ai_probe.inventory.backends import cuda
+    import json
+    ctx = type('C', (), {'python_for': lambda self, *a, **k: 'py', 'run_cmd': lambda self, cmd, t: json.dumps(answer)})()
+    return cuda.measure(ctx, 0, 1)
+
+
+def test_cuda_fp16_on_a_chip_without_fp16_math_runs_as_fp32():
+    """compute capability 5.0 has no fp16 arithmetic (from 5.3 on, cuda.MIN_PRECISION): the card measured the fp32 rate while every
+    output said fp16 ran as fp16, against the inventory's 'precisions: fp32'. The script reports the capability; the plugin decides"""
+    tests = [{'test': 'matmul 4096', 'precision': 'fp16', 'runs_as': 'fp16', 'checked': True},
+             {'test': 'matrix x vector 128 MB', 'precision': 'fp16', 'runs_as': 'fp16', 'checked': True},
+             {'test': 'matmul 4096', 'precision': 'int8', 'runs_as': None, 'checked': False}]
+    m = _cuda_measure_with({'precision': 'f16', 'compute_capability': [5, 0], 'tests': tests, 'checked': {'fp16': True}})
+    assert m['precision'] == 'f32' and [t['runs_as'] for t in m['tests']] == ['fp32', 'fp32', None] and 'compute_capability' not in m
+    r = ai.measure(_inventory(), None, ['cpu.0'], meters={'openvino': lambda c, a, s: {**_m(2.0, 0.6, 60.0, []), 'precision': m['precision']}},
+                   declared_from=lambda inv: [])
+    assert r['devices'][0]['fp16_runs_as'] == 'fp32'
+    native = _cuda_measure_with({'precision': 'f16', 'compute_capability': [7, 5], 'tests': [dict(tests[0])]})
+    assert native['precision'] == 'f16' and native['tests'][0]['runs_as'] == 'fp16'
+
+
+def _fake_torch_cuda_script(monkeypatch, **cuda):
+    """the CUDA script with a fake torch: these tests run without PyTorch, so in the CI too"""
+    import types
+    ns = types.SimpleNamespace
+    torch = {'cuda': ns(synchronize=lambda: None, empty_cache=lambda: None, **cuda), 'nn': ns(functional=ns()), 'float16': None}
+    return _measure_script(monkeypatch, '_measure_cuda.py', {'torch': torch, 'torch.nn': torch['nn'], 'torch.nn.functional': ns()})
+
+
+def test_a_cuda_test_that_did_not_run_says_no_execution_precision(monkeypatch):
+    """cuBLAS refused int8 on a 5.0 card (CUBLAS_STATUS_NOT_SUPPORTED): the row had no result but still said runs_as int8. A test that
+    ran and checked before a later step failed did run: it keeps its precision"""
+    mod = _fake_torch_cuda_script(monkeypatch)
+    out, best, notes = {'tests': []}, {'fp16': None, 'int8': None}, []
+    def refused(*a): raise RuntimeError('CUDA error: CUBLAS_STATUS_NOT_SUPPORTED when calling cublasLtMatmul')
+    mod._test('matmul 4096', 'int8', out, best, notes, lambda: (1, 2), refused, 1, lambda c, a, b: (True, 0.0, 'ok'), 0.01)
+    assert out['tests'][0]['runs_as'] is None and out['tests'][0]['checked'] is False and 'not available' in notes[0]
+    monkeypatch.setattr(mod, '_throughput', lambda f, s: (_ for _ in ()).throw(RuntimeError('out of memory')))
+    monkeypatch.setattr(mod, '_slow', lambda first_s, seconds: False)
+    mod._test('matmul 8192', 'fp16', out, best, notes, lambda: (1, 2), lambda a, b: 0, 1, lambda c, a, b: (True, 0.001, 'ok'), 0.01)
+    assert out['tests'][1]['runs_as'] == 'fp16' and out['tests'][1]['error_pct'] == 0.1
+
+
+def test_a_cuda_bandwidth_size_that_did_not_run_says_no_execution_precision(monkeypatch):
+    """a bandwidth size that ran out of memory kept runs_as fp16, the same defect as the compute tests"""
+    import types
+    def no_memory(*a, **k): raise RuntimeError('CUDA out of memory')
+    mod = _fake_torch_cuda_script(monkeypatch, get_device_properties=lambda i: types.SimpleNamespace(L2_cache_size=2 ** 20))
+    monkeypatch.setattr(mod, 'torch', types.SimpleNamespace(**{**vars(mod.torch), 'randn': no_memory}))
+    out = {'tests': [], 'checked': {}, 'check': []}
+    mod._bandwidth('cuda:0', None, 0.01, [64], out, 0)
+    assert out['tests'][0]['runs_as'] is None and out['checked']['bandwidth'] is False
+
+
 def test_the_readme_states_the_same_reference_as_the_code():
     """the reference lives in the code (REFERENCE); the README describes it: a number changed on one side only breaks here"""
     import os
@@ -684,15 +739,16 @@ def test_the_measurement_scripts_pass_the_same_device_to_every_step(monkeypatch)
     ns = types.SimpleNamespace
     torch = {'device': lambda s: s, 'Generator': lambda: ns(manual_seed=lambda s: None), 'uint8': None,
              'empty': lambda *a, **k: ns(pin_memory=lambda: 'h'), 'empty_like': lambda *a, **k: 'x',
-             'cuda': ns(init=lambda: None, synchronize=lambda: None, empty_cache=lambda: None), 'nn': ns(functional=ns())}
-    cuda = _measure_script(monkeypatch, '_measure_cuda.py', {'torch': torch, 'torch.nn': torch['nn'], 'torch.nn.functional': ns()})
+             'cuda': ns(init=lambda: None, synchronize=lambda: None, empty_cache=lambda: None,
+                        get_device_capability=lambda i: calls.append(('capability', i)) or (5, 0)), 'nn': ns(functional=ns())}
     calls = []
+    cuda = _measure_script(monkeypatch, '_measure_cuda.py', {'torch': torch, 'torch.nn': torch['nn'], 'torch.nn.functional': ns()})
     monkeypatch.setattr(cuda, '_used_mb', lambda i: calls.append(('used', i)) or 0)
     monkeypatch.setattr(cuda, '_compute', lambda d, g, s, out: calls.append(('computation', d)))
     monkeypatch.setattr(cuda, '_bandwidth', lambda d, g, s, t, out, i: calls.append(('bandwidth', d, i)))
     monkeypatch.setattr(cuda, '_throughput', lambda f, s: 1.0)
     cuda.main(1, 0.01)
-    assert calls == [('used', 1), ('computation', 'cuda:1'), ('bandwidth', 'cuda:1', 1), ('used', 1)]
+    assert calls == [('capability', 1), ('used', 1), ('computation', 'cuda:1'), ('bandwidth', 'cuda:1', 1), ('used', 1)]
     ov = _measure_script(monkeypatch, '_measure_openvino.py', {'numpy': {'random': ns(default_rng=lambda seed: 'rng')},
                                                               'openvino': {'Core': lambda: 'core', 'opset13': ns()}, 'openvino.opset13': {}})
     calls.clear()

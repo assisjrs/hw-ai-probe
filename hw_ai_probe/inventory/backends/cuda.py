@@ -168,6 +168,17 @@ def measure(ctx, target, seconds):
     from hw_ai_probe import ai
     sizes = ','.join(str(t) for t in ai.BANDWIDTH_SIZES_MB)   # the whole list: the card filters by its own L2, not by the CPU cache
     output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), sizes, str(ai.measure_limit_s(MEASURE_TIME_S))], MEASURE_TIME_S)   # -I: without the plugins folder on the path
-    try: return json.loads((output or '').strip().splitlines()[-1])
+    try: m = json.loads((output or '').strip().splitlines()[-1])
     except (ValueError, IndexError): return {'problem': 'the CUDA measurement gave no answer (timeout or crash)', 'hint': 'run it again; '
                                              'if it repeats, check the driver and the PyTorch build (torch.cuda.is_available())'}
+    return _fp16_as_run(m) if isinstance(m, dict) else m
+
+
+def _fp16_as_run(m):
+    """a card below MIN_PRECISION['fp16'] has no fp16 arithmetic: what the script measured in fp16 ran in fp32 (the fp32 rate)"""
+    cap = m.pop('compute_capability', None)
+    if not cap or tuple(cap) >= MIN_PRECISION['fp16']: return m
+    m['precision'] = 'f32'
+    for t in m.get('tests') or []:
+        if t.get('precision') == 'fp16' and t.get('runs_as') == 'fp16': t['runs_as'] = 'fp32'
+    return m

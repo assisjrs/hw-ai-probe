@@ -37,6 +37,19 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - **Windows e Linux com o mesmo suporte (ADR-0019, substitui o ADR-0011):** nenhum dos dois é mais o sistema principal.
 
 ### Corrigido
+- **GPU integrada no Linux sem runtime (ADR-0022):** o coletor do Linux não marcava `shared_memory`. Sem OpenVINO ou Vulkan, uma
+  HD Graphics 520 saía como GPU dedicada, sem a banda da RAM no `get capability`. Uma GPU direto no barramento raiz PCI, sem ponte
+  acima e sem memória própria informada pelo driver, passa a sair como integrada, como no Windows. Numa máquina virtual a regra não
+  vale, porque as nuvens põem a placa dedicada direto no barramento virtual.
+- **`shared_memory` da CPU mudava com o OpenVINO instalado:** o OpenVINO chama a CPU de `INTEGRATED`, e `cpu.0` passava de `false`
+  para `true`. Um runtime não muda mais o `shared_memory` da CPU, e o `explain devices` diz que o campo é das GPUs e NPUs.
+- **fp16 de placa NVIDIA sem fp16 nativo:** numa placa de compute capability abaixo de 5.3 (Kepler e Maxwell, como a GeForce 930M),
+  o CUDA dizia `fp16_runs_as: fp16`, e cada teste dizia `runs_as: fp16`, embora a placa não tenha aritmética fp16 e o número medido
+  seja o de fp32 (o inventário já dizia `precisions: fp32`). Agora sai `fp32`, como no DirectML e no OpenVINO.
+- **Teste do CUDA que não rodou:** um int8 recusado pelo cuBLAS (`CUBLAS_STATUS_NOT_SUPPORTED`) ficava com `runs_as: int8` na tabela
+  de testes, sem resultado; agora fica `null`.
+- **Nota duplicada do int8 emulado no OpenVINO:** o int8 é compilado duas vezes (o padrão do runtime e com saída em fp32), e numa GPU
+  sem int8 o `check` listava o teste duas vezes. Agora é uma nota por teste: `emulated in fp16, then fp32 (not counted)`.
 - **DirectML media a GPU errada num notebook com duas GPUs:** a ordem dos adaptadores no DXGI muda de um processo para outro (a
   preferência de GPU de cada programa a altera). O inventário, no processo do `hw`, via a GeForce GT 740M como adaptador 0, e o
   Python da medida via a HD Graphics 4400 como 0: cada GPU saía com os números da outra. O plugin passa ao script o LUID do
