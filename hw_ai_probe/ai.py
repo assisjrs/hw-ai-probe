@@ -9,7 +9,7 @@ Hardware only: synthetic operations, no model and no task.
 No state: nothing is written here."""
 import contextlib, math, numbers, threading, time
 
-from hw_ai_probe.inventory import backends as _backends
+from hw_ai_probe.inventory import backends as _backends, common as _common
 from hw_ai_probe import power
 
 # the score reference (the chip worth 1000 points); changing these numbers changes every score: it is a new contract version
@@ -22,7 +22,7 @@ def memory_axis(mb):
     with 128 GB does not outscore a much faster card on quantity alone"""
     r = mb / REFERENCE['memory_mb']
     return r if r <= 1 else 1 + math.log2(r)
-AI_TYPES = ('cpu', 'gpu', 'npu')
+AI_TYPES = _common.MEASURABLE_TYPES
 SECONDS_PER_MEASURE = 2.0
 TEMPERATURE_EVERY_S = 2.0       # the sensors are read this often while a chip is measured
 MEASURE_LIMIT_SHARE = 0.75      # a measuring script starts no test past this share of its plugin timeout, so it answers (ADR-0020)
@@ -232,7 +232,7 @@ def plugin_meters():
 
 def measuring_backends(kind):
     """the backends whose plugin measures this type of chip (MEASURED_TYPES of the plugin; without it, every AI type)"""
-    return [name for name, mod in _backends.discover() if hasattr(mod, 'measure') and kind in getattr(mod, 'MEASURED_TYPES', AI_TYPES)]
+    return [name for name, mod in _backends.discover() if _common.measures(mod, kind)]
 
 
 def plugin_measure_hints():

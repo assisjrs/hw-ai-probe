@@ -267,12 +267,23 @@ def integrate(devs, findings):
         d['backends'].append(dict(a['backend']))
 
 
+MEASURABLE_TYPES = ('cpu', 'gpu', 'npu')                   # the chips run benchmark ai measures
+
+
+def measures(plugin, kind):
+    """whether a backend plugin measures this type of chip (its MEASURED_TYPES; without it, every measurable type)"""
+    return hasattr(plugin, 'measure') and kind in getattr(plugin, 'MEASURED_TYPES', MEASURABLE_TYPES)
+
+
 def give_hints(devs, plugins):
-    """an accelerator (gpu, npu) with no backend gets the hint of what to install, from the first plugin that knows (the vendor lives in the plugin).
-    When that runtime already answered for another device, it is installed: the hint says it does not list this one instead"""
+    """an accelerator (gpu, npu) with no backend that measures it gets the hint of what to install, from the first plugin that knows
+    (the vendor lives in the plugin); a backend that only lists it (vulkan) does not count. When that runtime already answered for
+    another device, it is installed: the hint says it does not list this one instead"""
     answered = {b['name'] for x in devs for b in x['backends']}
+    by_name = dict(plugins)
     for d in devs:
-        if d['type'] not in ('gpu', 'npu') or d['backends'] or d['hint']: continue
+        if d['type'] not in ('gpu', 'npu') or d['hint']: continue
+        if any(measures(by_name.get(b['name']), d['type']) for b in d['backends']): continue
         for name, mod in plugins:
             try: h = mod.hint(d) if hasattr(mod, 'hint') else None
             except Exception: h = None                              # noqa: BLE001 — a plugin that breaks does not break the inventory

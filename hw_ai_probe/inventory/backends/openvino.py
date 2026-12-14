@@ -45,7 +45,7 @@ def _raw_in_other_python(ctx):
 
 
 def hint(d):
-    """what to install when the Intel device has no backend"""
+    """what to install when the Intel device has no backend that measures it"""
     if 'intel' not in (d.get('vendor') or '').lower(): return None
     return 'install OpenVINO (pip install openvino) in a Python environment, then: hw-ai-probe set backend-python openvino <that python>'
 

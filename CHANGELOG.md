@@ -189,7 +189,15 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   `declared_source` diz `without tensor cores`.
 - **`shared_memory` da CPU mudava com o runtime instalado:** o OpenVINO chama a sua CPU de `INTEGRATED`, e o `cpu.0` saía com
   `shared_memory: true` com o OpenVINO instalado e `false` sem ele. O mesmo chip dá o mesmo inventário: a CPU fica `false`, e uma
-  GPU ou NPU integrada continua recebendo `true` do runtime.
+  GPU ou NPU integrada continua recebendo `true` do runtime. O `explain devices` dizia "true when it uses system memory", o que
+  uma CPU faz; agora diz que é `true` para a GPU ou NPU integrada e `false` para a CPU e para a placa com memória própria.
+- **Dica de instalação de uma GPU listada só pelo Vulkan:** o Vulkan lista a GPU mas não mede, e a Intel Iris Xe só com ele ficava
+  sem `hint` no `get devices`; o `run benchmark ai` caía então na dica genérica, que mandava instalar `cuda or directml or
+  openvino` numa GPU Intel. Só um backend que mede o tipo do chip conta como "tem backend": a Iris Xe recebe `install OpenVINO`,
+  no inventário e no benchmark.
+- **Descrição do `max_pcie_lane_count`:** dizia "the most PCIe lanes of its link", mas o campo é o máximo que o chip suporta: a
+  GeForce MX450 de um notebook mostra 16 e a placa-mãe a liga em x4, o que o Windows não informa no inventário. O `explain` diz
+  isso e aponta o `pcie_lane_count` do `get usage`, sob carga.
 - **`describe device` e `logs run` com mais de um nome:** `describe device gpu.0 gpu.1` mostrava só o `gpu.0` e descartava o
   `gpu.1` sem aviso (código 0), e `logs run a b` fazia o mesmo com as execuções. Um segundo nome passa a ser erro, com a dica de
   como ver vários (`get devices <ids> -o wide`, `get runs <runs> --log ...`).

@@ -90,6 +90,20 @@ def test_the_install_hint_comes_from_the_plugins_only_for_an_accelerator_without
     assert without['hint'] == 'install FakeRuntime' and with_backends['hint'] is None and cpu['hint'] is None and other['hint'] is None
 
 
+def test_a_backend_that_does_not_measure_does_not_hide_the_install_hint():
+    """an Intel Iris Xe listed only by Vulkan (which lists it, but does not measure) got no hint, and run benchmark ai then fell back
+    to the generic hint, which told it to install CUDA. Only a backend that measures the chip's type stands for 'it has a backend'"""
+    import types
+    igpu = new_device('gpu', name='Fake iGPU', vendor='FakeVendor', backends=[{'name': 'viewer', 'index': 0}])
+    card = new_device('gpu', name='Fake card', vendor='FakeVendor', backends=[{'name': 'meter', 'index': 0}])
+    meter = types.SimpleNamespace(measure=lambda *a: None, MEASURED_TYPES=('gpu',),
+                                  hint=lambda d: 'install FakeRT' if d['vendor'] == 'FakeVendor' else None)
+    viewer = types.SimpleNamespace()
+    common.give_hints([igpu], [('viewer', viewer), ('meter', meter)])
+    common.give_hints([card], [('viewer', viewer), ('meter', meter)])
+    assert igpu['hint'] == 'install FakeRT' and card['hint'] is None
+
+
 def test_a_runtime_already_installed_does_not_ask_to_be_installed():
     """the runtime answered for another chip of the machine (it is installed) but does not list this one: OpenVINO 2026.5 lists the
     i7-4500U but not its HD Graphics 4400, and the GPU kept the hint to install OpenVINO"""
