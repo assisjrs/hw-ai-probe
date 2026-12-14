@@ -187,6 +187,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   45,16 TOPS int8 e 22,58 fp16, cerca de quatro vezes o que o chip faz (mediu 2,73 e 0,46). Com menos de 30 SMs, uma placa 7.5 conta
   a taxa dos núcleos: fp16 ao dobro do fp32 e int8 pelo produto escalar de 4 vias (11,29 e 5,64 TOPS na MX450), e o
   `declared_source` diz `without tensor cores`.
+- **`shared_memory` da CPU mudava com o runtime instalado:** o OpenVINO chama a sua CPU de `INTEGRATED`, e o `cpu.0` saía com
+  `shared_memory: true` com o OpenVINO instalado e `false` sem ele. O mesmo chip dá o mesmo inventário: a CPU fica `false`, e uma
+  GPU ou NPU integrada continua recebendo `true` do runtime.
 
 ### Testado neste hardware
 VM Linux x86-64 de nuvem: Xeon Family 6 Model 173 (4 vCPUs, AMX int8/bf16, AVX-512 com FP16, VNNI), 504 MB de L3 do

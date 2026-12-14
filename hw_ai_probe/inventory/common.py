@@ -262,7 +262,7 @@ def integrate(devs, findings):
         for k in ('vendor', 'name', 'model', 'driver_version', 'firmware_version', 'memory_mb'):
             if d[k] in (None, '') and a.get(k) not in (None, ''): d[k] = a[k]
         for k in ('instructions', 'precisions'): d[k] = _merge(d[k], a.get(k) or [])
-        if a.get('shared_memory'): d['shared_memory'] = True
+        if a.get('shared_memory') and d['type'] != 'cpu': d['shared_memory'] = True   # an integrated accelerator; OpenVINO calls its CPU INTEGRATED too
         d['identified'] = True
         d['backends'].append(dict(a['backend']))
 

@@ -31,6 +31,17 @@ def test_integrate_does_not_overwrite_what_the_system_gave_but_merges_lists():
     assert devs[0]['memory_mb'] == 1000 and devs[0]['precisions'] == ['fp32', 'fp16']
 
 
+def test_a_runtime_does_not_change_the_shared_memory_of_the_cpu():
+    """OpenVINO calls its CPU device INTEGRATED: with OpenVINO installed, cpu.0 came out with shared_memory true, without it false.
+    The same chip gives the same inventory whatever runtimes are installed: shared_memory tells an integrated accelerator (GPU, NPU)
+    from a card with its own memory, and the CPU keeps false; a GPU still takes it from the runtime"""
+    devs = [new_device('cpu', name='Fake CPU'), new_device('gpu', name='Fake iGPU')]
+    common.integrate(devs, [{'type': 'cpu', 'name': 'Fake CPU', 'shared_memory': True, 'backend': {'name': 'openvino', 'device': 'CPU'}},
+                            {'type': 'gpu', 'name': 'Fake iGPU', 'shared_memory': True, 'backend': {'name': 'openvino', 'device': 'GPU.0'}}])
+    assert devs[0]['shared_memory'] is False and devs[0]['backends'] == [{'name': 'openvino', 'device': 'CPU'}]
+    assert devs[1]['shared_memory'] is True
+
+
 def test_integrate_two_identical_ones_consumes_one_at_a_time():
     devs = [new_device('gpu', name='Twin'), new_device('gpu', name='Twin')]
     common.integrate(devs, [{'type': 'gpu', 'name': 'Twin', 'backend': {'name': 'x', 'index': 0}},
