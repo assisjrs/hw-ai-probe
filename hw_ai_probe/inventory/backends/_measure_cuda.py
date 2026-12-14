@@ -216,6 +216,11 @@ def _compute(d, g, seconds, out):
     out['check'].append('best: ' + ', '.join(f'{p} {m[1]}' for p, m in best.items() if m) + '; ' + '; '.join(notes))
 
 
+def _mb_text(mb):
+    """a size in MB for the check text: a cache under 1 MB keeps its fraction (0.5 MB, not 0 MB)"""
+    return f'{round(mb, 2):g} MB'
+
+
 def _bandwidth(d, g, seconds, sizes, out, card):
     """the bandwidth at each size (MB) above twice the card L2, fp16 matrix × vector checked on the CPU; the best that checked counts"""
     l2_mb = getattr(torch.cuda.get_device_properties(card), 'L2_cache_size', 0) / 2 ** 20
@@ -244,7 +249,7 @@ def _bandwidth(d, g, seconds, sizes, out, card):
             W = v = y = None; torch.cuda.empty_cache()
     out['checked']['bandwidth'] = best is not None
     if best: out['memory_bandwidth_gb_s'] = best[0]
-    out['check'].append(f'bandwidth best: {best[1] if best else "none"} (sizes above twice the {l2_mb:.0f} MB L2); ' + '; '.join(notes))
+    out['check'].append(f'bandwidth best: {best[1] if best else "none"} (sizes above twice the {_mb_text(l2_mb)} L2); ' +'; '.join(notes))
 
 
 def main(i, seconds, sizes=(128, 256, 512), budget_s=None):

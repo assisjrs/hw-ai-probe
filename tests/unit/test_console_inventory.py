@@ -40,6 +40,16 @@ def test_describe_device(capsys):
     assert exit_code == 2 and 'missing device id' in err
 
 
+def test_describe_device_takes_one_id_and_refuses_more():
+    """describe device gpu.0 gpu.1 showed gpu.0 only and dropped gpu.1 without a word (exit 0); describe device gpu.0 gpu.9
+    showed gpu.0 and did not say gpu.9 does not exist. Now a second id is an error that says how to see several devices"""
+    import io
+    out, err = io.StringIO(), io.StringIO()
+    exit_code = main.console(collect=lambda: INV).run(['describe', 'device', 'gpu.0', 'cpu.0'], output=out, errors=err)
+    assert exit_code == 2 and out.getvalue() == ''
+    assert 'describe device takes one id' in err.getvalue() and 'get devices gpu.0 cpu.0 -o wide' in err.getvalue()
+
+
 def test_scan_writes_only_where_told(tmp_path, capsys):
     target = tmp_path / 'inv.json'
     exit_code, out, _ = run_cmd(capsys, 'scan', 'devices', '--file', str(target), '-o', 'json')
@@ -94,6 +104,15 @@ def test_set_backend_python_validates_what_it_receives(capsys, tmp_path, monkeyp
     assert exit_code == 2 and 'usage: hw-ai-probe set backend-python' in err.replace('test', 'hw-ai-probe') or 'backend-python <backend> <python>' in err
     exit_code, _, err = run_cmd(capsys, 'set', 'python-search', str(tmp_path / 'does_not_exist'))
     assert exit_code == 2 and 'folder not found' in err
+
+
+def test_set_backend_python_with_too_many_words_says_so_and_asks_for_quotes(capsys, tmp_path, monkeypatch):
+    """a python path with a space and no quotes (C:\\Program Files\\...) reaches the command as two words: it answered 'missing
+    backend or python', though both were there. Too many words is its own error, and the hint asks to quote the path"""
+    monkeypatch.setenv('HW_AI_PROBE_CONFIG', str(tmp_path / 'config.json'))
+    exit_code, _, err = run_cmd(capsys, 'set', 'backend-python', 'openvino', 'C:\\Program', 'Files\\env\\python.exe')
+    assert exit_code == 2 and 'missing' not in err
+    assert 'set backend-python takes a backend and a python, got 3 words' in err and 'quotes' in err
 
 
 def test_the_config_shows_the_user_folder_as_a_tilde(capsys, monkeypatch):

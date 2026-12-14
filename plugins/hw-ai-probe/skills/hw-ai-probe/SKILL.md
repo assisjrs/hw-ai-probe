@@ -38,8 +38,9 @@ Not for: choosing where to run a task or running AI models — that is the job o
 ## Reading the data correctly
 - Devices are by type (`cpu.0`, `gpu.0`, `npu.0`), never by brand; `gpu.0` has the most dedicated memory.
 - `identified: false`: the OS did not say what the device is; read `raw`. `memory_mb: null` means unknown, not zero.
-- PCIe link: `max_pcie_generation`/`max_pcie_lane_count` in the inventory, `pcie_generation`/`pcie_lane_count` now in `get usage`
-  (lower when idle; a card stuck at x1 or x4 under load loads models slowly and suffers with offload).
+- PCIe link: `max_pcie_generation`/`max_pcie_lane_count` in the inventory (what the chip supports; the board may wire fewer),
+  `pcie_generation`/`pcie_lane_count` now in `get usage` (lower when idle; a card stuck at x1 or x4 under load loads models slowly
+  and suffers with offload).
 - `backends: []`: no AI runtime can use the device yet; `hint` says what to install.
 - A benchmark with `checked: false` failed its own check: do not use its number.
 - AI capability: `declared_*` is what the chip promises (peak, dense); `int8_tops`, `fp16_tops`, `memory_bandwidth_gb_s` are measured

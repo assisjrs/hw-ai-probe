@@ -217,6 +217,26 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   das opções que aquele benchmark aceita, em vez de ser ignorada em silêncio.
 - **`explain backend-python` e `explain python-search` descrevem os campos:** os dois `set` devolvem a configuração
   (`file`, `backend_python`, `python_search`), mas o `explain` deles saía sem nenhum campo.
+- **TOPS declarados de placas Turing sem Tensor Cores:** a capacidade 7.5 também é a dos chips Turing sem Tensor Cores (TU116 e
+  TU117: GeForce GTX 16xx, MX450, MX550, T400 a T2000), que eram declarados pela taxa dos Tensor Cores. A GeForce MX450 saía com
+  45,16 TOPS int8 e 22,58 fp16, quatro vezes a taxa dos seus núcleos (11,29 e 5,64); mediu 2,73 e 0,46. Com menos de 30 SMs, uma
+  placa 7.5 conta a taxa dos núcleos: fp16 ao dobro do fp32 e int8 pelo produto escalar de 4 vias, e o `declared_source` diz
+  `without tensor cores`.
+- **Tab no `run benchmark`:** `run benchmark disk -<Tab>` oferecia as opções de todos os benchmarks (`--backend`, `--seconds`), que
+  o `disk` então recusava. Depois do nome, o Tab oferece só as opções daquele benchmark, no PowerShell e no bash.
+- **Descrição do `max_pcie_lane_count`:** dizia "the most PCIe lanes of its link", mas o campo é o máximo que o chip suporta: a
+  GeForce MX450 de um notebook mostra 16 e a placa-mãe a liga em x4, o que o Windows não informa no inventário. O `explain` diz
+  isso e aponta o `pcie_lane_count` do `get usage`, sob carga.
+- **`describe device` e `logs run` com mais de um nome:** `describe device gpu.0 gpu.1` mostrava só o `gpu.0` e descartava o
+  `gpu.1` sem aviso (código 0), e `logs run a b` fazia o mesmo com as execuções. Um segundo nome passa a ser erro, com a dica de
+  como ver vários (`get devices <ids> -o wide`, `get runs <runs> --log ...`).
+- **`set backend-python` com palavras a mais:** um caminho com espaço e sem aspas (`C:\Program Files\...`) chega ao comando em duas
+  palavras, e o erro dizia `missing backend or python`, embora os dois estivessem lá. Palavras a mais têm o seu próprio erro, e a
+  dica pede aspas no caminho.
+- **`completion` sem o shell:** dizia `unsupported shell: ` (um nome vazio); agora diz `missing shell`, como o `explain` sem
+  recurso.
+- **Cache L2 pequeno no `check` do CUDA:** o texto da banda arredondava o L2 em MB inteiros, e a MX450 (512 KB) aparecia com
+  "twice the 0 MB L2". Um cache abaixo de 1 MB mostra a fração (`0.5 MB`).
 
 ### Testado neste hardware
 VM Linux x86-64 de nuvem: Xeon Family 6 Model 173 (4 vCPUs, AMX int8/bf16, AVX-512 com FP16, VNNI), 504 MB de L3 do

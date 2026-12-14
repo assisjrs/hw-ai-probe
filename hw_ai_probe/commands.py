@@ -14,7 +14,8 @@ DEVICE_FIELDS = {
     'driver_version': 'driver version', 'firmware_version': 'firmware version, when known', 'memory_mb': 'dedicated memory in MB (null if unknown); in memory: the system RAM; in modules: the size of the module',
     'shared_memory': 'true when a GPU or NPU uses system memory instead of memory of its own (false for the CPU)',
     'max_pcie_generation': 'the highest PCIe generation of its link (4 = PCIe 4.0); null for chips inside the processor (no PCIe link)',
-    'max_pcie_lane_count': 'the most PCIe lanes of its link (16 = x16); it decides how fast a model loads and how offload suffers', 'instructions': 'instruction sets (cpu) or architecture tags',
+    'max_pcie_lane_count': 'the most PCIe lanes the chip supports (16 = x16); the board may wire fewer, which only pcie_lane_count '
+                           'in get usage shows (under load); the lanes decide how fast a model loads and how offload suffers', 'instructions': 'instruction sets (cpu) or architecture tags',
     'precisions': 'numeric precisions it computes in (fp32, fp16, bf16, int8…)',
     'backends': 'ways to run AI on it: [{name, index | device}] (cuda, openvino, directml, vulkan, rocm, metal…); empty: none installed',
     'hint': 'what to install when an accelerator has no backend (in warnings: what to do about that source)', 'raw': 'what the system reported, untouched',
@@ -143,7 +144,10 @@ def register(con, collect):
     @con.command('describe', 'device', 'everything about one device', fields=DEVICE_FIELDS, options=())
     def _describe(names, options, rest):
         if not names: raise Error('missing device id', f'list the ids with: {con.name} get devices')
-        return find(names[:1])[0]
+        if len(names) > 1:                                              # a second id is not dropped in silence
+            raise Error(f'describe device takes one id, got {len(names)}: {" ".join(names)}',
+                        f'describe them one at a time, or see them all with: {con.name} get devices {" ".join(names)} -o wide')
+        return find(names)[0]
 
     @con.command('scan', 'devices', 'take the inventory now; --file <file.json> writes it there (without it, only shows)', fields=DEVICE_FIELDS, options=('file',))
     def _scan(names, options, rest):
@@ -178,7 +182,7 @@ def register(con, collect):
                  '[--backend <runtime[,runtime]>: measure with those only] [--seconds N per test] (TOPS, bandwidth and the AI score of each '
                  'chip and the machine; heavy: it warms every chip, so run it when the GPU is idle); --file <f.json> writes the result; '
                  'always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **{k: v for k, v in AI_FIELDS.items() if k not in MEASURE_FIELDS}}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)),
-                 names=BENCHMARKS)
+                 names=BENCHMARKS, options_by_name=BENCHMARK_OPTIONS)
     def _run(names, options, rest):
         if not names or names[0] not in BENCHMARKS:
             raise Error(f'unknown benchmark: {names[0]}' if names else 'missing benchmark name', f'available: {", ".join(BENCHMARKS)}')
@@ -383,6 +387,10 @@ def register_config(con):
         plugins = {n: m for n, m in backends.discover() if getattr(m, 'MODULE', None)}
         modules = {n: m.MODULE for n, m in plugins.items()}
         with_module = ', '.join(sorted(modules))
+        if len(names) > 2:                                              # most often a path with a space, without quotes
+            raise Error(f'set backend-python takes a backend and a python, got {len(names)} words: {" ".join(names)}',
+                        'put quotes around a python path that has spaces: '
+                        f'{con.name} set backend-python <backend> "<python path with spaces>"')
         if len(names) != 2: raise Error('missing backend or python', f'usage: {con.name} set backend-python <backend> <python>  (backends: {with_module})')
         if names[0] not in modules: raise Error(f'unknown backend: {names[0]}', f'use one of: {with_module}')
         names = [names[0], _path(names[1])]
@@ -426,6 +434,9 @@ def register_sentinel(con):
         import time
         path = _log(options, must_exist=not options.get('follow'))
         if not names: raise Error('missing run', 'list the runs with: get runs --log <file.jsonl>')
+        if len(names) > 1:                                              # a second run is not dropped in silence
+            raise Error(f'logs run takes one run, got {len(names)}: {" ".join(names)}',
+                        f'read them one at a time, or see their state with: {con.name} get runs {" ".join(names)} --log <file.jsonl>')
         evs = sentinel.events(path, names[0])
         if not evs and not options.get('follow'): raise Error(f'unknown run: {names[0]}', 'list the runs with: get runs --log <file.jsonl>')
         if options.get('follow'):

@@ -36,6 +36,13 @@ def test_logs_run(log, capsys):
     assert _json(capsys, 'logs', 'run', 'nothing', '--log', log, code=2)['hint'].startswith('list the runs')
 
 
+def test_logs_run_takes_one_run_and_refuses_more(log, capsys):
+    """logs run ok-1 error-1 showed the events of ok-1 only and dropped error-1 without a word (exit 0). Now a second run is an
+    error that says how to see several runs"""
+    e = _json(capsys, 'logs', 'run', 'ok-1', 'error-1', '--log', log, code=2)
+    assert e['error'] == 'logs run takes one run, got 2: ok-1 error-1' and 'get runs ok-1 error-1 --log' in e['hint']
+
+
 def test_without_a_log_it_says_what_to_do(capsys):
     assert '--log' in _json(capsys, 'get', 'health', code=2)['hint']
 
