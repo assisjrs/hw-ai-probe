@@ -148,7 +148,8 @@ def register(con, collect):
     @con.command('run', 'benchmark', 'quick benchmark: memory | disk --folder <folder> (optional --size-mb N) | ai [device...] '
                  '(--backend <runtime[,runtime]> to measure with those only, --seconds N per test; TOPS, bandwidth and the AI score of each '
                  'chip and the machine; heavy: it warms every chip, so run it when the GPU is idle); --file <f.json> writes the result; '
-                 'always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **AI_FIELDS}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)))
+                 'always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **AI_FIELDS}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)),
+                 names=tuple(sorted(BENCHMARK_OPTIONS)))
     def _run(names, options, rest):
         if not names or names[0] not in BENCHMARKS:
             raise Error(f'unknown benchmark: {names[0]}' if names else 'missing benchmark name', f'available: {", ".join(BENCHMARKS)}')

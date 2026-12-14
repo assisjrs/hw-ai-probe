@@ -120,7 +120,8 @@ O plugin traz a skill que ensina o Claude a usar o `hw-ai-probe` (o comando prec
 
 ### Autocompletar no terminal (Tab, opcional)
 
-Altera o perfil do seu shell; faça só se quiser.
+Altera o perfil do seu shell; faça só se quiser. O Tab completa o verbo, o recurso, os nomes fixos (`run benchmark ai|disk|memory`),
+os recursos do `explain`, as opções depois de um `-` e os formatos depois de `-o`.
 
 ```powershell
 # PowerShell (adicione ao $PROFILE para manter sempre ativo)

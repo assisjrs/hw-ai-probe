@@ -3,6 +3,7 @@
 program can reuse it); the JSON output is stable for an AI to read,
 and every error says what to do."""
 import json
+import sys
 
 import pytest
 
@@ -192,6 +193,45 @@ def test_completion_covers_the_name_and_the_aliases(capsys):
     ps, sh = c.completion('powershell'), c.completion('bash')
     assert "-CommandName 'test-full', 'tc'" in ps
     assert sh.rstrip().endswith('complete -F _test_full test-full tc')
+
+
+def _completion_console():
+    c = Console('prog', '1.0', 'x')
+    c.command('get', 'chips', 'list', aliases=('chip',), options=('log',))(lambda n, o, r: [])
+    c.command('run', 'test', 'run one', names=('fast', 'slow'), options=('size_mb', 'file'))(lambda n, o, r: [])
+    return c
+
+
+def _bash_complete(script, line):
+    """the words bash offers for the command line (the last word is the one being typed)"""
+    import subprocess
+    words = line.split(' ')
+    code = (f'{script}\nCOMP_WORDS=({" ".join(repr(w) for w in words)}); COMP_CWORD={len(words) - 1}; _prog; echo "${{COMPREPLY[*]}}"')
+    return subprocess.run(['bash', '-c', code], capture_output=True, text=True, check=True).stdout.split()
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='the bash script runs on bash')
+def test_bash_completion_goes_past_the_resource():
+    """after the resource it offered the resources again (run benchmark <Tab> gave 'benchmark'); explain and completion offered
+    nothing. Now: explain takes the resources, completion the shells, a command its names (memory, disk, ai), a '-' its options,
+    and -o the formats"""
+    sh = _completion_console().completion('bash')
+    assert _bash_complete(sh, 'prog run test ') == ['fast', 'slow']
+    assert _bash_complete(sh, 'prog run test fast ') == ['fast', 'slow']
+    assert _bash_complete(sh, 'prog run test -') == ['--size-mb', '--file', '-o', '--no-headers']
+    assert _bash_complete(sh, 'prog get chip --') == ['--log', '--no-headers']
+    assert _bash_complete(sh, 'prog get chips -o ') == ['table', 'wide', 'json']
+    assert _bash_complete(sh, 'prog get chips ') == []
+    assert _bash_complete(sh, 'prog explain ') == ['chip', 'chips', 'test']
+    assert _bash_complete(sh, 'prog completion ') == ['powershell', 'bash']
+
+
+def test_powershell_completion_goes_past_the_resource():
+    """the same words as bash, after the resource: names, options, formats, resources and shells"""
+    ps = _completion_console().completion('powershell')
+    for words in ("'fast', 'slow'", "'--size-mb', '--file', '-o', '--no-headers'", "'table', 'wide', 'json'", "'chip', 'chips', 'test'",
+                  "'powershell', 'bash'"):
+        assert words in ps, words
 
 
 def test_a_text_field_is_printed_raw_in_table_mode_and_kept_in_json(capsys):
