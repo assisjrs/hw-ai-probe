@@ -290,6 +290,44 @@ def test_bash_completion_goes_past_the_resource():
     assert _bash_complete(sh, 'prog completion ') == ['powershell', 'bash']
 
 
+def _console_with_options_by_name():
+    c = Console('prog', '1.0', 'x')
+    c.command('run', 'bench', 'run one', names=('fast', 'slow'), options=('backend', 'file', 'size_mb'),
+              options_by_name={'fast': ('size_mb', 'file'), 'slow': ('backend', 'file')})(lambda n, o, r: [])
+    return c
+
+
+SAME_OPTIONS_BY_NAME = (('prog run bench fast -', ['--size-mb', '--file', '-o', '--no-headers']),
+                        ('prog run bench slow --', ['--backend', '--file', '--no-headers']),
+                        ('prog run bench slow x -', ['--backend', '--file', '-o', '--no-headers']),
+                        ('prog run bench -', ['--backend', '--file', '--size-mb', '-o', '--no-headers']))
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='the bash script runs on bash')
+def test_bash_completion_offers_the_options_of_the_name_typed():
+    """run benchmark disk -<Tab> offered --backend and --seconds, which only the ai benchmark takes (and disk then refused): after a
+    name with options of its own, Tab offers those; before the name, all of them"""
+    sh = _console_with_options_by_name().completion('bash')
+    for line, words in SAME_OPTIONS_BY_NAME: assert _bash_complete(sh, line) == words, line
+
+
+def _powershell_complete(script, line):
+    """the words PowerShell 7 offers for the command line, through its own TabExpansion2 (Windows PowerShell 5.1 does not call a
+    native completer for a word that starts with '-')"""
+    import shutil, subprocess
+    pwsh = shutil.which('pwsh')
+    if not pwsh: pytest.skip('PowerShell 7 (pwsh) is not installed')
+    code = (f"{script}\nfunction prog {{}}\n"
+            f"(TabExpansion2 -inputScript '{line}' -cursorColumn {len(line)}).CompletionMatches | ForEach-Object {{ $_.CompletionText }}")
+    return subprocess.run([pwsh, '-NoProfile', '-NonInteractive', '-Command', code], capture_output=True, text=True, check=True).stdout.split()
+
+
+def test_powershell_completion_offers_the_options_of_the_name_typed():
+    """the same words as bash: after a name with options of its own, those; before the name, all of them"""
+    ps = _console_with_options_by_name().completion('powershell')
+    for line, words in SAME_OPTIONS_BY_NAME: assert _powershell_complete(ps, line) == words, line
+
+
 def test_powershell_completion_goes_past_the_resource():
     """the same words as bash, after the resource: names, options, formats, resources and shells"""
     ps = _completion_console().completion('powershell')

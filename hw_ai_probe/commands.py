@@ -182,7 +182,7 @@ def register(con, collect):
                  '[--backend <runtime[,runtime]>: measure with those only] [--seconds N per test] (TOPS, bandwidth and the AI score of each '
                  'chip and the machine; heavy: it warms every chip, so run it when the GPU is idle); --file <f.json> writes the result; '
                  'always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **{k: v for k, v in AI_FIELDS.items() if k not in MEASURE_FIELDS}}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)),
-                 names=BENCHMARKS)
+                 names=BENCHMARKS, options_by_name=BENCHMARK_OPTIONS)
     def _run(names, options, rest):
         if not names or names[0] not in BENCHMARKS:
             raise Error(f'unknown benchmark: {names[0]}' if names else 'missing benchmark name', f'available: {", ".join(BENCHMARKS)}')

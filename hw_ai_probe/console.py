@@ -118,15 +118,18 @@ class Console:
         self._cmds = {}        # (verb, resource or alias) -> {f, help, resource, aliases, columns, fields, options}
         self._order = []
 
-    def command(self, verb, resource, help_text, aliases=(), columns=None, fields=None, options=None, text=None, names=(), takes_command=False):
+    def command(self, verb, resource, help_text, aliases=(), columns=None, fields=None, options=None, text=None, names=(), takes_command=False,
+                options_by_name=None):
         """columns: those of the default table (-o wide and json show all of them); fields: {field: what it is}, for explain; options: the
         options the command accepts (with '_' in place of '-'): an option outside them is an error; None = accepts any; text: the field
         that holds a document, printed as is in table mode (JSON keeps the whole object); names: the fixed names the command takes
-        (offered by Tab completion); takes_command: it runs the command given after -- (any other command refuses one)"""
+        (offered by Tab completion); takes_command: it runs the command given after -- (any other command refuses one);
+        options_by_name: {name: its options}, when the first name decides the options (Tab offers only those after that name; the
+        command itself refuses the others)"""
         def register_fn(f):
             c = {'f': f, 'help': help_text, 'resource': resource, 'aliases': tuple(aliases), 'columns': columns, 'fields': dict(fields or {}),
                  'options': None if options is None else tuple(options), 'text': text, 'names': tuple(names),
-                 'takes_command': takes_command}
+                 'takes_command': takes_command, 'options_by_name': {n: tuple(o) for n, o in (options_by_name or {}).items()}}
             for r in (resource, *aliases): self._cmds[(verb, r)] = c
             self._order.append((verb, resource)); return f
         return register_fn
@@ -165,16 +168,20 @@ class Console:
         verbs = list(dict.fromkeys(v for v, _ in self._order)) + ['api-resources', 'explain', 'completion', 'version', 'help']
         by_verb = {v: sorted({r for (vv, r) in self._cmds if vv == v}) for v in dict.fromkeys(v for v, _ in self._order)}
         by_verb['explain'] = sorted({r for (_, r) in self._cmds}); by_verb['completion'] = list(self.SHELLS)
-        flags = lambda c: [f"--{o.replace('_', '-')}" for o in (c['options'] or ())]  + ['-o', '--no-headers']
-        per_cmd = {f'{v} {r}': (list(c['names']), flags(c)) for (v, r), c in self._cmds.items()}
+        flags = lambda options: [f"--{o.replace('_', '-')}" for o in (options or ())] + ['-o', '--no-headers']
+        per_cmd = {f'{v} {r}': (list(c['names']), flags(c['options']), {n: flags(o) for n, o in c['options_by_name'].items()})
+                   for (v, r), c in self._cmds.items()}
         return verbs, by_verb, per_cmd
 
     def completion(self, shell):
+        """the Tab completion script of the shell: verbs, resources, names, options (those of the first name typed, when it has
+        its own) and formats"""
         verbs, by_verb, per_cmd = self._completion_words()
         q = lambda words: ', '.join(repr(w) for w in words)
         if shell == 'powershell':
             cases = '\n'.join(f"        '{v}' {{ @({q(rs)}) }}" for v, rs in by_verb.items())
-            cmds = '\n'.join(f"        '{k}' {{ ,@(@({q(n)}), @({q(f)})) }}" for k, (n, f) in per_cmd.items())
+            by_name = lambda b: (', @{' + '; '.join(f"'{n}' = @({q(f)})" for n, f in b.items()) + '}') if b else ''
+            cmds = '\n'.join(f"        '{k}' {{ ,@(@({q(n)}), @({q(f)}){by_name(b)}) }}" for k, (n, f, b) in per_cmd.items())
             return (f"# {self.name}: Tab completion. Use: {self.name} completion powershell | Out-String | Invoke-Expression\n"
                     f"Register-ArgumentCompleter -Native -CommandName {q((self.name, *self.aliases))} -ScriptBlock {{\n"
                     f"    param($word, $line, $cursor)\n"
@@ -183,11 +190,13 @@ class Console:
                     f"    $options = if ($n -le 1) {{ @({q(verbs)}) }} elseif ($n -eq 2) {{ switch ($parts[1]) {{\n{cases}\n        default {{ @() }} }} }}\n"
                     f"    elseif ($parts[$n - 1] -eq '-o') {{ @({q(FORMATS)}) }}\n"
                     f"    else {{ $c = switch (\"$($parts[1]) $($parts[2])\") {{\n{cmds}\n        default {{ ,@(@(), @()) }} }}\n"
-                    f"        if ($word -like '-*') {{ $c[1] }} elseif ($parts[$n - 1] -like '-*') {{ @() }} elseif ($n -eq 3) {{ $c[0] }} else {{ @() }} }}\n"
+                    f"        if ($word -like '-*') {{ if ($c.Count -gt 2 -and $parts.Count -gt 3 -and $c[2].ContainsKey($parts[3])) {{ $c[2][$parts[3]] }} else {{ $c[1] }} }} elseif ($parts[$n - 1] -like '-*') {{ @() }} elseif ($n -eq 3) {{ $c[0] }} else {{ @() }} }}\n"
                     f"    $options | Where-Object {{ $_ -like \"$word*\" }} | ForEach-Object {{ [System.Management.Automation.CompletionResult]::new($_) }}\n}}")
         if shell == 'bash':
             cases = '\n'.join(f'        {v}) options="{" ".join(rs)}";;' for v, rs in by_verb.items())
-            cmds = '\n'.join(f'        "{k}") names="{" ".join(n)}"; flags="{" ".join(f)}";;' for k, (n, f) in per_cmd.items())
+            by_name = lambda b: (' case "${COMP_WORDS[3]}" in ' + ' '.join(f'{n}) flags="{" ".join(f)}";;' for n, f in b.items()) + ' esac;'
+                                 if b else '')
+            cmds = '\n'.join(f'        "{k}") names="{" ".join(n)}"; flags="{" ".join(f)}";{by_name(b)};' for k, (n, f, b) in per_cmd.items())
             fn = '_' + self.name.replace('-', '_')
             return (f"# {self.name}: Tab completion. Use: source <({self.name} completion bash)\n{fn}() {{\n"
                     f"    local cur=${{COMP_WORDS[COMP_CWORD]}} prev=${{COMP_WORDS[COMP_CWORD-1]}} options names flags\n"

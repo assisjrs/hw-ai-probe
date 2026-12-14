@@ -195,6 +195,8 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   sem `hint` no `get devices`; o `run benchmark ai` caía então na dica genérica, que mandava instalar `cuda or directml or
   openvino` numa GPU Intel. Só um backend que mede o tipo do chip conta como "tem backend": a Iris Xe recebe `install OpenVINO`,
   no inventário e no benchmark.
+- **Tab no `run benchmark`:** `run benchmark disk -<Tab>` oferecia as opções de todos os benchmarks (`--backend`, `--seconds`), que
+  o `disk` então recusava. Depois do nome, o Tab oferece só as opções daquele benchmark, no PowerShell e no bash.
 - **Descrição do `max_pcie_lane_count`:** dizia "the most PCIe lanes of its link", mas o campo é o máximo que o chip suporta: a
   GeForce MX450 de um notebook mostra 16 e a placa-mãe a liga em x4, o que o Windows não informa no inventário. O `explain` diz
   isso e aponta o `pcie_lane_count` do `get usage`, sob carga.
