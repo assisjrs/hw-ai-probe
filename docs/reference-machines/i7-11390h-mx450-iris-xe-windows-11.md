@@ -27,7 +27,7 @@ Each runtime in its own Python 3.13 environment, all in one folder (`set python-
 | Runtime | What it sees here |
 |---|---|
 | PyTorch 2.14.1 with CUDA 12.6 (`--index-url .../whl/cu126`, the build the library's hint names) + NumPy 2.5.5 | the MX450 (`cuda:0`) |
-| OpenVINO 2026.5.1 + NumPy 2.5.5 | the CPU, the Iris Xe (`GPU.0`) and the MX450 (`GPU.1`, through OpenCL: OpenVINO supports Intel GPUs, and it is very slow there, see below) |
+| OpenVINO 2026.5.1 + NumPy 2.5.5 | the CPU, the Iris Xe (`GPU.0`) and the MX450 (`GPU.1`, through OpenCL: OpenVINO's GPU plugin is made for Intel GPUs, and on the MX450 it is very slow, see below) |
 | ONNX Runtime 1.24.4 with DirectML + NumPy 2.5.5 + ONNX 1.23.2 | both GPUs (`directml:0` the Iris Xe, `directml:1` the MX450). Unlike the 2013 reference machine, int8 (`MatMulInteger`) gives the right result on both: the rows are fully checked |
 | Vulkan (from the drivers) | both GPUs; it does not measure |
 
@@ -37,8 +37,8 @@ Each runtime in its own Python 3.13 environment, all in one folder (`set python-
 |---|---|---|
 | `version`, `help`, `api-resources` (also `-o json`) | name, version, every verb and resource | as expected (0.3.1; 13 commands plus the built-in ones) |
 | `explain <resource>` for each resource and alias, `explain <unknown>`, `explain` alone | the meaning of each field; errors with a hint | as expected (devices 37 fields, benchmark 73, health 20…) |
-| `completion powershell`, `completion bash`, `completion zsh`, `completion` alone | a Tab-completion script for `hw-ai-probe` and `hw`; an unknown or missing shell is an error | scripts as expected; in PowerShell 7 and in Git Bash (`source <(hw-ai-probe completion bash)`) Tab completes verbs, resources, names, options and formats. In Windows PowerShell 5.1 the options after a `-` do not complete: that shell does not call a native completer for a word that starts with `-` (now said in the README). Before the fix, `completion` alone said `unsupported shell: ` (an empty name); after: `missing shell` |
-| `get devices` (`table`, `wide`, `json`, `--no-headers`, by id) | `cpu.0`, `gpu.0` (the card with the most dedicated memory), `gpu.1`; backends of each | as expected: `gpu.0` with `cuda:0, directml:1, openvino:GPU.1, vulkan:1`, `gpu.1` with `directml:0, openvino:GPU.0, vulkan:0`, `cpu.0` with `openvino:CPU`. Before the fix, `cpu.0` changed `shared_memory` from `false` to `true` when OpenVINO was configured |
+| `completion powershell`, `completion bash`, `completion zsh`, `completion` alone | a Tab-completion script for `hw-ai-probe` and `hw`; an unknown or missing shell is an error | scripts as expected; in PowerShell 7 and in Git Bash (`source <(hw-ai-probe completion bash)`) Tab completes verbs, resources, names, options and formats. In Windows PowerShell 5.1 the options after a `-` do not complete: that shell does not call a native completer for a word that starts with `-` (now said in the README). Before the fixes, `completion` alone said `unsupported shell: ` (an empty name), and `run benchmark disk -<Tab>` offered the options of every benchmark (`--backend`, `--seconds`), which `disk` then refused; after: `missing shell`, and each benchmark offers its own options (checked in PowerShell 7 and Git Bash) |
+| `get devices` (`table`, `wide`, `json`, `--no-headers`, by id) | `cpu.0`, `gpu.0` (the card with the most dedicated memory), `gpu.1`; backends of each | as expected: `gpu.0` with `cuda:0, directml:1, openvino:GPU.1, vulkan:1`, `gpu.1` with `directml:0, openvino:GPU.0, vulkan:0`, `cpu.0` with `openvino:CPU`. Before the fixes, `cpu.0` changed `shared_memory` from `false` to `true` when OpenVINO was configured; and with no runtime configured the Iris Xe, listed only by `vulkan` (which does not measure), had no `hint`, so `run benchmark ai gpu.1` fell back to `install cuda or directml or openvino`. After: the Iris Xe gets `install OpenVINO`, in `get devices` and in `run benchmark ai` |
 | `describe device <id>` for each device, unknown id, no id, two ids | every field of one device; errors with a hint | before the fix, `describe device gpu.0 gpu.1` showed `gpu.0` and dropped `gpu.1` (exit 0); after: an error with a hint |
 | `scan devices`, `--file <new folder>/inv.json`, `--file` without a path, `--file <folder>` | the inventory (memory modules, disks, audio), written where told, missing folders created | as expected (3 devices, 2 DDR4 modules, 1 NVMe, 3 audio devices, `warnings: []`) |
 | `get capability` (`wide`, by id, unknown id) | declared TOPS, bandwidth and AI memory per chip, with the source | before the fix: the MX450 at 45.16 int8 / 22.58 fp16 TOPS, the tensor-core rate it does not have; after: 11.29 / 5.64 (table below) |
@@ -80,11 +80,12 @@ Per test and runtime (each checked against a CPU reference):
 | attention 32 heads x 512 x 128 fp16 | 0.14 | 0.45 (batch 8) | — | 0.059 (fp32) | 0.3 | — |
 | matrix x vector, best size | 22.9 GB/s (128 MB) | 50.0 GB/s (512 MB) | 48.5 GB/s (512 MB) | 10.1 GB/s (64 MB; 256 and 512 MB failed the check) | 17.5 GB/s (64 MB) | 19.5 GB/s (256 MB) |
 
-TOPS unless marked; "(fp32)" where the runtime ran the fp16 test in fp32. On `gpu.0`, the fp16 accumulation mode of CUDA gave the
-same 0.3–0.33 TOPS. The two runtimes that measure the MX450 well agree on its fp16 (0.28 and 0.33 TOPS for the 4096 matmul) and its
-bandwidth (48.5 and 50.0 GB/s, 87–89% of the declared 56 GB/s); its int8 by CUDA (2.73) is about 3.5 times its DirectML one.
-OpenVINO reaches the MX450 only through OpenCL and is up to 360 times slower there on the matmuls (151.8 s for one fp16 matmul
-4096) and 8 times on the convolution.
+TOPS unless marked; "(fp32)" where the runtime ran the fp16 test in fp32. On `gpu.0`, the fp16 accumulation mode of CUDA gave
+0.30–0.33 TOPS: the same on the 4096 matmul, up to 15% more on the others (0.30 against 0.26 on the prefill). The two runtimes that
+measure the MX450 well agree on its fp16 (0.28 and 0.33 TOPS for the 4096 matmul) and its bandwidth (48.5 and 50.0 GB/s, 87–89% of
+the declared 56 GB/s); its int8 by CUDA is about three times its DirectML one (2.31 against 0.79 on the 4096 matmul). OpenVINO
+reaches the MX450 only through OpenCL and is 325 to 500 times slower there on the matmuls (151.8 s for one fp16 matmul 4096) and
+about 8 times on the fp16 convolution.
 
 Run again after the fixes, `run benchmark ai gpu.0 --backend cuda` took 293 s and gave 2.77 TOPS int8, 0.46 fp16 and 50.2 GB/s
 (score 242, peak 77 °C), against the new declared 11.29 and 5.64, with the check reading `sizes above twice the 0.5 MB L2`.
@@ -105,8 +106,8 @@ int8 and 19% of its fp16 catalogue figures (OpenVINO `DEVICE_GOPS`) and 34% of t
 
 Fixed (see CHANGELOG.md, "Não lançado"):
 
-- The MX450 was declared at the Turing tensor-core rate (45.16 int8, 22.58 fp16 TOPS), four times what a TU117 can do: a
-  compute capability 7.5 card with fewer than 30 SMs now counts its core rate.
+- The MX450 was declared at the Turing tensor-core rate (45.16 int8, 22.58 fp16 TOPS), four times the rate of its cores (11.29 and
+  5.64), as a TU117 has no tensor cores: a compute capability 7.5 card with fewer than 30 SMs now counts its core rate.
 - `cpu.0` had `shared_memory: true` with OpenVINO installed (OpenVINO calls its CPU `INTEGRATED`) and `false` without it; the CPU now
   keeps `false` whatever runtime is installed.
 - `describe device` and `logs run` dropped every name after the first without a word; a second name is now an error with a hint.
@@ -114,19 +115,24 @@ Fixed (see CHANGELOG.md, "Não lançado"):
   asks for quotes.
 - `completion` without a shell said `unsupported shell: `; it now says `missing shell`.
 - The CUDA bandwidth check showed the 512 KB L2 as `0 MB`.
+- A GPU listed only by a backend that does not measure (`vulkan`) got no `hint`; it now gets the install hint of the runtime that
+  measures it (OpenVINO for the Iris Xe), and `run benchmark ai` no longer suggests CUDA for an Intel GPU.
+- Tab completion offered every option of `run benchmark` after `run benchmark disk -`; each benchmark now offers its own.
 - The README now says that Windows PowerShell 5.1 does not complete the options after a `-`.
+- The `explain devices` text of `shared_memory` (it said "true when it uses system memory", which a CPU does) and of
+  `max_pcie_lane_count` (see below) now say what the fields hold.
+
+Checked, not a problem: `max_pcie_lane_count` is 16 and the link runs x4 under load. The 16 is what the MX450 supports, the same
+"Max 16x" that `nvidia-smi` shows; the laptop wires the slot x4, and Windows does not report the width of the root port
+(`8086:9a09`), so the inventory cannot know it. `get usage` shows it: `pcie_lane_count` 4 under load, as its description says (low
+under load: a slower slot). The `explain` text of `max_pcie_lane_count` now says that the board may wire fewer lanes.
 
 Open:
 
-- The CPU int8 estimate counts 256 operations per cycle for AVX-512 VNNI, the rate of two 512-bit units (server parts). The client
-  Tiger Lake has one 512-bit FMA unit, so the estimate is likely twice too high here (measured 0.66 of 2.99 TOPS); the instruction
-  sets do not tell how many units a core has.
-- OpenVINO lists the MX450 through OpenCL and `run benchmark ai` measures it there too, though CUDA measures its matmuls up to 360
-  times faster (one fp16 matmul took 151.8 s); `--backend cuda,directml` avoids it. Whether a runtime should measure a vendor it does not support is
-  left to the project owner.
-- `get devices` gives no `hint` for the Iris Xe or the CPU when no runtime that measures them is installed: the Iris Xe has `vulkan`
-  (which does not measure), and the CPU never gets one; the hint to install OpenVINO only shows in `run benchmark ai`.
-- `max_pcie_lane_count` is 16 (what the chip supports) and the link runs x4 under load, as this laptop wires it; the usage field's
-  description ("if it stays low under load, the card sits in a slower slot or riser") would mislead here.
-- Tab completion offers every option of `run benchmark` after `run benchmark disk -` (`--backend`, `--seconds`), which `disk` then
-  refuses.
+- The CPU estimates count two 512-bit units per core, as in server parts: 256 int8 operations per cycle for AVX-512 VNNI and 64
+  fp32 operations for AVX-512F (4 cores × 2.918 GHz × 64 = 0.75 TOPS fp16, which runs as fp32). The client Tiger Lake has one
+  512-bit FMA unit, so both estimates are likely twice too high here (measured 0.66 of 2.99 TOPS int8 and 0.22 of 0.75 fp16); the
+  instruction sets do not tell how many units a core has.
+- OpenVINO lists the MX450 through OpenCL and `run benchmark ai` measures it there too, though CUDA measures its matmuls 325 to 500
+  times faster (one fp16 matmul took 151.8 s); `--backend cuda,directml` avoids it. Whether a runtime should measure a chip of a
+  vendor it does not support is left to the project owner.

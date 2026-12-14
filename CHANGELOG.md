@@ -184,9 +184,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   (`file`, `backend_python`, `python_search`), mas o `explain` deles saía sem nenhum campo.
 - **TOPS declarados de placas Turing sem Tensor Cores:** a capacidade 7.5 também é a dos chips Turing sem Tensor Cores (TU116 e
   TU117: GeForce GTX 16xx, MX450, MX550, T400 a T2000), que eram declarados pela taxa dos Tensor Cores. A GeForce MX450 saía com
-  45,16 TOPS int8 e 22,58 fp16, cerca de quatro vezes o que o chip faz (mediu 2,73 e 0,46). Com menos de 30 SMs, uma placa 7.5 conta
-  a taxa dos núcleos: fp16 ao dobro do fp32 e int8 pelo produto escalar de 4 vias (11,29 e 5,64 TOPS na MX450), e o
-  `declared_source` diz `without tensor cores`.
+  45,16 TOPS int8 e 22,58 fp16, quatro vezes a taxa dos seus núcleos (11,29 e 5,64); mediu 2,73 e 0,46. Com menos de 30 SMs, uma
+  placa 7.5 conta a taxa dos núcleos: fp16 ao dobro do fp32 e int8 pelo produto escalar de 4 vias, e o `declared_source` diz
+  `without tensor cores`.
 - **`shared_memory` da CPU mudava com o runtime instalado:** o OpenVINO chama a sua CPU de `INTEGRATED`, e o `cpu.0` saía com
   `shared_memory: true` com o OpenVINO instalado e `false` sem ele. O mesmo chip dá o mesmo inventário: a CPU fica `false`, e uma
   GPU ou NPU integrada continua recebendo `true` do runtime. O `explain devices` dizia "true when it uses system memory", o que
