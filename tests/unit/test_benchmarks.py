@@ -46,6 +46,19 @@ def test_disk_asks_for_the_folder_and_never_chooses_one(tmp_path):
     assert 'folder' in e.value.message
 
 
+def test_disk_in_a_folder_it_cannot_write_is_an_error_not_a_crash(tmp_path, monkeypatch):
+    """--folder / (no write permission) or /proc ended in a raw PermissionError with exit 1: creating the test file was outside the
+    error handling. It is the same error as any other folder problem; a file given as folder says it is not a folder"""
+    def refuse(**kw): raise PermissionError(13, 'Permission denied')
+    monkeypatch.setattr(benchmarks.tempfile, 'mkstemp', refuse)
+    with pytest.raises(Error) as e: benchmarks.disk(str(tmp_path), size_mb=1)
+    from hw_ai_probe.inventory import common
+    assert e.value.message == f'could not use the folder {common.sanitize(str(tmp_path))}: Permission denied' and 'write permission' in e.value.hint
+    plain = tmp_path / 'plain.txt'; plain.write_text('')
+    with pytest.raises(Error) as e: benchmarks.disk(str(plain), size_mb=1)
+    assert e.value.message.startswith('not a folder: ') and e.value.message.endswith('plain.txt')
+
+
 def test_disk_does_not_show_the_user_folder(tmp_path):
     r = benchmarks.disk(str(tmp_path), size_mb=1, home=str(tmp_path.parent))
     assert r['folder'].startswith('~')

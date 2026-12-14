@@ -12,6 +12,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **`run benchmark disk` numa pasta sem permissão:** `--folder /` ou `--folder /proc` terminava com o `PermissionError` cru do
+  Python e código 1, porque a criação do arquivo de teste ficava fora do tratamento de erro. Agora é o erro de pasta de sempre
+  (código 2), com a pasta na mensagem; um arquivo passado como pasta diz `not a folder`.
 - **Escrita do `run benchmark disk` subestimada:** o sha256 dos dados era calculado dentro do tempo da escrita, e numa CPU lenta
   (360 MB/s de sha256) a escrita de um SSD SATA saía 188 MB/s em vez de ~395 MB/s. O hash passa a ser calculado fora do tempo
   medido, como já era na leitura.

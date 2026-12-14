@@ -156,10 +156,11 @@ def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached
     (reader(path, block) -> hash) and says so in the note"""
     if not folder: raise Error('missing --folder', 'pass an existing folder to test: hw-ai-probe run benchmark disk --folder <folder>')
     shown = common.sanitize(str(folder), home=home)
+    if os.path.exists(folder) and not os.path.isdir(folder): raise Error(f'not a folder: {shown}', 'pass a folder, not a file: --folder <folder>')
     if not os.path.isdir(folder): raise Error(f'folder not found: {shown}', 'pass an existing folder: --folder <folder>')
-    t0 = time.perf_counter(); total = _file_size(size_mb); chunk = os.urandom(min(DISK_CHUNK, total))
-    fd, filepath = tempfile.mkstemp(prefix='hw-ai-probe-bench-', suffix='.tmp', dir=folder)
+    t0 = time.perf_counter(); total = _file_size(size_mb); chunk = os.urandom(min(DISK_CHUNK, total)); filepath = None
     try:
+        fd, filepath = tempfile.mkstemp(prefix='hw-ai-probe-bench-', suffix='.tmp', dir=folder)   # a folder it cannot write fails here
         parts = [chunk[:min(len(chunk), total - start)] for start in range(0, total, len(chunk))]   # what is written, in order
         t_start = time.perf_counter()
         with os.fdopen(fd, 'wb', buffering=0) as f:
@@ -177,9 +178,10 @@ def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached
             read_hash = reader(filepath, DISK_CHUNK)
         same = read_hash == h.hexdigest()
     except OSError as e:
-        raise Error(f'could not use the folder: {e.strerror or e}', 'choose a folder with free space and write permission') from None
+        raise Error(f'could not use the folder {shown}: {e.strerror or e}', 'choose a folder with free space and write permission') from None
     finally:
-        try: os.remove(filepath)
+        try:
+            if filepath: os.remove(filepath)
         except OSError: pass
     note = ('the read bypassed the operating system cache (unbuffered, sector-aligned), so it reflects the disk itself' if mode == 'unbuffered'
             else f'could not read without the cache ({reason}); the read may be served from the operating system cache, so it can show more than the disk itself')
