@@ -65,11 +65,22 @@ def test_get_usage_of_a_device_that_does_not_exist_is_an_error(capsys, monkeypat
     The same error here; a device that exists still filters"""
     from hw_ai_probe import __main__ as main
     monkeypatch.setattr(usage, 'read', lambda **kw: [{'device': 'memory', 'name': 'system memory'}, {'device': 'gpu.0', 'name': 'g'}])
-    code = main.console(collect=lambda: {}).run(['get', 'usage', 'gpu.0', '-o', 'json'])
+    inv = lambda: {'devices': [{'id': 'gpu.0'}, {'id': 'npu.0'}]}
+    code = main.console(collect=inv).run(['get', 'usage', 'gpu.0', '-o', 'json'])
     assert code == 0 and [x['device'] for x in json.loads(capsys.readouterr().out)] == ['gpu.0']
-    code = main.console(collect=lambda: {}).run(['get', 'usage', 'gpu.0', 'gpu.9', '-o', 'json'])
+    code = main.console(collect=inv).run(['get', 'usage', 'gpu.0', 'gpu.9', '-o', 'json'])
     e = json.loads(capsys.readouterr().out)
-    assert code == 2 and e['error'] == 'unknown device: gpu.9' and 'get usage' in e['hint']
+    assert code == 2 and e['error'] == 'unknown device: gpu.9' and 'get devices' in e['hint']
+
+
+def test_get_usage_of_a_device_with_no_reading_is_not_called_unknown(capsys, monkeypatch):
+    """a device in the inventory whose usage source failed (DXGI or the NPU counters in a sandbox) is not 'unknown': it exists, its
+    reading is what is missing. No row, exit 0, and a warning on stderr that says so"""
+    from hw_ai_probe import __main__ as main
+    monkeypatch.setattr(usage, 'read', lambda **kw: [{'device': 'memory', 'name': 'system memory'}])
+    code = main.console(collect=lambda: {'devices': [{'id': 'npu.0'}]}).run(['get', 'usage', 'npu.0', '-o', 'json'])
+    o = capsys.readouterr()
+    assert code == 0 and json.loads(o.out) == [] and 'no usage reading for npu.0' in o.err
 
 
 # ---------------- off Windows, the GPU through the plugins (the goal is to answer everything in a vendor-agnostic way) ----------------
@@ -212,11 +223,18 @@ def test_off_windows_a_gpu_no_plugin_reads_gets_the_clock_the_kernel_shows():
     def gpu(name, slot, backends=()):
         d = common.new_device('gpu', name=name); d['raw'] = {'pci_slot': slot}; d['backends'] = list(backends); return d
     inv = {'devices': [gpu('a', '0000:00:02.0'), gpu('b', '0000:03:00.0'), gpu('c', '0000:04:00.0'),
-                       gpu('d', '0000:01:00.0', [{'name': 'fake', 'index': 0}]), gpu('e', '0000:05:00.0')]}
+                       gpu('d', '0000:01:00.0', [{'name': 'fake', 'index': 0}]), gpu('e', '0000:05:00.0'), gpu('f', '0000:06:00.0'),
+                       gpu('g', '0000:07:00.0')]}
     common.assign_ids(inv['devices'])
-    files = {'sys/bus/pci/devices/0000:00:02.0/drm/card1/gt_act_freq_mhz': '300\n',
-             'sys/bus/pci/devices/0000:03:00.0/pp_dpm_sclk': '0: 500Mhz\n1: 1800Mhz *\n2: 2400Mhz\n',
-             'sys/bus/pci/devices/0000:04:00.0/tile0/gt0/freq0/act_freq': '1250\n',
-             'sys/bus/pci/devices/0000:01:00.0/drm/card0/gt_act_freq_mhz': '999\n'}
-    rows = usage._by_plugins(inv, [{'backend': 'fake', 'index': 0, 'clock_mhz': 135}], read_sys=files.get)
-    assert {r['name']: r['clock_mhz'] for r in rows} == {'a': 300, 'b': 1800, 'c': 1250, 'd': 135, 'e': None}
+    pci = 'sys/bus/pci/devices/'
+    files = {pci + '0000:00:02.0/drm/card17/gt_act_freq_mhz': '300\n',
+             pci + '0000:03:00.0/pp_dpm_sclk': '0: 500Mhz\n1: 1800Mhz *\n2: 2400Mhz\n',
+             pci + '0000:04:00.0/tile0/gt0/freq0/act_freq': '1250\n',
+             pci + '0000:01:00.0/drm/card0/gt_act_freq_mhz': '999\n',
+             pci + '0000:06:00.0/power/runtime_status': 'suspended\n', pci + '0000:06:00.0/pp_dpm_sclk': '0: 300Mhz *\n',
+             pci + '0000:07:00.0/drm/card2/gt_act_freq_mhz': '0\n'}
+    folders = {pci + '0000:00:02.0/drm': ['card17', 'renderD128'], pci + '0000:01:00.0/drm': ['card0'], pci + '0000:07:00.0/drm': ['card2']}
+    rows = usage._by_plugins(inv, [{'backend': 'fake', 'index': 0, 'clock_mhz': 135}], read_sys=files.get,
+                             list_sys=lambda rel: folders.get(rel, []))
+    # f is in runtime suspend: reading its clock could wake it, so it stays unknown; g sleeps (the kernel says 0 MHz)
+    assert {r['name']: r['clock_mhz'] for r in rows} == {'a': 300, 'b': 1800, 'c': 1250, 'd': 135, 'e': None, 'f': None, 'g': 0}

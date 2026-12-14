@@ -5,7 +5,7 @@ only): it can become a library of its own the day someone wants just it. No stat
   with Run(log, 'job-1', task='task-a', device='gpu.0', expected_s=60, heartbeat_max_s=120) as ex:
       ...; ex.heartbeat('frame 10/49')
   watch_process(log, 'job-1', [cmd...], expected_s=60, timeout_s=600)   → each output line is a sign of life
-  health(log)       → the state of each run: ok, error, running, stalled (no sign of life or far beyond the expected time)
+  health(log)       → the state of each run (state(events) for one): ok, error, running, stalled (no sign of life or far beyond the expected time)
   events(log, run)  → the events of a run (for auditing)
 
 Events (in English, one per line): start, heartbeat, end (status ok), error (error_class, message, exit_code)."""
@@ -202,26 +202,32 @@ def process_alive(pid, start=None):
     return alive
 
 
+def state(evs, now=None, alive=None):
+    """the state of one run from its own events: ok, error, running, stalled or lost. Lost only when no process of the run is
+    alive (the watcher that wrote start, and the child it ran) and nothing was written for a while (the grandchildren still write)"""
+    now = time.time() if now is None else now; alive = alive or process_alive
+    start_event = next((e for e in evs if e.get('event') == 'start'), evs[0]); last_event = evs[-1]
+    r = {'run': start_event.get('run'), 'task': start_event.get('task'), 'device': start_event.get('device'),
+         'started_at': start_event.get('event_at'), 'expected_s': start_event.get('expected_s')}
+    if last_event.get('event') == 'end': r.update(status='ok', elapsed_s=last_event.get('elapsed_s'))
+    elif last_event.get('event') == 'error':
+        r.update(status='error', elapsed_s=last_event.get('elapsed_s'), error_class=last_event.get('error_class'), problem=last_event.get('message'))
+    else:
+        elapsed = round(now - _t(start_event['event_at']), 1); stalled_s = round(now - _t(last_event['event_at']), 1); r.update(status='running', elapsed_s=elapsed)
+        with_pid = [e for e in evs if e.get('event') in ('process', 'start') and e.get('pid')]
+        is_alive = lambda e: alive(e['pid'], _t(e['pid_started_at']) if e.get('pid_started_at') else None)
+        if with_pid and stalled_s > RECENT_HEARTBEAT_S and not any(is_alive(e) for e in with_pid):
+            r.update(status='lost', problem=f'process {with_pid[-1]["pid"]} is gone without an end event')
+        elif start_event.get('heartbeat_max_s') and stalled_s > start_event['heartbeat_max_s']:
+            r.update(status='stalled', problem=f'no heartbeat for {stalled_s:.0f} s (limit {start_event["heartbeat_max_s"]} s)')
+        elif start_event.get('expected_s') and elapsed > SLOW_FACTOR * start_event['expected_s']:
+            r.update(status='stalled', problem=f'running for {elapsed:.0f} s, expected {start_event["expected_s"]} s')
+    return r
+
+
 def health(log, now=None, alive=None):
     """the state of each run in the log: ok, error, running, stalled or lost (the process vanished without an end), with the reason, in
     the order they started"""
-    now = time.time() if now is None else now; alive = alive or process_alive; by_run = {}
+    now = time.time() if now is None else now; by_run = {}
     for e in events(log): by_run.setdefault(e.get('run'), []).append(e)
-    out = []
-    for run, evs in by_run.items():
-        start_event = next((e for e in evs if e.get('event') == 'start'), evs[0]); last_event = evs[-1]
-        r = {'run': run, 'task': start_event.get('task'), 'device': start_event.get('device'), 'started_at': start_event.get('event_at'), 'expected_s': start_event.get('expected_s')}
-        if last_event.get('event') == 'end': r.update(status='ok', elapsed_s=last_event.get('elapsed_s'))
-        elif last_event.get('event') == 'error':
-            r.update(status='error', elapsed_s=last_event.get('elapsed_s'), error_class=last_event.get('error_class'), problem=last_event.get('message'))
-        else:
-            elapsed = round(now - _t(start_event['event_at']), 1); stalled_s = round(now - _t(last_event['event_at']), 1); r.update(status='running', elapsed_s=elapsed)
-            ev_pid = next((e for e in reversed(evs) if e.get('event') in ('process', 'start') and e.get('pid')), None)
-            if ev_pid and stalled_s > RECENT_HEARTBEAT_S and not alive(ev_pid['pid'], _t(ev_pid['pid_started_at']) if ev_pid.get('pid_started_at') else None):
-                r.update(status='lost', problem=f'process {ev_pid["pid"]} is gone without an end event')
-            elif start_event.get('heartbeat_max_s') and stalled_s > start_event['heartbeat_max_s']:
-                r.update(status='stalled', problem=f'no heartbeat for {stalled_s:.0f} s (limit {start_event["heartbeat_max_s"]} s)')
-            elif start_event.get('expected_s') and elapsed > SLOW_FACTOR * start_event['expected_s']:
-                r.update(status='stalled', problem=f'running for {elapsed:.0f} s, expected {start_event["expected_s"]} s')
-        out.append(r)
-    return out
+    return [{**state(evs, now, alive), 'run': run} for run, evs in by_run.items()]

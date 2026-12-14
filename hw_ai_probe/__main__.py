@@ -11,7 +11,7 @@ def console(collect=None):
                   aliases=('hw',))
     commands.register(con, collect or default_collect)
     commands.register_config(con)
-    commands.register_usage(con)
+    commands.register_usage(con, collect or default_collect)
     commands.register_sentinel(con)
     return con
 

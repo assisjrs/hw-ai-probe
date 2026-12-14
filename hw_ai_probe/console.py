@@ -1,6 +1,6 @@
 """Command-line console in the <verb> <resource> format, dependency-free and unaware of hardware: another program can reuse it.
 
-  <program> <verb> <resource> [name...] [--option value | --flag] [-o table|json] [-- command...]
+  <program> <verb> <resource> [name...] [--option value | --flag] [-o table|wide|json] [-- command...]  (-- only for a command that runs one)
 
 Each command is a function f(names, options, rest) registered with @console.command(verb, resource, help_text) and returns the DATA:
   list of dicts -> table (uppercase header; empty becomes '-')   dict -> 'key: value' per line
@@ -142,7 +142,6 @@ class Console:
             for k, text in self._cmds[(v, r)]['fields'].items(): fields.setdefault(k, text)
         return {'resource': target, 'commands': [f'{v} {r}' for v, r in cmds], 'fields': fields}
 
-    FORMATS = ('table', 'wide', 'json')
     SHELLS = ('powershell', 'bash')
 
     def _completion_words(self):
@@ -167,9 +166,9 @@ class Console:
                     f"    $parts = @($line.ToString().Split(' ', [StringSplitOptions]::RemoveEmptyEntries))\n"
                     f"    $n = if ($word) {{ $parts.Count - 1 }} else {{ $parts.Count }}\n"
                     f"    $options = if ($n -le 1) {{ @({q(verbs)}) }} elseif ($n -eq 2) {{ switch ($parts[1]) {{\n{cases}\n        default {{ @() }} }} }}\n"
-                    f"    elseif ($parts[$n - 1] -eq '-o') {{ @({q(self.FORMATS)}) }}\n"
+                    f"    elseif ($parts[$n - 1] -eq '-o') {{ @({q(FORMATS)}) }}\n"
                     f"    else {{ $c = switch (\"$($parts[1]) $($parts[2])\") {{\n{cmds}\n        default {{ ,@(@(), @()) }} }}\n"
-                    f"        if ($word -like '-*') {{ $c[1] }} else {{ $c[0] }} }}\n"
+                    f"        if ($word -like '-*') {{ $c[1] }} elseif ($parts[$n - 1] -like '-*') {{ @() }} elseif ($n -eq 3) {{ $c[0] }} else {{ @() }} }}\n"
                     f"    $options | Where-Object {{ $_ -like \"$word*\" }} | ForEach-Object {{ [System.Management.Automation.CompletionResult]::new($_) }}\n}}")
         if shell == 'bash':
             cases = '\n'.join(f'        {v}) options="{" ".join(rs)}";;' for v, rs in by_verb.items())
@@ -179,10 +178,12 @@ class Console:
                     f"    local cur=${{COMP_WORDS[COMP_CWORD]}} prev=${{COMP_WORDS[COMP_CWORD-1]}} options names flags\n"
                     f'    if [ "$COMP_CWORD" -eq 1 ]; then options="{" ".join(verbs)}"\n'
                     f'    elif [ "$COMP_CWORD" -eq 2 ]; then case "${{COMP_WORDS[1]}}" in\n{cases}\n        *) options="";;\n    esac\n'
-                    f'    elif [ "$prev" = "-o" ]; then options="{" ".join(self.FORMATS)}"\n'
+                    f'    elif [ "$prev" = "-o" ]; then options="{" ".join(FORMATS)}"\n'
                     f'    else case "${{COMP_WORDS[1]}} ${{COMP_WORDS[2]}}" in\n{cmds}\n    esac\n'
-                    f'        if [[ "$cur" == -* ]]; then options="$flags"; else options="$names"; fi\n    fi\n'
-                    f'    COMPREPLY=($(compgen -W "$options" -- "$cur"))\n}}\ncomplete -F {fn} {" ".join((self.name, *self.aliases))}')
+                    f'        if [[ "$cur" == -* ]]; then options="$flags"\n'
+                    f'        elif [[ "$prev" == -* || "$prev" == "=" ]]; then options=""\n'      # an option's value: files (complete -o default)
+                    f'        elif [ "$COMP_CWORD" -eq 3 ]; then options="$names"\n        else options=""; fi\n    fi\n'
+                    f'    COMPREPLY=($(compgen -W "$options" -- "$cur"))\n}}\ncomplete -o default -F {fn} {" ".join((self.name, *self.aliases))}')
         raise Error(f'unsupported shell: {shell}', 'use: completion powershell or completion bash')
 
     def _execute(self, argv):

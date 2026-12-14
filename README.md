@@ -301,7 +301,7 @@ Siga na ordem; a instalação precisa de rede (PyPI), a ferramenta depois não u
 7. **Fora do suporte oficial** (macOS, ARM, 32 bits): avise o usuário antes de seguir.
 
 ### Como falar com a lib
-- Forma: `hw-ai-probe <verbo> <recurso> [nome...] [--opção valor | --flag] [-o table|wide|json] [--no-headers] [-- comando...]`. `table` mostra as colunas principais; `wide`, a tabela com todas; `json`, o dado inteiro.
+- Forma: `hw-ai-probe <verbo> <recurso> [nome...] [--opção valor | --flag] [-o table|wide|json] [--no-headers]`. `table` mostra as colunas principais; `wide`, a tabela com todas; `json`, o dado inteiro.
 - **Use sempre `-o json`** e leia o dado; os campos são estáveis. A tabela é para pessoas. O JSON sai em ASCII (acentos como `\u00e9`), legível em qualquer terminal ou página de código.
 - Nada grava arquivo sem que você diga onde (`--file`, `--folder`, `--log`); sem isso, os comandos só mostram.
 

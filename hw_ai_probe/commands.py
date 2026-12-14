@@ -159,7 +159,7 @@ def register(con, collect):
                  '(--backend <runtime[,runtime]> to measure with those only, --seconds N per test; TOPS, bandwidth and the AI score of each '
                  'chip and the machine; heavy: it warms every chip, so run it when the GPU is idle); --file <f.json> writes the result; '
                  'always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **AI_FIELDS}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)),
-                 names=tuple(sorted(BENCHMARK_OPTIONS)))
+                 names=BENCHMARKS)
     def _run(names, options, rest):
         if not names or names[0] not in BENCHMARKS:
             raise Error(f'unknown benchmark: {names[0]}' if names else 'missing benchmark name', f'available: {", ".join(BENCHMARKS)}')
@@ -200,7 +200,7 @@ def _write_file(target, text):
         os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
         with open(target, 'w', encoding='utf-8', newline='\n') as f: f.write(text)
     except OSError as e:
-        raise Error(f'could not write {common.sanitize(os.path.abspath(target))}: {e.strerror or e}', 'choose a writable path for --file') from None
+        raise Error(f'could not write {os.path.abspath(target)}: {e.strerror or e}', 'choose a writable path for --file') from None
 
 
 def _write_json(target, data):
@@ -253,7 +253,7 @@ def _log(options, must_exist=True):
     return str(v)
 
 
-def register_usage(con):
+def register_usage(con, collect=None):
     """the usage now (RAM, each GPU and NPU) — hw_ai_probe.usage"""
     @con.command('get', 'usage', 'what is in use now: system memory, the CPU, and each GPU and NPU (busiest engine %, memory in use, '
                  'temperature, clock)',
@@ -267,12 +267,17 @@ def register_usage(con):
                          'pcie_generation': 'PCIe generation of the link now (drops when idle to save power; if it stays low '
                                             'under load, the card sits in a slower slot or riser)',
                          'pcie_lane_count': 'PCIe lanes of the link now',
-                         'clock_mhz': 'clock now in MHz (cpu: frequency × % performance on Windows, cpufreq average on Linux; gpu: its plugin, or on Linux the clock the kernel shows in sysfs); '
+                         'clock_mhz': 'clock now in MHz (cpu: frequency × % performance on Windows, cpufreq average on Linux; gpu: its plugin, or on Linux the clock the kernel shows in sysfs, 0 while the GPU sleeps); '
                                       'null when unknown'}, options=())
     def _usage(names, options, rest):
         from hw_ai_probe import usage
-        rows = usage.read(warn=_warn); missing = [n for n in names if n not in {x['device'] for x in rows}]   # a source that fails warns on stderr
-        if missing: raise Error(f'unknown device: {missing[0]}', f'list the ids with: {con.name} get usage')
+        rows = usage.read(warn=_warn)                                                     # a source that fails warns on stderr
+        unread = [n for n in names if n not in {x['device'] for x in rows}]
+        if unread:          # not read is not absent: only an id the inventory lacks is unknown (memory and cpu.0 always have a row)
+            known = {d['id'] for d in (collect() if collect else {}).get('devices') or []}
+            unknown = [n for n in unread if n not in known]
+            if unknown: raise Error(f'unknown device: {unknown[0]}', f'list the ids with: {con.name} get devices')
+            for n in unread: _warn({'source': 'usage', 'problem': f'no usage reading for {n}', 'hint': 'its usage source failed or is not supported here'})
         return [x for x in rows if not names or x['device'] in names]
 
 
@@ -334,7 +339,7 @@ def register_sentinel(con):
                  columns=('run', 'status', 'task', 'device', 'elapsed_s', 'problem'), fields=RUN_FIELDS, options=('log',))
     def _runs(names, options, rest):
         rs = sentinel.health(_log(options)); missing = [n for n in names if n not in {r['run'] for r in rs}]
-        if missing: raise Error(f'unknown run: {missing[0]}', 'list the runs with: get runs --log <file.jsonl>')
+        if missing: raise Error(f'unknown run: {missing[0]}', f'list the runs with: {con.name} get runs --log <file.jsonl>')
         return common.sanitize([r for r in rs if not names or r['run'] in names])
 
     @con.command('get', 'health', 'health check of the runs in a log (stalled and failed ones): --log <file.jsonl>', fields=HEALTH_FIELDS, options=('log',))
@@ -356,7 +361,8 @@ def register_sentinel(con):
                 for e in evs[seen:]: print(json.dumps(common.sanitize(e), ensure_ascii=False), flush=True)   # without the user folder here too
                 seen = len(evs)
                 if evs and evs[-1].get('event') in ('end', 'error'): return None
-                lost = next((r for r in sentinel.health(path) if r['run'] == names[0] and r['status'] == 'lost'), None) if evs else None
-                if lost: raise Error(f'run lost: {lost["problem"]}', 'the process will not write an end; see its state with: get runs --log <file.jsonl>')
+                now = sentinel.state(evs) if evs else {}                                  # this run only, from the events just read
+                if now.get('status') == 'lost':
+                    raise Error(f'run lost: {now["problem"]}', f'no process of the run is alive to write an end; see: {con.name} get runs --log <file.jsonl>')
                 time.sleep(1); evs = sentinel.events(path, names[0])
         return common.sanitize(evs)

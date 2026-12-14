@@ -77,6 +77,7 @@ def test_logs_run_follow_ends_when_the_run_is_lost(capsys, tmp_path, monkeypatch
     import time
     path = str(tmp_path / 'runs.jsonl')
     r = s.Run(path, 'gone', clock=lambda: time.time() - 600); r.__enter__(); r.heartbeat('only one')
+    s._write(path, {'run': 'other', 'event': 'start'})        # another run's broken event: following 'gone' reads only its own
     monkeypatch.setattr(s, 'process_alive', lambda pid, start=None: False)
     monkeypatch.setattr(time, 'sleep', lambda seconds: pytest.fail('--follow kept waiting for a lost run'))
     exit_code = console(collect=lambda: {}).run(['logs', 'run', 'gone', '--log', path, '--follow', '-o', 'json'])

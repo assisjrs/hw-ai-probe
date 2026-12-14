@@ -145,7 +145,7 @@ def test_completion_powershell_and_bash(con2, capsys):
     assert 'Tab completion' in out and 'completar' not in out          # the output is English, comment included
     exit_code, out, _ = _run_cmd(con2, capsys, 'completion', 'bash')
     assert 'Tab completion' in out and 'completar' not in out
-    assert exit_code == 0 and 'complete -F' in out and 'chips' in out
+    assert exit_code == 0 and 'complete -o default -F' in out and 'chips' in out
     exit_code, _, err = _run_cmd(con2, capsys, 'completion', 'fish')
     assert exit_code == 2 and 'powershell' in err
 
@@ -192,7 +192,7 @@ def test_completion_covers_the_name_and_the_aliases(capsys):
     c.command('get', 'chips', 'list')(lambda n, o, r: [])
     ps, sh = c.completion('powershell'), c.completion('bash')
     assert "-CommandName 'test-full', 'tc'" in ps
-    assert sh.rstrip().endswith('complete -F _test_full test-full tc')
+    assert sh.rstrip().endswith('complete -o default -F _test_full test-full tc')
 
 
 def test_a_command_after_double_dash_is_an_error_where_nothing_runs_it(con, capsys):
@@ -231,9 +231,10 @@ def _completion_console():
 
 
 def _bash_complete(script, line):
-    """the words bash offers for the command line (the last word is the one being typed)"""
-    import subprocess
-    words = line.split(' ')
+    """the words bash offers for the command line (the last word is the one being typed), split as bash splits it: '=' is a word"""
+    import re, subprocess
+    words = [w for w in re.split(r' |(=)', line) if w is not None]
+    words = [w for i, w in enumerate(words) if w or i == len(words) - 1]
     code = (f'{script}\nCOMP_WORDS=({" ".join(repr(w) for w in words)}); COMP_CWORD={len(words) - 1}; _prog; echo "${{COMPREPLY[*]}}"')
     return subprocess.run(['bash', '-c', code], capture_output=True, text=True, check=True).stdout.split()
 
@@ -245,7 +246,10 @@ def test_bash_completion_goes_past_the_resource():
     and -o the formats"""
     sh = _completion_console().completion('bash')
     assert _bash_complete(sh, 'prog run test ') == ['fast', 'slow']
-    assert _bash_complete(sh, 'prog run test fast ') == ['fast', 'slow']
+    assert _bash_complete(sh, 'prog run test fast ') == []                    # one name: what follows is not a name again
+    assert _bash_complete(sh, 'prog run test --file ') == []                  # an option's value: no names (bash falls back to files)
+    assert _bash_complete(sh, 'prog run test --size-mb=') == []
+    assert 'complete -o default -F _prog prog' in sh
     assert _bash_complete(sh, 'prog run test -') == ['--size-mb', '--file', '-o', '--no-headers']
     assert _bash_complete(sh, 'prog get chip --') == ['--log', '--no-headers']
     assert _bash_complete(sh, 'prog get chips -o ') == ['table', 'wide', 'json']
@@ -257,9 +261,10 @@ def test_bash_completion_goes_past_the_resource():
 def test_powershell_completion_goes_past_the_resource():
     """the same words as bash, after the resource: names, options, formats, resources and shells"""
     ps = _completion_console().completion('powershell')
-    for words in ("'fast', 'slow'", "'--size-mb', '--file', '-o', '--no-headers'", "'table', 'wide', 'json'", "'chip', 'chips', 'test'",
-                  "'powershell', 'bash'"):
-        assert words in ps, words
+    assert "'run test' { ,@(@('fast', 'slow'), @('--size-mb', '--file', '-o', '--no-headers')) }" in ps
+    assert "'explain' { @('chip', 'chips', 'test') }" in ps and "'completion' { @('powershell', 'bash') }" in ps
+    assert "elseif ($parts[$n - 1] -eq '-o') { @('table', 'wide', 'json') }" in ps
+    assert "elseif ($parts[$n - 1] -like '-*') { @() }" in ps and "elseif ($n -eq 3) { $c[0] }" in ps
 
 
 def test_a_text_field_is_printed_raw_in_table_mode_and_kept_in_json(capsys):

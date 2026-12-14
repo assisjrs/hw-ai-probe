@@ -14,10 +14,12 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 ### Corrigido
 - **Mensagens de erro mais claras:** uma falha ao gravar o `--file` dizia "could not write the file: No such file or directory" sem
   dizer qual arquivo; agora diz o caminho (a pasta pessoal como `~`). Uma opção desconhecida num comando sem opções próprias dava
-  "accepts: none", como se nem `-o` valesse; agora a dica diz as opções do comando e lembra `-o` e `--no-headers`.
+  "accepts: none", como se nem `-o` valesse; agora a dica diz as opções do comando e lembra `-o` e `--no-headers`. Os arquivos do
+  `--file` passam a sair com fim de linha LF também no Windows (antes, CRLF), como o arquivo de medições.
 - **Clock da GPU sem plugin de uso (Linux):** uma GPU integrada sem plugin que leia o uso (HD Graphics 520) saía toda `-` no
   `get usage`, embora o kernel mostre o clock dela a qualquer usuário. Quando nenhum plugin informa o clock, ele vem do sysfs do
-  dispositivo PCI (o `act_freq` da placa ou do GT, ou o nível de DPM marcado com `*`).
+  dispositivo PCI (o `act_freq` da placa ou do GT, que dá 0 com a GPU dormindo, ou o nível de DPM marcado com `*`). Uma GPU em
+  suspensão (runtime suspend) não é lida, para não acordá-la.
 - **`explain devices` sem o resto do `scan devices`:** descrevia cada device, mas não `schema`, `os`, `memory` (e os módulos), `disks`,
   `audio`, os campos de `warnings` nem a resposta do `scan devices --file`. Agora descreve todos, e o teste que confere o explain
   contra o contrato passa a cobrir o inventário inteiro.
@@ -26,15 +28,19 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   de uso só mostra `[-- command...]` quando algum comando o aceita.
 - **Tab depois do recurso:** o completar só conhecia o verbo e o recurso; `run benchmark <Tab>` oferecia `benchmark` de novo, e
   `explain <Tab>` e `completion <Tab>` não ofereciam nada. Agora o Tab completa os nomes fixos do comando (`ai`, `disk`,
-  `memory`), as opções depois de um `-`, os formatos depois de `-o`, os recursos do `explain` e os shells do `completion`, no bash e
-  no PowerShell.
+  `memory`, só como primeiro nome), as opções depois de um `-`, os formatos depois de `-o`, os recursos do `explain` e os shells do
+  `completion`, no bash e no PowerShell. Depois de uma opção que pede valor (`--file`, `--folder`, `--log`), o bash completa arquivos.
 - **`get usage` de um device que não existe:** `get usage gpu.9` respondia "(nothing)" com código 0, enquanto `get device gpu.9`
-  e `get capability gpu.9` dizem `unknown device`. Agora dá o mesmo erro.
+  e `get capability gpu.9` dizem `unknown device`. Agora dá o mesmo erro, conferido contra o inventário: um device que existe mas
+  ficou sem leitura (a fonte de uso falhou) sai sem linha e com um aviso no stderr, não como desconhecido.
 - **`get runs` com um nome que não está no log:** respondia "(nothing)" com código 0, como se a execução ainda não tivesse
-  começado, enquanto o `logs run` já dizia `unknown run`. Agora os dois dão o mesmo erro.
+  começado, enquanto o `logs run` já dizia `unknown run`. Agora os dois dão o mesmo erro. Quem consultava `get runs <nome>` antes
+  do primeiro evento da execução passa a receber código 2; para esperar o início, use `logs run <nome> --follow`.
 - **`logs run --follow` de uma execução perdida:** um processo que morre sem evento de fim nunca grava esse evento, e o
   `--follow` esperava para sempre. Quando a execução fica `lost` (como o `get runs` já mostra), ele imprime o que há e termina
-  com erro (`run lost: process <pid> is gone without an end event`, código 2).
+  com erro (`run lost: process <pid> is gone without an end event`, código 2). Uma execução só fica `lost` quando nem o vigia
+  (o processo que gravou o início) nem o filho estão vivos: um filho que saiu enquanto um neto ainda escreve não conta mais como
+  perdido. O `--follow` lê só os eventos da execução que segue.
 - **PCIe de um chip sem link (Linux):** uma GPU integrada que o sysfs descreve com `Unknown` e largura `255` (HD Graphics 520)
   saía com `max_pcie_lane_count: 255`. Só vale uma largura real (1, 2, 4, 8, 12, 16 ou 32); o resto vira `null`, como a geração.
 - **Dica de um chip cujo runtime não mede:** uma placa que já lista um runtime (`cuda:0`, pelo `nvidia-smi`) mas sem Python que

@@ -148,3 +148,14 @@ def test_process_that_vanished_without_an_end_becomes_lost(tmp_path, clock):
     r = {x['run']: x for x in s.health(log, now=s._t('2026-12-11T10:05:00+00:00'), alive=lambda pid, start=None: pid == 333)}
     assert r['vanished']['status'] == 'lost' and '222' in r['vanished']['problem']
     assert r['alive']['status'] == 'running' and r['old']['status'] == 'running'
+def test_a_child_gone_while_its_watcher_lives_is_not_lost(tmp_path):
+    """the child exited but a grandchild still holds its output open: the watcher (the start pid) is alive and will write the end.
+    The run is only lost when neither the watcher nor the child is alive; state() answers for one run from its own events"""
+    log = str(tmp_path / 'runs.jsonl')
+    s._write(log, {'event_at': '2026-12-11T10:00:00+00:00', 'run': 'held', 'event': 'start', 'pid': 111})
+    s._write(log, {'event_at': '2026-12-11T10:00:01+00:00', 'run': 'held', 'event': 'process', 'pid': 222})
+    now = s._t('2026-12-11T10:05:00+00:00')
+    assert s.state(s.events(log, 'held'), now=now, alive=lambda pid, start=None: pid == 111)['status'] == 'running'
+    assert s.state(s.events(log, 'held'), now=now, alive=lambda pid, start=None: False)['status'] == 'lost'
+
+

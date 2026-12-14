@@ -201,10 +201,25 @@ def _memory():
     return {'memory_mb': kv.get('MemTotal', 0) // 1024 or None, 'memory_available_mb': kv.get('MemAvailable', 0) // 1024 or None}
 
 
-def _by_plugins(inventory, readings, read_sys=None):
+def _kernel_gpu_clock_mhz(read_sys, list_sys, slot):
+    """the GPU clock now, as the kernel shows it to every user in the sysfs of the PCI device: a card's act_freq (drm/cardN), the
+    first GT's act_freq (0 while the GPU sleeps), or the DPM level marked '*'; None when the driver shows none, or when the device is
+    in runtime suspend (reading could wake it up)"""
+    d = f'sys/bus/pci/devices/{slot}'
+    if (read_sys(f'{d}/power/runtime_status') or '').strip() == 'suspended': return None
+    cards = [c for c in list_sys(f'{d}/drm') if re.fullmatch(r'card\d+', c)]
+    for rel in [f'{d}/drm/{c}/gt_act_freq_mhz' for c in cards] + [f'{d}/tile0/gt0/freq0/act_freq']:
+        text = (read_sys(rel) or '').strip()
+        if text.isdigit(): return int(text)
+    level = next((l for l in (read_sys(f'{d}/pp_dpm_sclk') or '').splitlines() if l.rstrip().endswith('*')), '')
+    m = re.search(r'(\d+)\s*mhz', level, re.I)
+    return int(m.group(1)) if m else None
+
+
+def _by_plugins(inventory, readings, read_sys=None, list_sys=None):
     """outside Windows, each GPU and NPU of the inventory with the usage its backend plugin read (matching backend and
     index); without a reading, the row shows unknown usage (null): the device exists, the number is what is missing"""
-    read_sys = read_sys or _read_from_system
+    read_sys, list_sys = read_sys or _read_from_system, list_sys or _list_from_system
     by = {(l['backend'], l['index']): l for l in readings}
     out = []
     for d in inventory.get('devices') or []:
@@ -218,8 +233,14 @@ def _by_plugins(inventory, readings, read_sys=None):
             from hw_ai_probe.inventory import linux as _linux
             gen, lanes = _linux.pcie_link(read_sys, [f'sys/bus/pci/devices/{slot}'], 'current')
             out[-1].update(pcie_generation=gen, pcie_lane_count=lanes)
-            if out[-1]['clock_mhz'] is None: out[-1]['clock_mhz'] = _linux.gpu_clock_mhz(read_sys, slot)   # no plugin: the kernel's own
+            if out[-1]['clock_mhz'] is None: out[-1]['clock_mhz'] = _kernel_gpu_clock_mhz(read_sys, list_sys, slot)   # no plugin: the kernel's
     return out
+
+
+def _list_from_system(rel):
+    """the names in a system folder by its path relative to the root (sys/...); [] if it does not exist"""
+    try: return os.listdir(os.path.join(os.sep, *rel.split('/')))
+    except OSError: return []
 
 
 def _read_from_system(rel):

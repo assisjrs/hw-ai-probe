@@ -184,21 +184,6 @@ def pcie_link(read, dirs, which):
     return None, None
 
 
-DRM_CARDS = 16                     # card numbers tried under a PCI device's drm/ folder (one per display device on the machine)
-
-
-def gpu_clock_mhz(read, slot):
-    """the GPU clock now, as the kernel shows it to every user in the sysfs of the PCI device: the card's act_freq (drm/cardN), the
-    first GT's act_freq, or the DPM level marked '*'; None when the driver shows none of them"""
-    d = f'sys/bus/pci/devices/{slot}'
-    for rel in [f'{d}/drm/card{n}/gt_act_freq_mhz' for n in range(DRM_CARDS)] + [f'{d}/tile0/gt0/freq0/act_freq']:
-        text = (read(rel) or '').strip()
-        if text.isdigit(): return int(text)
-    level = next((l for l in (read(f'{d}/pp_dpm_sclk') or '').splitlines() if l.rstrip().endswith('*')), '')
-    m = re.search(r'(\d+)\s*mhz', level, re.I)
-    return int(m.group(1)) if m else None
-
-
 def _gpus(ctx, lspci):
     dirs = [f'sys/class/drm/{c}/device' for c in ctx.list_all('sys/class/drm') if re.fullmatch(r'card\d+', c)]
     return _by_pci(ctx, dirs, 'gpu', GPU_CLASS, lspci)

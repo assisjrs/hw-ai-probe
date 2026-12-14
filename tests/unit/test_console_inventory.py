@@ -173,7 +173,7 @@ def test_explain_of_the_set_commands_describes_what_they_return(capsys):
 
 
 def test_a_file_that_cannot_be_written_names_the_path(capsys, tmp_path):
-    """'could not write the file: Not a directory' did not say which file: the error names it (the user folder as ~)"""
+    """'could not write the file: Not a directory' did not say which file: the error names it"""
     blocker = tmp_path / 'plain.txt'; blocker.write_text('')
     for argv in (('scan', 'devices'), ('get', 'skill')):
         target = blocker / 'out.json'
