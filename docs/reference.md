@@ -1,0 +1,112 @@
+# Technical reference
+
+A deeper look for whoever wants to know where each number comes from or to diagnose an odd result. **It is not needed to use the
+tool:** the tool explains itself, for the installed version, with `hw-ai-probe api-resources -o json` (the commands and their
+options), `hw-ai-probe explain <resource> -o json` (the meaning of every field) and `hw-ai-probe get skill` (the protocol for AI
+agents). If this text and the tool ever differ, the tool wins.
+
+## Backends: what each one needs
+
+A backend appears in the `backends` of a device when what it needs is installed (in this Python or in another one, pointed to by
+`set python-search` / `set backend-python`); without it, the `hint` of the device says what to install. A GPU that only has
+`vulkan` (which measures the bandwidth only) has a `hint` too: the runtime that would give it TOPS and a score.
+
+| Backend | Appears with | Measures AI (`run benchmark ai`) with |
+|---|---|---|
+| `cuda` (NVIDIA) | the NVIDIA driver (it brings `nvidia-smi`; old Windows drivers put it outside PATH, in `Program Files\NVIDIA Corporation\NVSMI`, which is searched too); PyTorch is **not** needed for it to appear | PyTorch with CUDA (an old card needs a build that still supports it: Maxwell, `sm_50`, runs on `cu126`); below compute capability 5.3 the chip has no fp16, and fp16 runs in fp32 (`fp16_runs_as: fp32`) |
+| `openvino` (Intel CPU, GPU and NPU) | the `openvino` module | OpenVINO itself |
+| `directml` (GPUs on Windows) | `onnxruntime` with the `DmlExecutionProvider` | ONNX Runtime with DirectML, NumPy and ONNX (`pip install onnxruntime-directml numpy onnx`): it reaches old GPUs that current PyTorch and OpenVINO no longer support (e.g. Haswell, Kepler). Each test runs on the GPU only (the fallback to the CPU is refused); without fp16 on the chip, fp16 runs in fp32 (`fp16_runs_as: fp32`) |
+| `vulkan` (GPUs of any vendor) | `vulkaninfo` (Vulkan SDK or driver) | the memory bandwidth only, with `wgpu` and NumPy (`pip install wgpu numpy`): matrix × vector in a compute shader, checked against NumPy; no TOPS, so no score, but with the tokens/s ceiling (ADR-0024) |
+| `rocm` (AMD) | `rocm-smi` | — |
+| `metal` (macOS) | `system_profiler` | — |
+
+A chip with no backend that measures keeps only its declared capability (`get capability`).
+
+## How the capability is declared and measured
+
+- **Declared** (`get capability`): what the chip promises, dense (no sparsity). It comes from the catalogue of the runtime
+  (OpenVINO `DEVICE_GOPS`), from a count through the driver (NVIDIA: SMs × clock × dense rate per SM, through the driver API) or
+  from an estimate for the CPU (physical cores × base clock × operations per cycle of the best instruction set: VNNI, AVX2+FMA,
+  AVX-512, AMX; efficient cores count half; on Linux the base clock comes from `cpufreq`, from the `@ N GHz` of the name or, in a
+  virtual machine, from the fixed `cpu MHz`). Declared bandwidth: a discrete card (memory clock × bus) or the RAM (speed ×
+  8 bytes per module) for the CPU, an integrated GPU and an NPU.
+- **Measured** (`run benchmark ai`): with each runtime of the chip that can measure (today PyTorch with CUDA, OpenVINO, ONNX
+  Runtime with DirectML and, for the bandwidth only, Vulkan through `wgpu`); the chip keeps the runtime that measured compute,
+  **fully checked** and with the best score. A runtime that only measures the bandwidth (Vulkan) does not fail the chip for what
+  it does not try: int8 and fp16 are `null`, `check` says it does not measure them, and `hint` says what would give the chip TOPS
+  and a score (the compute runtime it lists, or the ones that can measure it), except when the measurement was asked with it
+  alone (`--backend vulkan`) (ADR-0024).
+  - **Compute:** the best shape that passed the check, in `int8` and `fp16`. The shapes are square matmul, LLM-prefill matmul,
+    3×3 convolution and transformer attention in fp16; `throughput_tops` is the median of 3 windows and `latency_ms` the median
+    of 10 single requests (3 on DirectML, which also targets slow GPUs). On CUDA, the `fp16` of the chip is the one with fp32
+    accumulation (the default of the frameworks); the mode that accumulates in fp16, which the declared number of consumer cards
+    assumes, appears only in `tests`.
+  - **Bandwidth:** matrix × vector above twice the largest cache, only at the sizes whose measurement fits the free RAM
+    (otherwise the chip carries `problem` and `hint`).
+  - **Check:** each result is checked against a reference on the CPU (fp16 and bandwidth by relative error; int8 exactly on
+    CUDA, by quantization error on OpenVINO and by the maximum and the sum of each row on DirectML); what does not pass is
+    `null`.
+  - **Per runtime:** on DirectML each test runs on the GPU only (the fallback to the CPU is refused) and with no constant
+    folding; a GPU without fp16 measures in fp32, and `int8_runs_as` is `null` (DirectML does not report it) (ADR-0015); the
+    DirectML tests include neither attention nor int4. Vulkan only has the bandwidth tests, in fp32 (`runs_as: fp32`). The int4
+    LLM test (outside the score) uses 4-bit weights on OpenVINO (`runs_as` = `int4` when the compiled model shows the weights in
+    int4).
+- **Tokens/s (`llm_<N>b_int4_tok_s`, only in `run benchmark ai`):** `best checked bandwidth (the higher of memory_bandwidth_gb_s
+  and the checked int4 LLM decode test of that runtime) ÷ (N × 0.5 byte × 1.1)`, requiring 1 GB free in the memory of the chip.
+- **Score:** the formula and the memory scale are in the
+  [README](https://github.com/assisjrs/hw-ai-probe/blob/main/README.md#score-de-ia-teto-de-tokenss-e-calibração) and in
+  `hw-ai-probe explain benchmark`.
+
+## Where the data comes from
+
+- **Windows:** the CPU from the registry and the API (performance and efficient cores; instructions through
+  `IsProcessorFeaturePresent`, through NumPy when present, and through leaves 1 and 7 of `cpuid` on a 24-byte W^X page, which are
+  enough without NumPy); the driver from the registry; the GPUs from CIM, DXGI and DXCore; memory, disks and audio from CIM.
+  Without CIM (a sandbox), the GPUs come from DXGI, the NPU from DXCore and the RAM from the direct API (disks, modules and audio
+  are empty, with the `cim` warning). Without DXCore (Windows before 2020), the integrated GPU is inferred from less than 512 MB
+  of dedicated memory together with shared memory.
+- **Linux:** the memory modules come from the DMI table that the udev of systemd reads and leaves readable without root
+  (`/run/udev/data/+dmi:id`, else `udevadm info`); without udev (a container, a distribution without systemd) they are empty and
+  the declared bandwidth of the RAM is `null`. The base clock of the CPU comes from `cpufreq`, else from the `@ N GHz` of the
+  name, else (in a virtual machine only) from `cpu MHz`; firmware is rarely exposed. A GPU right on the PCI root bus, with no
+  bridge above it and no memory of its own reported by the driver, is integrated (`shared_memory: true`), except in a virtual
+  machine (ADR-0022).
+- **Live usage:** on Windows, every device through the PDH counters and the plugins (temperature and clock of NVIDIA cards);
+  elsewhere, the CPU through `/proc/stat`, `cpufreq` and `hwmon`, and the GPUs and NPUs through the plugins (`nvidia-smi` today;
+  without a plugin the fields are `null`).
+- **Warnings:** the sources that can fail and show up in `warnings` are `cim`, `cim.gpu`, `dxgi`, `dxcore`, `pdh`,
+  `backend <name>`, `cpu` and `memory`; this is common in a sandbox that blocks WMI or PDH (without PDH the usage is `null`, not
+  zero).
+
+## Real JSON examples
+
+Outputs of `-o json`, cut short:
+
+```json
+// hw-ai-probe get devices -o json
+[{"id": "gpu.0", "type": "gpu", "identified": true, "vendor": "NVIDIA", "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "model": "pci:10de:28a0", "driver_version": "32.0.16.1060", "memory_mb": 8188, "shared_memory": false,
+  "precisions": ["fp32", "fp16", "bf16", "int8", "fp8"],
+  "backends": [{"name": "cuda", "index": 0}, {"name": "openvino", "device": "GPU.1"}, {"name": "vulkan", "index": 1}],
+  "hint": null, "raw": {"dxgi_index": 1}}, ...]
+
+// hw-ai-probe get usage -o json
+[{"device": "memory", "name": "system memory", "utilization_pct": 51.2, "memory_used_mb": 16478, "shared_memory_used_mb": null,
+  "memory_mb": 32213, "temperature_c": null, "clock_mhz": null},
+ {"device": "gpu.0", "name": "NVIDIA GeForce RTX 4060 Laptop GPU", "utilization_pct": 0.0, "memory_used_mb": 0,
+  "shared_memory_used_mb": 0, "memory_mb": 7956, "temperature_c": 53, "clock_mhz": 2010}, ...]
+
+// hw-ai-probe run benchmark ai -o json (one row of devices, the machine and one item of tests)
+{"devices": [{"device": "gpu.0", "backend": "cuda", "declared_int8_tops": 98.8, "int8_tops": 86.8, "declared_fp16_tops": 49.4,
+   "fp16_tops": 24.5, "declared_memory_bandwidth_gb_s": 256.0, "memory_bandwidth_gb_s": 241.9, "memory_mb": 8188, "score": 2234,
+   "llm_1_5b_int4_tok_s": 293.2, "llm_3b_int4_tok_s": 146.6, "llm_7b_int4_tok_s": 62.8, "checked": true, ...}, ...],
+ "machine": {"best_score": 2234, "best_device": "gpu.0", "total_score": 2943, "total_int8_tops": 99.43, "total_fp16_tops": 30.76,
+   "declared_total_int8_tops": 132.92, "declared_total_fp16_tops": 65.35},
+ "tests": [{"device": "cpu.0", "backend": "openvino", "test": "matmul 4096", "precision": "fp16", "runs_as": "fp32",
+   "throughput_tops": 0.64, "latency_ms": 302.6, "error_pct": 0.0, "checked": true}, ...], ...}
+
+// hw-ai-probe run benchmark memory --size-mb 32 -o json
+{"benchmark": "memory", "device": "memory", "result": {"copy_gb_s": 25.887, "read_write_gb_s": 51.774, "block_mb": 32,
+ "repetition_count": 1543, "thread_count": 8}, "elapsed_s": 2.05, "checked": true,
+ "check": "sha256 of destination equals sha256 of source (32 MB)"}
+```

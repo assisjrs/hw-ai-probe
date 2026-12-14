@@ -70,6 +70,9 @@ output contract goes to version 2 (measurement conditions, LLM token ceilings pe
 - **The agent skill (`get skill`) stands on its own:** it no longer points to the README, and it leaves the meaning of each
   field to `explain`. It now says how to install and check, what to ask the user before doing (installing anything, writing the
   configuration, running the AI benchmark) and how a program writes the run log through the Python API.
+- **README without its second part:** the reference for AI agents is gone from it, because the skill and `explain` answer it
+  for the installed version. What goes deeper (what each backend needs, how each number is declared and measured, where the
+  data comes from) is in `docs/reference.md`.
 - **Windows and Linux with the same support (ADR-0019, supersedes ADR-0011):** neither is the main system any more.
 
 ### Fixed

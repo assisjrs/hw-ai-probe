@@ -2,7 +2,7 @@
 
 Instructions for any AI agent (or person) changing this repository. They record the project's rules for engineering,
 architecture and product. When a rule here conflicts with a habit of yours, the rule wins; when something is not covered, ask
-the project owner instead of guessing. README.md (part 1 is for people, part 2 for AI agents) describes the library and
+the project owner instead of guessing. README.md (with docs/reference.md for the depth) describes the library and
 how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent loads to use it (inside the Claude Code plugin; a copy of hw_ai_probe/agent_skill.md, which ships in the package); this file describes how to change it.
 
 ## Non-negotiables
@@ -208,7 +208,7 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
    part that describes what will change.
 2. Write the failing test; run it alone; see it fail.
 3. Write the code; run the test; run the whole suite.
-4. Update README.md (both parts) and the skill if behaviour or commands changed (`explain` text too): edit
+4. Update README.md, docs/reference.md and the skill if behaviour or commands changed (`explain` text too): edit
    `hw_ai_probe/agent_skill.md` and copy it over `plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md` (a guard checks they are equal).
 5. Add the change to CHANGELOG.md ("Unreleased"); if it is an architectural decision, write the ADR (or the ADR that
    supersedes the old one) and point to it from the code.
