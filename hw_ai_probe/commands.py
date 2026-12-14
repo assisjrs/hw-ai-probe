@@ -143,7 +143,10 @@ def register(con, collect):
     @con.command('describe', 'device', 'everything about one device', fields=DEVICE_FIELDS, options=())
     def _describe(names, options, rest):
         if not names: raise Error('missing device id', f'list the ids with: {con.name} get devices')
-        return find(names[:1])[0]
+        if len(names) > 1:                                              # a second id is not dropped in silence
+            raise Error(f'describe device takes one id, got {len(names)}: {" ".join(names)}',
+                        f'describe them one at a time, or see them all with: {con.name} get devices {" ".join(names)} -o wide')
+        return find(names)[0]
 
     @con.command('scan', 'devices', 'take the inventory now; --file <file.json> writes it there (without it, only shows)', fields=DEVICE_FIELDS, options=('file',))
     def _scan(names, options, rest):
@@ -426,6 +429,9 @@ def register_sentinel(con):
         import time
         path = _log(options, must_exist=not options.get('follow'))
         if not names: raise Error('missing run', 'list the runs with: get runs --log <file.jsonl>')
+        if len(names) > 1:                                              # a second run is not dropped in silence
+            raise Error(f'logs run takes one run, got {len(names)}: {" ".join(names)}',
+                        f'read them one at a time, or see their state with: {con.name} get runs {" ".join(names)} --log <file.jsonl>')
         evs = sentinel.events(path, names[0])
         if not evs and not options.get('follow'): raise Error(f'unknown run: {names[0]}', 'list the runs with: get runs --log <file.jsonl>')
         if options.get('follow'):
