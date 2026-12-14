@@ -25,6 +25,11 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   informa). A banda usa matrizes acima do cache das GPUs (ADR-0015).
 
 ### Mudado
+- **Tokens/s de LLM numa faixa de três tamanhos por chip (contrato versão 2, ADR-0021):** os tamanhos eram os mesmos cinco em todo
+  chip (3B a 70B), e uma placa de 2 GB saía toda `null`. A escada vai de 0,5B a 671B (0,5, 1, 1,5, 3, 7, 14, 32, 70, 120, 235, 405
+  e 671), e cada chip traz os três maiores que cabem na sua memória (ou os três menores, `null` os que não cabem). Os campos fora da
+  faixa não aparecem, e `0.5` vira `0_5` no nome (`llm_0_5b_int4_tok_s`). A tabela do `run benchmark ai` troca a coluna fixa de 7B
+  por uma coluna para cada tamanho que algum chip tem, em ordem de tamanho.
 - **`run benchmark disk --folder` cria a pasta que falta:** uma pasta que ainda não existe (com as pastas acima dela) é criada e
   fica no disco, como já fazia o `--file`; antes o comando parava com `folder not found`. Só o arquivo temporário do teste é
   apagado. Um caminho que não pode virar pasta (abaixo de um arquivo, sem permissão) dá `could not create the folder` com a dica;
@@ -32,6 +37,10 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - **Windows e Linux com o mesmo suporte (ADR-0019, substitui o ADR-0011):** nenhum dos dois é mais o sistema principal.
 
 ### Corrigido
+- **DirectML media a GPU errada num notebook com duas GPUs:** a ordem dos adaptadores no DXGI muda de um processo para outro (a
+  preferência de GPU de cada programa a altera). O inventário, no processo do `hw`, via a GeForce GT 740M como adaptador 0, e o
+  Python da medida via a HD Graphics 4400 como 0: cada GPU saía com os números da outra. O plugin passa ao script o LUID do
+  adaptador, que é o mesmo em todo processo, e o script mede o adaptador com esse LUID na ordem do seu próprio processo.
 - **Placa NVIDIA de driver antigo sem `instructions`:** o `nvidia-smi` do driver 369.09 (GeForce GT 740M) não tem o campo
   `compute_cap`, e a placa saía sem `sm_xx`, embora o TOPS declarado do mesmo plugin já lesse a 3.5 pela API do driver. Sem o campo,
   a capacidade vem da API do driver (pela ordem PCI, a mesma do `nvidia-smi`), e as `precisions` seguem dela.

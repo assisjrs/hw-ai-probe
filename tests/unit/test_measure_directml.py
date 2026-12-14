@@ -30,8 +30,23 @@ def test_directml_measures_the_adapter_in_the_python_that_has_directml():
     cmd = calls[1]
     from hw_ai_probe import ai
     limit = str(ai.measure_limit_s(directml.MEASURE_TIME_S))      # the time limit, so the script answers before the timeout (ADR-0020)
-    assert cmd[1] == '-I' and cmd[2].endswith('_measure_directml.py') and cmd[3:] == ['1', '2.0', '256', limit]
+    assert cmd[1] == '-I' and cmd[2].endswith('_measure_directml.py') and cmd[3:] == ['1', '2.0', '256', limit, '-']
     assert r == {'checked': {}}
+
+
+def test_directml_gives_the_script_the_luid_of_the_adapter():
+    """the DXGI order is per process on a hybrid laptop (each program's GPU preference changes it): the inventory (hw.exe) saw the
+    GeForce GT 740M as adapter 0 and the measuring Python saw the HD Graphics 4400 as 0, so each GPU came out with the other's numbers.
+    The plugin passes the LUID of the adapter, the same in every process, and the script finds its own index"""
+    from hw_ai_probe.inventory.backends import directml
+    calls = []
+    ctx = _ctx(calls); ctx.dxgi = lambda: [{'index': 0, 'luid': '0x00000000_0x0000e7eb'}, {'index': 1, 'luid': '0x00000000_0x0000bf28'}]
+    directml.measure(ctx, 0, 2.0)
+    assert calls[-1][3] == '0' and calls[-1][-1] == '0x00000000_0x0000e7eb'
+    def broken(): raise OSError('no DXGI')
+    ctx.dxgi = broken
+    directml.measure(ctx, 0, 2.0)
+    assert calls[-1][-1] == '-'                                       # no LUID: the script keeps the index
 
 
 def test_directml_bandwidth_sizes_stay_above_the_largest_gpu_cache():
@@ -41,9 +56,9 @@ def test_directml_bandwidth_sizes_stay_above_the_largest_gpu_cache():
     from hw_ai_probe.inventory.backends import directml
     calls = []
     directml.measure(_ctx(calls, available_mb=6000), 0, 2.0)
-    assert calls[-1][-2] == '256,512'
+    assert calls[-1][5] == '256,512'
     directml.measure(_ctx(calls, available_mb=1500), 0, 2.0)
-    assert calls[-1][-2] == '128'
+    assert calls[-1][5] == '128'
 
 
 def test_directml_without_its_python_or_without_an_adapter_index_does_not_measure():
@@ -159,6 +174,30 @@ def test_a_failed_directml_measurement_says_what_to_do(monkeypatch):
     monkeypatch.setattr(mod, 'main', lambda dev, seconds, sizes, budget_s=None: {'got': [dev, seconds, sizes, budget_s]})
     assert mod.answer(['_measure_directml.py', '7', '2.0', '64,128']) == {'got': [7, 2.0, [64, 128], None]}
     assert mod.answer(['_measure_directml.py', '7', '2.0', '64,128', '675']) == {'got': [7, 2.0, [64, 128], 675.0]}
+
+
+def test_the_directml_script_measures_the_adapter_with_that_luid_in_its_own_order(monkeypatch):
+    """ONNX Runtime numbers the adapters in the DXGI order of its own process: the script finds the LUID it was given in that order
+    and measures that index; without a LUID, or with one this process does not list, the index it was given"""
+    mod = _script(monkeypatch)
+    here = [{'index': 0, 'luid': '0x00000000_0x0000BF28'}, {'index': 1, 'luid': '0x00000000_0x0000e7eb'}]
+    assert mod.adapter_index(0, '0x00000000_0x0000e7eb', here) == 1
+    assert mod.adapter_index(1, '0x00000000_0x0000bf28', here) == 0          # the case of the hex digits does not matter
+    assert mod.adapter_index(1, '0x00000000_0x00000001', here) == 1 and mod.adapter_index(1, None, here) == 1
+    monkeypatch.setattr(mod, '_adapters', lambda: here)
+    monkeypatch.setattr(mod, 'main', lambda dev, seconds, sizes, budget_s=None: {'got': dev})
+    assert mod.answer(['_measure_directml.py', '0', '2.0', '256', '675', '0x00000000_0x0000e7eb']) == {'got': 1}
+    assert mod.answer(['_measure_directml.py', '0', '2.0', '256', '675', '-']) == {'got': 0}
+    def broken(): raise OSError('no DXGI')
+    monkeypatch.setattr(mod, '_adapters', broken)
+    assert mod.answer(['_measure_directml.py', '0', '2.0', '256', '675', '0x00000000_0x0000e7eb']) == {'got': 0}
+
+
+def test_the_directml_script_reads_dxgi_from_the_inventory_module(monkeypatch):
+    """the script runs with -I in another Python, without the package on its path: it loads the inventory's dxgi.py by file (one
+    reader of DXGI), and gets a list (empty off Windows)"""
+    mod = _script(monkeypatch)
+    assert isinstance(mod._adapters(), list)
 
 
 def test_a_slow_directml_run_is_itself_the_measure(monkeypatch):

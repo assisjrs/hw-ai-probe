@@ -1,5 +1,7 @@
 """Runs in the Python that has ONNX Runtime with DirectML: the measured AI capability of one DXGI adapter.
-  python -I _measure_directml.py <adapter> <seconds> <sizes MB,…> [<time limit s>]  →  the last line is a JSON
+  python -I _measure_directml.py <adapter> <seconds> <sizes MB,…> [<time limit s> [<adapter LUID or ->]]  →  the last line is a JSON
+The adapter is the DXGI index of the inventory; with its LUID, the script measures the adapter with that LUID in its own DXGI order
+(the order ONNX Runtime numbers by, which can differ between processes on a hybrid laptop).
 Compute: a few FORMATS (square matmul, LLM prefill matmul, 3×3 convolution) in fp16 and, for the matmuls, in int8 (MatMulInteger,
 int32 accumulation). The operands are initializers of the model: ONNX Runtime loads them on the adapter once, and each run brings
 back only the maximum and the sum of each row/channel (bringing back the whole result would measure the copy). Each format is
@@ -12,7 +14,7 @@ Also: the time to the first checked result (startup_s) and the time to load the 
 One adapter per process: in one process, ONNX Runtime 1.24 fails on adapter 1 after a session on adapter 0 (ADR-0015)."""
 import time
 T0 = time.perf_counter()
-import json, math, sys
+import importlib.util, json, math, os, sys
 
 try:
     import numpy as np
@@ -286,12 +288,32 @@ def main(dev, seconds, sizes=(64,), budget_s=None):
     return out
 
 
+DXGI_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, 'dxgi.py')
+
+
+def _adapters():
+    """the DXGI adapters as THIS process sees them, from the inventory's dxgi.py loaded by file (-I leaves the package off the path)"""
+    spec = importlib.util.spec_from_file_location('_hw_ai_probe_dxgi', DXGI_FILE)
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    return module.list_all()
+
+
+def adapter_index(dev, luid, adapters=None):
+    """the ONNX Runtime device_id of the adapter with this LUID: its index in the DXGI order of this process. Without a LUID, without
+    DXGI, or with a LUID this process does not list: dev, the index the plugin gave"""
+    if not luid: return dev
+    try: listed = _adapters() if adapters is None else adapters
+    except Exception: return dev                                            # noqa: BLE001
+    return next((a['index'] for a in listed if (a.get('luid') or '').lower() == luid.lower()), dev)
+
+
 def answer(argv):
-    """the answer for the command line (adapter, seconds, sizes, time limit): the measurement, or the problem and what to do"""
+    """the answer for the command line (adapter, seconds, sizes, time limit, LUID): the measurement, or the problem and what to do"""
     try:
         sizes = [int(x) for x in argv[3].split(',')] if len(argv) > 3 else [64]
         budget = float(argv[4]) if len(argv) > 4 else None                 # the time limit the plugin gives (ADR-0020)
-        return main(int(argv[1]), float(argv[2]) if len(argv) > 2 else 2.0, sizes, budget)
+        luid = argv[5] if len(argv) > 5 and argv[5] != '-' else None
+        return main(adapter_index(int(argv[1]), luid), float(argv[2]) if len(argv) > 2 else 2.0, sizes, budget)
     except Exception as e:                                                  # noqa: BLE001
         return {'problem': f'the DirectML measurement failed: {_first_line(e)}',
                 'hint': 'check the adapter index (directml:<n> in hw-ai-probe get devices) and update the GPU driver and onnxruntime-directml'}

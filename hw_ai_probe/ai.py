@@ -77,22 +77,45 @@ BANDWIDTH_SIZES_MB = (64, 128, 256, 512)   # ADR-0007
 MEASURE_RAM_PER_MB = 10              # the RAM a measurement in the host needs per MB of matrix (OpenVINO 2026.5 on a CPU, 1024 MB: 9.3 GB; ADR-0014)
 # the expected tokens/s of an LLM: generating each token reads all the weights once — tokens/s ≈ bandwidth ÷ weights.
 # Sizes by parameter count (billions), with no model name; int4 = half a byte per parameter, plus 10% (scales, embeddings)
-LLM_SIZES_BILLIONS = (3, 7, 14, 32, 70)   # ADR-0010
+LLM_SIZES_BILLIONS = (0.5, 1, 1.5, 3, 7, 14, 32, 70, 120, 235, 405, 671)   # the ladder (ADR-0021)
+LLM_BAND_SIZE = 3                    # each chip shows this many sizes: the largest that fit its memory (ADR-0021)
 BYTES_PER_INT4_PARAMETER = 0.5
 WEIGHTS_SLACK = 1.1
 MEMORY_HEADROOM_MB = 1024            # the context (KV), the activations and the runtime: without this headroom the model does not run (ADR-0010)
 
 
+def llm_key(billions):
+    """the field of one size: 7 → llm_7b_int4_tok_s, 0.5 → llm_0_5b_int4_tok_s"""
+    return f"llm_{f'{billions:g}'.replace('.', '_')}b_int4_tok_s"
+
+
+def _weights_gb(billions): return billions * BYTES_PER_INT4_PARAMETER * WEIGHTS_SLACK
+
+
+def _fits(billions, memory_size_mb):
+    return bool(memory_size_mb) and _weights_gb(billions) * 1024 + MEMORY_HEADROOM_MB <= memory_size_mb
+
+
+def llm_band(memory_size_mb):
+    """the LLM_BAND_SIZE sizes of a chip: the largest that fit its memory (with the MEMORY_HEADROOM_MB headroom); with fewer that fit
+    (or the memory unknown), the smallest of the ladder"""
+    fitting = sum(1 for b in LLM_SIZES_BILLIONS if _fits(b, memory_size_mb))     # the ladder grows: the fitting sizes are its start
+    end = max(fitting, LLM_BAND_SIZE)
+    return LLM_SIZES_BILLIONS[end - LLM_BAND_SIZE:end]
+
+
 def llm_tokens(bw_gb_s, memory_size_mb):
-    """{'llm_<N>b_int4_tok_s': tokens/s ceiling} for each size: bandwidth ÷ weight size in int4 (one user at a time, the whole
-    model in the chip memory; programs reach ~60–85% of it; the prefill is not included). Does not fit in memory (with the
-    MEMORY_HEADROOM_MB headroom) or no bandwidth: None"""
-    out = {}
-    for b in LLM_SIZES_BILLIONS:
-        gb = b * BYTES_PER_INT4_PARAMETER * WEIGHTS_SLACK
-        fits = bw_gb_s and memory_size_mb and gb * 1024 + MEMORY_HEADROOM_MB <= memory_size_mb
-        out[f'llm_{b}b_int4_tok_s'] = round(bw_gb_s / gb, 1) if fits else None
-    return out
+    """{'llm_<N>b_int4_tok_s': tokens/s ceiling} for each size of the chip's band (llm_band; the other sizes are absent): bandwidth ÷
+    weight size in int4 (one user at a time, the whole model in the chip memory; programs reach ~60–85% of it; the prefill is not
+    included). Does not fit in memory (with the MEMORY_HEADROOM_MB headroom) or no bandwidth: None"""
+    return {llm_key(b): round(bw_gb_s / _weights_gb(b), 1) if bw_gb_s and _fits(b, memory_size_mb) else None
+            for b in llm_band(memory_size_mb)}
+
+
+def llm_columns(rows):
+    """the LLM fields that some row has, in size order (one table column each)"""
+    present = {k for r in rows for k in r}
+    return [llm_key(b) for b in LLM_SIZES_BILLIONS if llm_key(b) in present]
 
 
 def bandwidth_sizes(cache_mb, available_mb=None):
@@ -233,8 +256,7 @@ MEASURES = ('int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s')
 CHECK_BY_TEST = {'int8_tops': 'int8', 'fp16_tops': 'fp16', 'memory_bandwidth_gb_s': 'bandwidth'}
 EXTRAS = ('transfer_gb_s', 'compile_s', 'startup_s', 'release_s', 'memory_released', 'fp16_runs_as', 'int8_runs_as')
 PRECISION_SPELLING = {'f16': 'fp16', 'f32': 'fp32', 'bf16': 'bf16', 'fp16': 'fp16', 'fp32': 'fp32', 'i8': 'int8', 'u8': 'int8', 'int8': 'int8'}   # the runtime spelling → the tests spelling
-EMPTY_ROW = {**{k: None for k in MEASURES + EXTRAS}, 'backend': None, **{f'llm_{b}b_int4_tok_s': None for b in LLM_SIZES_BILLIONS},
-             'peak_temperature_c': None, 'peak_cpu_temperature_c': None}
+EMPTY_ROW = {**{k: None for k in MEASURES + EXTRAS}, 'backend': None, 'peak_temperature_c': None, 'peak_cpu_temperature_c': None}
 TEST_FIELDS = ('test', 'precision', 'runs_as', 'throughput_tops', 'bandwidth_gb_s', 'latency_ms', 'error_pct', 'checked')
 
 
@@ -343,7 +365,8 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
         if backends and not any(b['name'] in backends for b in d.get('backends') or []): continue     # excluded, not missing
         base = decl.get(d['id']) or {'device': d['id'], 'name': d.get('name'), 'declared_int8_tops': None, 'declared_fp16_tops': None,
                                      'declared_memory_bandwidth_gb_s': None, 'declared_source': None, 'memory_mb': _ai_memory(d, ram)}
-        empty = {**base, **EMPTY_ROW, 'score': None, 'checked': False, 'check': None, 'problem': None, 'hint': None}
+        empty = {**base, **EMPTY_ROW, **llm_tokens(None, base.get('memory_mb')),       # the band by memory; the values need a bandwidth
+                 'score': None, 'checked': False, 'check': None, 'problem': None, 'hint': None}
         runnable = any(meters.get(b['name']) and (not backends or b['name'] in backends) for b in d.get('backends') or [])
         with (_peaks(read_temperatures) if runnable else contextlib.nullcontext({})) as peaks:     # no runtime: nothing measured, no reading
             measures = _measure_all(d, ctx, meters, seconds, backends)
