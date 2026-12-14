@@ -13,6 +13,7 @@ not something the library computes.
 |---|---|---|---|---|
 | [i7-4500U · GeForce GT 740M · HD Graphics 4400](i7-4500u-gt-740m-hd-4400-windows-10.md) | low-end (2013 laptop) | Windows 10 | CPU, NVIDIA Kepler GPU, Intel integrated GPU | 2026-12-14 |
 | [i7-6500U · GeForce 930M · HD Graphics 520](i7-6500u-930m-hd-520-ubuntu-26-04.md) | low-end (2016 laptop) | Ubuntu 26.04 | CPU, NVIDIA Maxwell GPU, Intel integrated GPU | 2026-12-14 |
+| [Core Ultra 7 155H · GeForce RTX 4060 Laptop · Arc Graphics](core-ultra-7-155h-rtx-4060-laptop-arc-windows-11.md) | mid-high (2024 laptop) | Windows 11 | hybrid CPU, NVIDIA Ada GPU, Intel integrated GPU, Intel NPU | 2026-12-14 |
 
 ## Adding or updating a machine
 
