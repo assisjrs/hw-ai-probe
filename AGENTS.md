@@ -123,9 +123,11 @@ A verb-resource command line: one predictable shape, plain English verbs, nouns 
 error shape for every command, so whoever learns one command can guess the others and an AI can discover everything from
 `api-resources`. The engine is `hw_ai_probe/console.py` (generic: it knows nothing about hardware, so a program that uses the lib
 can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
-- **Shape:** `hw-ai-probe <verb> <resource> [name...] [--option value | --flag] [-o table|wide|json] [--no-headers] [-- command...]`.
+- **Shape:** `hw-ai-probe <verb> <resource> [name...] [--option value | --flag] [-o table|wide|json] [--no-headers]`.
   Verbs are plain English actions (`get`, `describe`, `scan`, `run`, `set`, `logs`); resources are nouns, plural for lists
-  (`get devices`) and singular for one item (`describe device gpu.0`). Everything after `--` is passed through untouched.
+  (`get devices`) and singular for one item (`describe device gpu.0`). The console passes what comes after `--` untouched only
+  to a command registered with `takes_command=True`; every other command refuses it (exit 2), and the usage line shows
+  `[-- command...]` only when some command takes one. No hw-ai-probe command takes one today.
 - **Always present:** `api-resources` (every verb and resource, `-o json` for an AI), `explain <resource>` (what each field
   means), `completion powershell|bash` (Tab completion), `version` and `help`.
 - **A command is a function** `f(names, options, rest)` registered with `@console.comando(verb, resource, help, apelidos=(...),
