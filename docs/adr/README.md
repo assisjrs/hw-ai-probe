@@ -29,3 +29,4 @@ não é óbvia pela leitura.
 | [0020](0020-chip-lento-e-prazo-da-medida.md) | Um teste lento é medido por uma execução, e a medida tem prazo | Aceito |
 | [0021](0021-faixa-de-tamanhos-de-llm-por-chip.md) | Cada chip mostra uma faixa de três tamanhos de LLM, os maiores que cabem na sua memória | Aceito |
 | [0022](0022-gpu-integrada-no-linux-pela-topologia-pci.md) | No Linux, a GPU integrada é reconhecida pela topologia PCI | Aceito |
+| [0023](0023-telemetria-dos-runtimes-desligada.md) | A telemetria própria dos runtimes de IA sai desligada | Aceito |

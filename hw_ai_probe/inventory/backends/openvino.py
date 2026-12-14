@@ -10,6 +10,7 @@ MEASURE_HINT = ('install OpenVINO and NumPy in a Python environment (pip install
                 'hw-ai-probe set backend-python openvino <that python>')
 PRECISIONS = ('fp32', 'fp16', 'bf16', 'int8', 'int4')
 OTHER_PYTHON_TIMEOUT_S = 120
+QUIET_ENV = {'OPENVINO_TELEMETRY_OPTOUT': '1'}   # importing openvino sends usage events to an analytics server; this is its opt-out (ADR-0023)
 
 # what runs in the other Python: the same query, as JSON (the last line of the output)
 QUERY = r'''

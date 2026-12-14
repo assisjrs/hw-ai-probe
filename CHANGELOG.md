@@ -50,6 +50,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   de testes, sem resultado; agora fica `null`.
 - **Nota duplicada do int8 emulado no OpenVINO:** o int8 é compilado duas vezes (o padrão do runtime e com saída em fp32), e numa GPU
   sem int8 o `check` listava o teste duas vezes. Agora é uma nota por teste: `emulated in fp16, then fp32 (not counted)`.
+- **O OpenVINO tentava mandar telemetria quando a lib o sondava ou media:** `import openvino` manda um evento de uso a um
+  servidor de análise. Todo Python de runtime que a lib executa agora roda com `OPENVINO_TELEMETRY_OPTOUT=1`, e o script do
+  DirectML chama `disable_telemetry_events()` do ONNX Runtime; um valor que o ambiente já defina é mantido (ADR-0023).
 - **DirectML media a GPU errada num notebook com duas GPUs:** a ordem dos adaptadores no DXGI muda de um processo para outro (a
   preferência de GPU de cada programa a altera). O inventário, no processo do `hw`, via a GeForce GT 740M como adaptador 0, e o
   Python da medida via a HD Graphics 4400 como 0: cada GPU saía com os números da outra. O plugin passa ao script o LUID do

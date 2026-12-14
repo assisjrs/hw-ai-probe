@@ -107,3 +107,46 @@ def test_identical_cards_tie_break_by_pci_order():
     common.assign_ids(devs)
     assert [(d['id'], d['raw'].get('pci_slot')) for d in devs] == [('gpu.0', '0000:01:00.0'), ('gpu.1', '0000:03:00.0'), ('gpu.2', None),
                                                                      ('gpu.3', '0000:02:00.0')]
+
+
+# ---------------- the runtimes' own telemetry (ADR-0023) ----------------
+def test_a_backend_python_runs_with_the_telemetry_of_its_runtime_off(monkeypatch):
+    """importing OpenVINO sends usage events to an analytics server: every Python the library runs (probes, queries, measurements)
+    gets the opt-out variables the plugins declare (QUIET_ENV), so a 100% offline library does not make its runtimes go online"""
+    import types
+    monkeypatch.delenv('OPENVINO_TELEMETRY_OPTOUT', raising=False)
+    seen = []
+    monkeypatch.setattr(common.subprocess, 'run', lambda cmd, **kw: seen.append(kw.get('env')) or types.SimpleNamespace(stdout='ok', returncode=0))
+    assert common._default_run_cmd(['py', '-I', '-c', 'pass']) == 'ok'
+    assert seen[0]['OPENVINO_TELEMETRY_OPTOUT'] == '1' and seen[0]['PATH'] == common.os.environ.get('PATH')
+
+
+def test_a_telemetry_choice_already_in_the_environment_is_kept(monkeypatch):
+    """whoever set the variable themselves keeps their choice: the library only fills what is not set"""
+    import types
+    monkeypatch.setenv('OPENVINO_TELEMETRY_OPTOUT', '0')
+    seen = []
+    monkeypatch.setattr(common.subprocess, 'run', lambda cmd, **kw: seen.append(kw.get('env')) or types.SimpleNamespace(stdout='', returncode=0))
+    common._default_run_cmd(['py'])
+    assert seen[0]['OPENVINO_TELEMETRY_OPTOUT'] == '0'
+
+
+def test_a_runtime_imported_here_has_its_telemetry_off_before_the_import(monkeypatch):
+    """the runtime reads the variable when it is imported: in this process, it must be set before"""
+    import importlib
+    monkeypatch.setenv('OPENVINO_TELEMETRY_OPTOUT', 'x'); monkeypatch.delenv('OPENVINO_TELEMETRY_OPTOUT')   # undone after the test
+    at_import, real_import = [], importlib.import_module
+
+    def import_module(name):                          # only the runtime is faked: the plugins still load for real
+        if name != 'fake_runtime': return real_import(name)
+        at_import.append(common.os.environ.get('OPENVINO_TELEMETRY_OPTOUT')); return object()
+    monkeypatch.setattr(importlib, 'import_module', import_module)
+    assert common._default_import('fake_runtime') is not None
+    assert at_import == ['1']
+
+
+def test_the_telemetry_variables_come_from_the_plugins():
+    """the core names no runtime: each plugin declares its own opt-out"""
+    from hw_ai_probe.inventory.backends import openvino
+    assert openvino.QUIET_ENV == {'OPENVINO_TELEMETRY_OPTOUT': '1'}
+    assert common.quiet_env() == {'OPENVINO_TELEMETRY_OPTOUT': '1'}

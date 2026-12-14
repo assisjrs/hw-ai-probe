@@ -95,7 +95,9 @@ def _latency_ms(run):
 
 def _session(model, dev):
     """a session on adapter `dev` alone: the CPU fallback refused (a node the adapter cannot run fails the session instead of running
-    on the processor); no graph optimization (the operands are initializers: constant folding would compute the test ahead of time)"""
+    on the processor); no graph optimization (the operands are initializers: constant folding would compute the test ahead of time).
+    The runtime's own telemetry events are turned off first: it has no variable for it, only this function (ADR-0023)"""
+    getattr(ort, 'disable_telemetry_events', lambda: None)()
     so = ort.SessionOptions(); so.log_severity_level = 3
     so.add_session_config_entry('session.disable_cpu_ep_fallback', '1')
     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL

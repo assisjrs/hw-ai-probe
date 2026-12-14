@@ -9,16 +9,29 @@ _NPU_NAME = re.compile(r'\b(npu|vpu|tpu|neural|inference)\b', re.I)
 _WINDOWS_TOOLS_FOLDER = ('System32',)
 
 
+def quiet_env():
+    """the variables that turn off the runtimes' own telemetry: each plugin's QUIET_ENV (ADR-0023). Read on every call, not
+    cached: a plugin that failed to load once must not leave its runtime with telemetry for the rest of the process"""
+    from hw_ai_probe.inventory import backends
+    env = {}
+    for _, m in backends.discover(): env.update(getattr(m, 'QUIET_ENV', None) or {})
+    return env
+
+
 def _default_run_cmd(cmd, timeout=DEFAULT_TIMEOUT_S):
-    """the output of the command, or None if it does not exist, failed or took too long"""
+    """the output of the command, or None if it does not exist, failed or took too long. It runs with the runtimes' telemetry off
+    (quiet_env), unless the environment already sets those variables"""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout,
+                           env={**quiet_env(), **os.environ})
     except (OSError, subprocess.SubprocessError): return None
     return r.stdout if r.returncode == 0 else None
 
 
 def _default_import(name):
+    """the module, or None. The runtimes read their telemetry variable when imported: it is set first (unless already set)"""
     import importlib
+    for k, v in quiet_env().items(): os.environ.setdefault(k, v)
     try: return importlib.import_module(name)
     except Exception: return None                                  # noqa: BLE001 — missing or broken module: the plugin disappears
 
