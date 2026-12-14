@@ -791,6 +791,21 @@ def test_the_cuda_hint_of_a_card_too_old_for_pytorch_does_not_suggest_pytorch():
     assert ai.plugin_measure_hints()['cuda'] is cuda.measure_hint
 
 
+def test_a_chip_without_any_runtime_is_told_only_the_runtimes_that_can_measure_it():
+    """an integrated Intel GPU with only Vulkan (which does not measure) was told to install 'cuda or directml or openvino': every
+    runtime that measures GPUs, CUDA included, which cannot run on it. The hint names only the runtimes whose plugin can measure the
+    chip; an x86 CPU of any vendor keeps OpenVINO"""
+    def hint_for(vendor, kind):
+        inv = {'devices': [{'id': f'{kind}.0', 'type': kind, 'name': 'x', 'vendor': vendor, 'backends': [{'name': 'vulkan', 'index': 0}],
+                            'hint': None, 'memory_mb': None, 'shared_memory': True}]}
+        r = ai.measure(inv, None, [f'{kind}.0'], meters={}, declared_from=lambda inv: [], measure_hints={})
+        return r['devices'][0]['hint']
+    intel_gpu, nvidia_gpu, amd_cpu = hint_for('Intel Corporation', 'gpu'), hint_for('NVIDIA', 'gpu'), hint_for('AuthenticAMD', 'cpu')
+    assert 'cuda' not in intel_gpu and 'openvino' in intel_gpu
+    assert 'openvino' not in nvidia_gpu and 'cuda' in nvidia_gpu
+    assert 'openvino' in amd_cpu
+
+
 def test_every_measuring_plugin_says_its_module_and_what_to_install():
     """each plugin that measures declares the module its Python needs (MODULE, used by set backend-python and the search) and the
     hint for when no Python has it (MEASURE_HINT, naming that backend in set backend-python)"""

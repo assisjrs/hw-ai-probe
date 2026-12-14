@@ -230,9 +230,11 @@ def plugin_meters():
     return {name: mod.measure for name, mod in _backends.discover() if hasattr(mod, 'measure')}
 
 
-def measuring_backends(kind):
-    """the backends whose plugin measures this type of chip (MEASURED_TYPES of the plugin; without it, every AI type)"""
-    return [name for name, mod in _backends.discover() if hasattr(mod, 'measure') and kind in getattr(mod, 'MEASURED_TYPES', AI_TYPES)]
+def measuring_backends(d):
+    """the backends whose plugin can measure this chip: its type is in MEASURED_TYPES (without it, every AI type) and, when the plugin
+    has can_measure(d), the plugin accepts this chip (the vendor a runtime runs on is known only by its plugin)"""
+    return [name for name, mod in _backends.discover() if hasattr(mod, 'measure') and d['type'] in getattr(mod, 'MEASURED_TYPES', AI_TYPES)
+            and (not hasattr(mod, 'can_measure') or mod.can_measure(d))]
 
 
 def plugin_measure_hints():
@@ -244,13 +246,13 @@ def plugin_measure_hints():
 
 def _no_runtime_hint(d, hints, backends=None):
     """what to do when no runtime measures the chip: the device hint (what to install for it); else what the runtimes it already
-    lists need in order to measure (hints: {backend: text or function of the device}); else the runtimes that measure its type.
+    lists need in order to measure (hints: {backend: text or function of the device}); else the runtimes that can measure it.
     backends: only the runtimes the run was asked to use (None = all)"""
     if d.get('hint'): return d['hint']
     listed = list(dict.fromkeys(h(d) if callable(h) else h for h in (hints[b['name']] for b in d.get('backends') or []
                                 if b['name'] in hints and (not backends or b['name'] in backends))))
     if listed: return '; or '.join(listed)
-    found = measuring_backends(d['type']); backend = found[0] if len(found) == 1 else '<backend>'
+    found = measuring_backends(d); backend = found[0] if len(found) == 1 else '<backend>'
     return (f"install {' or '.join(found) or 'an AI runtime'} in a Python environment and point the library to it: "
             f'hw-ai-probe set backend-python {backend} <python> (or set python-search <folder>)')
 

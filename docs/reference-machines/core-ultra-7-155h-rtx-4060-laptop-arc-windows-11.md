@@ -38,7 +38,7 @@ Vulkan is listed as a backend of both GPUs (`vulkan:0` the Arc, `vulkan:1` the R
 | `version`, `help`, `api-resources` (also `-o json`) | name, version, every verb and resource | as expected (0.3.1; 13 commands plus the built-in ones) |
 | `explain <resource>` for each resource, `explain <unknown>` | the meaning of each field; an unknown resource is an error with a hint | as expected; the singular aliases (`device`, `run`) give the same text |
 | `completion powershell`, `completion bash`, `completion zsh` | a Tab-completion script for `hw-ai-probe` and `hw`; an unknown shell is an error | as expected |
-| `get devices -o wide` | `cpu.0`, `gpu.0` (the card with the most dedicated memory), `gpu.1`, `npu.0`; backends per chip; a hint where a chip has none | as expected, in 2-3 s. Without the runtimes: `gpu.0` `cuda:0, vulkan:1` (from the driver), `gpu.1` `vulkan:0`, `npu.0` with the OpenVINO hint, and `gpu.1` with no hint (Vulkan counts as a backend, see Problems). With them: `cpu.0` `openvino:CPU`, `gpu.0` adds `openvino:GPU.1`, `gpu.1` `openvino:GPU.0`, `npu.0` `openvino:NPU`, and the precisions of the Arc (`fp32, fp16, int8`) and the NPU (`fp16, int8`) |
+| `get devices -o wide` | `cpu.0`, `gpu.0` (the card with the most dedicated memory), `gpu.1`, `npu.0`; backends per chip; a hint where a chip has none | as expected, in 2-3 s. Without the runtimes: `gpu.0` `cuda:0, vulkan:1` (from the driver), `gpu.1` `vulkan:0`, `npu.0` with the OpenVINO hint, and `gpu.1` with no hint (Vulkan counts as a backend, as the `hint` field promises). With them: `cpu.0` `openvino:CPU`, `gpu.0` adds `openvino:GPU.1`, `gpu.1` `openvino:GPU.0`, `npu.0` `openvino:NPU`, and the precisions of the Arc (`fp32, fp16, int8`) and the NPU (`fp16, int8`) |
 | `describe device <id>`, unknown id, missing id | every field of the device; an error with a hint | as expected |
 | `scan devices`, `scan devices --file <new folder>/inv.json` | the inventory shown or written, missing folders created | as expected (4 devices, RAM modules, disk, 6 sound devices, `warnings: []`) |
 | `get capability -o wide` | declared TOPS, bandwidth and AI memory per chip, with the source | as expected; the Arc and the NPU have declared TOPS only with OpenVINO installed (`DEVICE_GOPS`), see the table below |
@@ -47,7 +47,7 @@ Vulkan is listed as a backend of both GPUs (`vulkan:0` the Arc, `vulkan:1` the R
 | `get skill`, `get skill --file <path>` | the skill printed, or written with missing folders created | as expected; the file is equal to `hw_ai_probe/agent_skill.md` |
 | `run benchmark memory` (also `--size-mb 512 -o json`) | GB/s of a checked copy | as expected (below) |
 | `run benchmark disk --folder <new folder>` (also `--size-mb 1024 --file <f.json>`); without `--folder`; `memory --folder` | MB/s of a checked write and unbuffered read, the folder created; the two errors with hints | as expected; the test file is removed, the folder stays |
-| `run benchmark ai` | each chip measured by a runtime, or a row that says what to install | all four chips measured and checked in 404 s (below). Without any runtime: every chip unmeasured in 2 s, with `problem` and `hint`, but the hint of the Arc offers CUDA (see Problems) |
+| `run benchmark ai` | each chip measured by a runtime, or a row that says what to install | all four chips measured and checked in 404 s (below). Without any runtime: every chip unmeasured in 2 s, with `problem` and `hint`; before the fix, the hint of the Arc offered CUDA (see Problems) |
 | `run benchmark ai` errors (`--backend bogus`, `gpu.9`, `--seconds abc`), `run benchmark bogus` | `error:` + `hint:`, exit code 2 | as expected |
 | `get runs`, `get health`, `logs run` | the state of each run; `out_of_memory`, `nonzero_exit` and `timeout` classified; temperatures with `sensors`; a run whose process is gone becomes `lost` | as expected: a run that ends well (`ok`, 0.9 s, `gpu.0:53`), one that raises a CUDA out-of-memory (`out_of_memory`), a command that printed `working` and exited with 3 (`exit code 3: working`), a command stopped after 2 s (`timeout`, exit code 124), and a run whose process exited without an end event (`running` for the first 60 s, then `lost`) |
 | errors (unknown option, output format, verb, resource, device, run; `--` with a command; a missing or absent `--log`) | `error:` + `hint:`, exit code 2 (`-o json`: `{"error", "hint"}`) | as expected |
@@ -119,14 +119,19 @@ left):
 
 ## Problems found
 
+Fixed (see CHANGELOG.md, "Não lançado"):
+
+- `runs_as` of the NPU's matrix × vector rows was `f16`, where every other row says `fp16` or `fp32`: when OpenVINO does not
+  report the execution precision (the NPU), the measurement fell back to the raw OpenVINO type name of the precision hint. It is now
+  `fp16`.
+- Without any runtime, the hint for the Arc (`gpu.1`) in `run benchmark ai` was "install cuda or directml or openvino", and CUDA
+  cannot run on it. Each measuring plugin now says which chips it accepts (`can_measure`), and the hint names only those runtimes:
+  DirectML or OpenVINO for the Arc.
+
 Open:
 
-- `runs_as` of the NPU's matrix × vector rows is `f16`, where every other row says `fp16` or `fp32`: when OpenVINO does not
-  report the execution precision (the NPU), the measurement falls back to the raw OpenVINO type name of the precision hint
-  (`_precision` in `_measure_openvino.py`) without mapping it the way `_execution` does.
-- Without any runtime, the hint for the Arc (`gpu.1`) in `run benchmark ai` is "install cuda or directml or openvino", and CUDA
-  cannot run on it. In `get devices` the Arc has no hint at all, because Vulkan counts as a backend, although the library cannot
-  measure with Vulkan.
+- In `get devices` the Arc has no hint when only Vulkan is present, because Vulkan counts as a backend (it runs AI elsewhere), but
+  `run benchmark ai` cannot measure with it; the hint to install a measuring runtime appears only in the benchmark row.
 - No CPU temperature: the ACPI thermal zone this library reads on Windows (`MSAcpi_ThermalZoneTemperature`) is not supported by
   this laptop's firmware, so `get usage` and every `peak_cpu_temperature_c` are null. This is the documented behaviour; it means
   the CPU and the two chips that share its die (Arc, NPU) have no temperature here.

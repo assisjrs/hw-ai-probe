@@ -44,6 +44,14 @@ def test_execution_precision_comes_from_the_main_operation(mod):
     assert mod._execution(_Compiled(None)) is None                         # the NPU does not expose the compiled model
 
 
+def test_the_requested_precision_uses_the_same_names_as_the_execution_one(mod):
+    """when the runtime does not report the execution precision (the NPU), runs_as falls back to the precision hint; it came out
+    as the raw OpenVINO name ('f16') while every other row said 'fp16'"""
+    hint = lambda name: types.SimpleNamespace(get_property=lambda key: types.SimpleNamespace(get_type_name=lambda: name))
+    assert mod._precision(hint('f16')) == 'fp16' and mod._precision(hint('f32')) == 'fp32'
+    assert mod._precision(types.SimpleNamespace(get_property=lambda key: 1 / 0)) is None   # no hint: unknown
+
+
 def test_int4_weights_count_only_when_the_runtime_shows_they_stayed_int4(mod):
     """int4 used to record the precision of the operation and stayed checked even if the runtime unpacked the weights (the bandwidth would
     count half a byte per weight). Seen on the CPU: the weights constant comes out 'i4'; on the Arc the compiled model does not show the constants"""

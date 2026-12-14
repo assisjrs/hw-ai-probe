@@ -61,6 +61,12 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   desliga alguns segundos depois do `cuInit`, e os atributos de clock passam a falhar (`CUDA_ERROR_UNKNOWN`). O inventário os lia
   a tempo, e o `get capability`, lendo de novo depois, ficava sem eles. Os atributos do driver agora são lidos uma vez por
   processo.
+- **A dica de um chip sem runtime oferecia runtimes que não rodam nele:** a GPU integrada Intel Arc, sem nenhum runtime instalado,
+  recebia no `run benchmark ai` a dica de instalar "cuda or directml or openvino", e o CUDA só roda em placas NVIDIA. Cada plugin
+  que mede passa a dizer que chips aceita (`can_measure`), e a dica cita só os runtimes que podem medir aquele chip: na Arc, DirectML
+  ou OpenVINO; numa placa NVIDIA, CUDA ou DirectML; numa CPU x86 de qualquer fabricante, OpenVINO.
+- **`runs_as` com `f16` nas linhas de banda da NPU:** quando o OpenVINO não informa a precisão da execução (a NPU), o `runs_as`
+  vinha do nome cru do tipo no OpenVINO (`f16`), enquanto todas as outras linhas dizem `fp16` ou `fp32`. Agora sai `fp16`.
 - **DirectML media a GPU errada num notebook com duas GPUs:** a ordem dos adaptadores no DXGI muda de um processo para outro (a
   preferência de GPU de cada programa a altera). O inventário, no processo do `hw`, via a GeForce GT 740M como adaptador 0, e o
   Python da medida via a HD Graphics 4400 como 0: cada GPU saía com os números da outra. O plugin passa ao script o LUID do

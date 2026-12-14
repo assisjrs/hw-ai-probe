@@ -57,6 +57,11 @@ def measure_hint(d):
     return text + '; measure it with ' + ' or '.join(f'hw-ai-probe run benchmark ai {device} --backend {o}' for o in others)
 
 
+def can_measure(d):
+    """CUDA runs only on NVIDIA GPUs"""
+    return d['type'] == 'gpu' and 'nvidia' in (d.get('vendor') or '').lower()
+
+
 def _smi_path(find, system):
     """nvidia-smi: on PATH or in System32 (find); on Windows also in the folder of older drivers. None when it is nowhere"""
     found = find('nvidia-smi')

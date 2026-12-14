@@ -51,6 +51,11 @@ def hint(d):
     return 'install OpenVINO (pip install openvino) in a Python environment, then: hw-ai-probe set backend-python openvino <that python>'
 
 
+def can_measure(d):
+    """OpenVINO runs on x86 CPUs of any vendor and on Intel GPUs and NPUs"""
+    return d['type'] == 'cpu' or 'intel' in (d.get('vendor') or '').lower()
+
+
 def detect(ctx):
     mod = ctx.import_module('openvino')
     raw_data = _raw_here(mod) if mod is not None else _raw_in_other_python(ctx)
