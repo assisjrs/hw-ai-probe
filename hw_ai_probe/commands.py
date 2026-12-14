@@ -18,7 +18,7 @@ DEVICE_FIELDS = {
                            'in get usage shows (under load); the lanes decide how fast a model loads and how offload suffers', 'instructions': 'instruction sets (cpu) or architecture tags',
     'precisions': 'numeric precisions it computes in (fp32, fp16, bf16, int8…)',
     'backends': 'ways to run AI on it: [{name, index | device}] (cuda, openvino, directml, vulkan, rocm, metal…); empty: none installed',
-    'hint': 'what to install when an accelerator has no backend (in warnings: what to do about that source)', 'raw': 'what the system reported, untouched',
+    'hint': 'what to install when an accelerator has no backend, or what gives it TOPS and a score when its only backends measure no compute (vulkan: bandwidth only); in warnings: what to do about that source', 'raw': 'what the system reported, untouched',
     'index': 'inside backends: the number of the device in that runtime (cuda:0 → 0)',
     'device': 'inside backends: the name of the device in that runtime (openvino:GPU.0 → GPU.0)',
     'warnings': 'scan devices: the system sources that failed or came back empty ({source, problem, hint}); get devices prints them to stderr',

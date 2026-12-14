@@ -1115,3 +1115,14 @@ def test_a_chip_measured_only_by_a_bandwidth_runtime_is_told_what_gives_it_tops_
     failed = {'vulkan': lambda c, t, s: {'problem': 'device not seen', 'hint': 'update the GPU driver and wgpu'}}
     broken = ai.measure(inv, None, ['gpu.1'], meters=failed, declared_from=lambda inv: [])['devices'][0]
     assert broken['problem'] == 'device not seen' and broken['hint'] == 'update the GPU driver and wgpu'   # its own hint stays
+
+
+def test_the_benchmark_hint_still_names_wgpu_when_the_inventory_already_hints_tops_and_score():
+    """the inventory now gives a GPU with only Vulkan the hint for TOPS and score; with nothing installed the benchmark row must
+    still say to install wgpu for the bandwidth, not only repeat the inventory hint"""
+    from hw_ai_probe.inventory import backends, common
+    inv = _inventory(); inv['devices'][2]['vendor'] = 'Intel Corporation'; inv['devices'][2]['backends'] = [{'name': 'vulkan', 'index': 0}]
+    common.give_hints(inv['devices'], backends.discover())
+    assert 'TOPS' in inv['devices'][2]['hint']
+    h = ai.measure(inv, None, ['gpu.1'], meters={'vulkan': lambda c, t, s: None}, declared_from=lambda inv: [])['devices'][0]['hint']
+    assert 'pip install wgpu numpy' in h and 'TOPS' in h and 'openvino' in h

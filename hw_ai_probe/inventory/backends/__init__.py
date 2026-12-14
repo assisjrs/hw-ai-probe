@@ -4,6 +4,8 @@ when the tool/library does not exist. A plugin that breaks disappears without an
 things may appear."""
 import importlib, pkgutil
 
+AI_TYPES = ('cpu', 'gpu', 'npu')       # the types a plugin may measure (MEASURED_TYPES narrows it)
+
 
 def discover():
     """[(name, module)] of every plugin in the folder (files that do not start with '_')"""
@@ -34,3 +36,49 @@ def run_all(ctx):
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(plugins)) as ex:
         results = list(ex.map(lambda p: _run_plugin(ctx, *p), plugins))
     return [a for r in results for a in r]
+
+
+# ---------------- who measures each chip (the inventory hint and run benchmark ai use the same rule) ----------------
+def measuring(d, plugins=None):
+    """the backends whose plugin can measure this chip: its type is in MEASURED_TYPES (without it, every AI type) and, when the plugin
+    has can_measure(d), the plugin accepts this chip (the vendor a runtime runs on is known only by its plugin)"""
+    return [name for name, mod in (plugins if plugins is not None else discover()) if hasattr(mod, 'measure')
+            and d['type'] in getattr(mod, 'MEASURED_TYPES', AI_TYPES) and (not hasattr(mod, 'can_measure') or mod.can_measure(d))]
+
+
+def measure_hints(plugins=None):
+    """{backend: what to install so that backend can measure}: the plugin's measure_hint(device) when it has one (the hint depends
+    on the chip), else its MEASURE_HINT (one text for every chip)"""
+    return {name: getattr(mod, 'measure_hint', None) or mod.MEASURE_HINT for name, mod in (plugins if plugins is not None else discover())
+            if hasattr(mod, 'measure') and getattr(mod, 'MEASURE_HINT', None)}
+
+
+def bandwidth_only(plugins=None):
+    """backends whose plugin measures no compute (MEASURES without int8 nor fp16: no TOPS and no score, such as Vulkan; ADR-0024)"""
+    return {name for name, mod in (plugins if plugins is not None else discover()) if hasattr(mod, 'measure')
+            and getattr(mod, 'MEASURES', None) is not None and not {'int8', 'fp16'} & set(mod.MEASURES)}
+
+
+def hint_text(d, hints, names):
+    """the measuring hints of these backends for the chip (hints: {backend: text or function of the device}), joined"""
+    return '; or '.join(dict.fromkeys(h(d) if callable(h) else h for h in (hints[n] for n in names)))
+
+
+def install_text(names):
+    """install one of these runtimes and point the library to it (an empty list: any AI runtime)"""
+    backend = names[0] if len(names) == 1 else '<backend>'
+    return (f"install {' or '.join(names) or 'an AI runtime'} in a Python environment and point the library to it: "
+            f'hw-ai-probe set backend-python {backend} <python> (or set python-search <folder>)')
+
+
+def compute_hint(d, hints=None, measured=(), plugins=None):
+    """what gives TOPS and a score to a chip whose runtimes measure no compute (only bandwidth, such as Vulkan; ADR-0024): the
+    measuring hint of the compute runtimes it lists that measured nothing, else the compute runtimes that can measure it; None
+    when no runtime can"""
+    plugins = plugins if plugins is not None else discover()
+    hints = hints if hints is not None else measure_hints(plugins)
+    bw_only = bandwidth_only(plugins)
+    listed = [b['name'] for b in d.get('backends') or [] if b['name'] in hints and b['name'] not in bw_only and b['name'] not in measured]
+    if listed: return 'for TOPS and score: ' + hint_text(d, hints, listed)
+    compute = [n for n in measuring(d, plugins) if n not in bw_only]
+    return 'for TOPS and score, ' + install_text(compute) if compute else None

@@ -37,7 +37,7 @@ Each runtime lives in its own Python environment; the library found them with `s
 | `version`, `help`, `api-resources` (also `-o json`) | name, version, every verb and resource | as expected (0.3.1; 13 commands plus the built-in ones) |
 | `explain <resource>` for each resource, `explain <unknown>` | the meaning of each field; an unknown resource is an error with a hint | as expected; the singular aliases (`device`, `run`) give the same text |
 | `completion powershell`, `completion bash`, `completion zsh` | a Tab-completion script for `hw-ai-probe` and `hw`; an unknown shell is an error | as expected |
-| `get devices -o wide` | `cpu.0`, `gpu.0` (the card with the most dedicated memory), `gpu.1`, `npu.0`; backends per chip; a hint where a chip has none | as expected, in 2-3 s. Without the runtimes: `gpu.0` `cuda:0, vulkan:1` (from the driver), `gpu.1` `vulkan:0`, `npu.0` with the OpenVINO hint, and `gpu.1` with no hint (Vulkan counts as a backend, as the `hint` field promises). With them: `cpu.0` `openvino:CPU`, `gpu.0` adds `openvino:GPU.1`, `gpu.1` `openvino:GPU.0`, `npu.0` `openvino:NPU`; with DirectML too, `gpu.0` adds `directml:1` and `gpu.1` `directml:0`; and the precisions of the Arc (`fp32, fp16, int8`) and the NPU (`fp16, int8`) |
+| `get devices -o wide` | `cpu.0`, `gpu.0` (the card with the most dedicated memory), `gpu.1`, `npu.0`; backends per chip; a hint where a chip has none | as expected, in 2-3 s. Without the runtimes: `gpu.0` `cuda:0, vulkan:1` (from the driver), `gpu.1` `vulkan:0`, `npu.0` with the OpenVINO hint, and `gpu.1` with the hint for TOPS and score (`directml` or `openvino`), since Vulkan measures its bandwidth only. With them: `cpu.0` `openvino:CPU`, `gpu.0` adds `openvino:GPU.1`, `gpu.1` `openvino:GPU.0`, `npu.0` `openvino:NPU`; with DirectML too, `gpu.0` adds `directml:1` and `gpu.1` `directml:0`; and the precisions of the Arc (`fp32, fp16, int8`) and the NPU (`fp16, int8`) |
 | `describe device <id>`, unknown id, missing id | every field of the device; an error with a hint | as expected |
 | `scan devices`, `scan devices --file <new folder>/inv.json` | the inventory shown or written, missing folders created | as expected (4 devices, RAM modules, disk, 6 sound devices, `warnings: []`) |
 | `get capability -o wide` | declared TOPS, bandwidth and AI memory per chip, with the source | as expected; the Arc and the NPU have declared TOPS only with OpenVINO installed (`DEVICE_GOPS`), see the table below |
@@ -163,12 +163,11 @@ Fixed (see CHANGELOG.md, "Não lançado"):
   cannot run on it. Each measuring plugin now says which chips it accepts (`can_measure`), and the hint names only those runtimes:
   DirectML or OpenVINO for the Arc. Since Vulkan measures the bandwidth (ADR-0024) and the Arc lists it, its hint suggests `wgpu`
   and NumPy for bandwidth, and also points to `directml` or `openvino` for TOPS and score.
+- In `get devices` the Arc with only Vulkan had no hint (Vulkan counts as a backend). It now has the hint for TOPS and score:
+  `directml` or `openvino`.
 
 Open:
 
-- In `get devices` the Arc has no hint when only Vulkan is present, because Vulkan counts as a backend. `run benchmark ai` now
-  measures its bandwidth with Vulkan when wgpu is installed (ADR-0024), and otherwise its row suggests `wgpu` for bandwidth and
-  `directml` or `openvino` for TOPS and score.
 - No CPU temperature: the ACPI thermal zone this library reads on Windows (`MSAcpi_ThermalZoneTemperature`) is not supported by
   this laptop's firmware, so `get usage` and every `peak_cpu_temperature_c` are null. This is the documented behaviour; it means
   the CPU and the two chips that share its die (Arc, NPU) have no temperature here. Other sources tried without administrator

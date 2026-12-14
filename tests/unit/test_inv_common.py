@@ -150,3 +150,18 @@ def test_the_telemetry_variables_come_from_the_plugins():
     from hw_ai_probe.inventory.backends import openvino
     assert openvino.QUIET_ENV == {'OPENVINO_TELEMETRY_OPTOUT': '1'}
     assert common.quiet_env() == {'OPENVINO_TELEMETRY_OPTOUT': '1'}
+
+def test_a_gpu_with_only_a_bandwidth_runtime_is_told_what_gives_it_tops_and_a_score():
+    """the Arc with only Vulkan had no hint in get devices: Vulkan lists it and measures its bandwidth only (ADR-0024), so nothing
+    said that OpenVINO or DirectML would give it TOPS and a score. The hint comes from the plugins that can measure that chip's
+    compute (no vendor words here); its backends stay as they are. A GPU with a compute runtime needs no hint"""
+    from hw_ai_probe.inventory import backends
+    def gpu(vendor, *names):
+        d = common.new_device('gpu', name='GPU', vendor=vendor)
+        d['backends'] = [{'name': n, 'index': 0} for n in names]
+        return d
+    intel, nvidia, both = gpu('Intel Corporation', 'vulkan'), gpu('NVIDIA', 'vulkan'), gpu('Intel Corporation', 'openvino', 'vulkan')
+    common.give_hints([intel, nvidia, both], backends.discover())
+    assert 'TOPS' in intel['hint'] and 'score' in intel['hint'] and 'openvino' in intel['hint'] and 'cuda' not in intel['hint']
+    assert 'cuda' in nvidia['hint'] and 'openvino' not in nvidia['hint']
+    assert intel['backends'] == [{'name': 'vulkan', 'index': 0}] and both['hint'] is None

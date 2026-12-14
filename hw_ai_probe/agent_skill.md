@@ -42,7 +42,8 @@ Not for: choosing where to run a task or running AI models — that is the job o
 - PCIe link: `max_pcie_generation`/`max_pcie_lane_count` in the inventory (what the chip supports; the board may wire fewer),
   `pcie_generation`/`pcie_lane_count` now in `get usage` (lower when idle; a card stuck at x1 or x4 under load loads models slowly
   and suffers with offload).
-- `backends: []`: no AI runtime can use the device yet; `hint` says what to install.
+- `backends: []`: no AI runtime can use the device yet; `hint` says what to install. A GPU whose only backend is `vulkan` (it
+  measures the bandwidth only) has a `hint` too: the runtime that would give it TOPS and a score.
 - A benchmark with `checked: false` failed its own check: do not use its number.
 - AI capability: `declared_*` is what the chip promises (peak, dense); `int8_tops`, `fp16_tops`, `memory_bandwidth_gb_s` are measured
   and checked (null = not measured or the check failed; see `check`, `problem`, `hint`). `score` per chip: 1000 = a chip with
