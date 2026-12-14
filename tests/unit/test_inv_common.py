@@ -79,6 +79,17 @@ def test_the_install_hint_comes_from_the_plugins_only_for_an_accelerator_without
     assert without['hint'] == 'install FakeRuntime' and with_backends['hint'] is None and cpu['hint'] is None and other['hint'] is None
 
 
+def test_a_runtime_already_installed_does_not_ask_to_be_installed():
+    """the runtime answered for another chip of the machine (it is installed) but does not list this one: OpenVINO 2026.5 lists the
+    i7-4500U but not its HD Graphics 4400, and the GPU kept the hint to install OpenVINO"""
+    import types
+    cpu = new_device('cpu', name='C', vendor='FakeVendor', backends=[{'name': 'fakert', 'device': 'CPU'}])
+    old_gpu = new_device('gpu', name='Old iGPU', vendor='FakeVendor')
+    plugin = types.SimpleNamespace(hint=lambda d: 'install FakeRT, then point the library to it' if d['vendor'] == 'FakeVendor' else None)
+    common.give_hints([cpu, old_gpu], [('fakert', plugin)])
+    assert not old_gpu['hint'].startswith('install') and old_gpu['hint'].startswith('fakert is installed but does not list this device')
+
+
 def test_identical_cards_tie_break_by_pci_order():
     """two cards with the same memory used to stay in the order the system listed them (stable, not guaranteed); now the PCI order
     breaks the tie, and memory still rules (gpu.0 is the strongest; users of the library count on that)"""

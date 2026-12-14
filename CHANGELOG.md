@@ -22,6 +22,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   sem temperatura no `get usage` e com a dica de instalar o driver que já tinha. O inventário e o uso ao vivo procuram também ali.
 - **GPU NVIDIA Kepler (3.x) sem TOPS declarado:** a arquitetura faltava na tabela por SM. Como a Maxwell, não tem aritmética fp16
   nem produto int8: o fp16 conta a taxa fp32 (192 núcleos × 2 por SM) e o int8 fica `null` (a GeForce GT 740M sai com 0,79 TOPS fp16).
+- **Dica de um chip que o runtime instalado não lista:** com o OpenVINO instalado (ele mede a CPU), a HD Graphics 4400, que ele
+  não lista, continuava com a dica de instalar o OpenVINO. Quando o runtime da dica já respondeu por outro chip da máquina, a dica
+  diz que ele está instalado mas não lista este (pode não suportar essa geração).
 - **`declared_source` cobre todos os números declarados:** uma GPU integrada ou NPU sem runtime recebia a banda da RAM do sistema e
   saía com `declared_source: null`; com o catálogo de um runtime, a origem falava só dos TOPS. Quando a banda vem da RAM, a origem
   diz isso (`memory bandwidth: the system RAM …`), também na CPU.
