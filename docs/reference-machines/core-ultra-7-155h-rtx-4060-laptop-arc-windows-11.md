@@ -161,7 +161,8 @@ Fixed (see CHANGELOG.md, "Não lançado"):
   `fp16`.
 - Without any runtime, the hint for the Arc (`gpu.1`) in `run benchmark ai` was "install cuda or directml or openvino", and CUDA
   cannot run on it. Each measuring plugin now says which chips it accepts (`can_measure`), and the hint names only those runtimes:
-  DirectML or OpenVINO for the Arc.
+  DirectML or OpenVINO for the Arc. Since Vulkan measures the bandwidth (ADR-0024) and the Arc lists it, its hint is now the one
+  for Vulkan: install wgpu and NumPy.
 
 Open:
 
