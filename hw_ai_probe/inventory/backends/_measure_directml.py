@@ -1,5 +1,5 @@
 """Runs in the Python that has ONNX Runtime with DirectML: the measured AI capability of one DXGI adapter.
-  python -I _measure_directml.py <adapter> <seconds> <sizes>  →  the last line is a JSON
+  python -I _measure_directml.py <adapter> <seconds> <sizes MB,…> [<time limit s>]  →  the last line is a JSON
 Compute: a few FORMATS (square matmul, LLM prefill matmul, 3×3 convolution) in fp16 and, for the matmuls, in int8 (MatMulInteger,
 int32 accumulation). The operands are initializers of the model: ONNX Runtime loads them on the adapter once, and each run brings
 back only the maximum and the sum of each row/channel (bringing back the whole result would measure the copy). Each format is
@@ -29,11 +29,43 @@ FORMATS = (('matmul 4096', ('mm', 4096, 4096, 4096)), ('matmul 512x4096 (LLM pre
 # relative error allowed, by the precision that ran. int8: the integer result goes through fp32 for the sums (rounding ~1e-6); the
 # wrong int8 of two 2013 GPUs gave 1.0 and ~7000
 TOLERANCE = {'fp16': 0.01, 'fp32': 0.001, 'int8': 1e-4, 'bandwidth': 0.01}
-TOPS_DECIMALS = 3              # a 2013 integrated GPU does 0.023 TOPS: two decimals would lose a sixth of it
+TOPS_DECIMALS = 2              # the same in every measuring script; below 0.1 TOPS, _tops keeps two significant digits
 TIME_WINDOWS = 3               # the time of each test in 3 windows; the median counts (ADR-0006)
 LATENCY_REPETITIONS = 3        # a single run of matmul 4096 takes ~6 s on a 2013 integrated GPU
 CHECK_BLOCK_ROWS = 1024        # the bandwidth reference in blocks of rows: the whole matrix in fp32 never sits in RAM twice
 SIZE_BYTES = {'fp16': 2, 'fp32': 4}
+DEADLINE = None                # past this time (perf_counter) no test starts; main sets it from the limit the plugin gives
+BUDGET_S = None
+SLOW_RUN_FACTOR = 5            # a run longer than this many times the test time is timed alone (ADR-0020)
+
+
+def _tops(ops_per_s):
+    """TOPS with TOPS_DECIMALS decimals; below that, two significant digits (0.023 TOPS, a 2013 integrated GPU, is not 0.02)"""
+    tops = ops_per_s / 1e12
+    return round(tops, max(TOPS_DECIMALS, 1 - math.floor(math.log10(tops)))) if tops > 0 else 0.0
+
+
+def _set_limit(budget_s):
+    """the time limit counts from the start of the process, as the plugin timeout does"""
+    global DEADLINE, BUDGET_S
+    BUDGET_S = budget_s; DEADLINE = T0 + budget_s if budget_s is not None else None
+
+
+def _out_of_time(label, notes):
+    """True, with a note, once the measure passed its time limit: the tests left are left out and what was measured is still
+    answered (the plugin kills the script at its timeout, and everything measured would be lost; ADR-0020)"""
+    if DEADLINE is None or time.perf_counter() < DEADLINE: return False
+    notes.append(f'{label}: left out (the measure reached its {BUDGET_S:g} s limit)'); return True
+
+
+def _slow(first_s, seconds):
+    """the checking run already took more than SLOW_RUN_FACTOR times the whole test: that run is the measure (the time windows would
+    repeat it; one matmul 4096 takes ~6 s on a 2013 integrated GPU); ADR-0020"""
+    return first_s > SLOW_RUN_FACTOR * seconds
+
+
+def _slow_note(label, first_s, seconds):
+    return f'{label}: one run took {first_s:.1f} s, more than {SLOW_RUN_FACTOR}x the {seconds:g} s of the test: timed by that run'
 
 
 def _median(values):
@@ -160,18 +192,24 @@ def _check(kind):
 
 def _test(name, prec, runs_as, out, best, notes, create, check, ops, seconds):
     """one format in one precision: create() gives (run, reference); a result that does not check is neither timed nor counted; a
-    failure while building (out of memory, an operation the adapter cannot run alone) is a note, not a crash"""
+    failure while building (out of memory, an operation the adapter cannot run alone) is a note, not a crash; past the time limit
+    it does not start; a checking run slower than the test is the measure (ADR-0020)"""
+    if _out_of_time(f'{prec} {name}', notes): return
     t = {'test': name, 'precision': prec, 'runs_as': runs_as, 'throughput_tops': None, 'bandwidth_gb_s': None, 'latency_ms': None,
          'error_pct': None, 'checked': False}; out['tests'].append(t)
     run = ref = None
     try:
         run, ref = create()
-        ok, error, text = check(run(), ref)
+        t0 = time.perf_counter(); y = run(); first_s = time.perf_counter() - t0
+        ok, error, text = check(y, ref); y = None
         t['error_pct'] = round(error * 100, 3) if error is not None and math.isfinite(error) else None   # a failure is not an error of 0
         if not ok: notes.append(f'{prec} {name}: {text}'); return
         out.setdefault('startup_s', round(time.perf_counter() - T0, 2))
-        tops = round(ops * _throughput(run, seconds) / 1e12, TOPS_DECIMALS)
-        t.update(throughput_tops=tops, latency_ms=_latency_ms(run), checked=True); notes.append(f'{prec} {name}: {tops} TOPS, {text}')
+        if _slow(first_s, seconds):
+            tops = _tops(ops / first_s); latency = round(first_s * 1000, 3); notes.append(_slow_note(f'{prec} {name}', first_s, seconds))
+        else:
+            tops = _tops(ops * _throughput(run, seconds)); latency = _latency_ms(run)
+        t.update(throughput_tops=tops, latency_ms=latency, checked=True); notes.append(f'{prec} {name}: {tops} TOPS, {text}')
         if best[prec] is None or tops > best[prec][0]: best[prec] = (tops, name)
     except Exception as e:                                                  # noqa: BLE001
         notes.append(f'{prec} {name}: not available ({_first_line(e)[:80]})')
@@ -203,6 +241,7 @@ def _bandwidth(dev, fp, seconds, sizes, out):
     rng = np.random.default_rng(1); best, notes = None, []
     for mb in sizes:
         k = int((mb * 2 ** 20 / SIZE_BYTES[fp]) ** 0.5); label = f'matrix x vector {mb} MB'
+        if _out_of_time(label, notes): continue
         t = {'test': label, 'precision': 'fp16', 'runs_as': fp, 'throughput_tops': None, 'bandwidth_gb_s': None, 'latency_ms': None,
              'error_pct': None, 'checked': False}; out['tests'].append(t)
         W = s = None
@@ -213,9 +252,12 @@ def _bandwidth(dev, fp, seconds, sizes, out):
             s = _session(_model(nodes, {'W': W, 'v': v}, [y]), dev); run = lambda: s.run(None, {})
             v32 = v.astype(np.float32)
             ref = np.concatenate([W[i:i + CHECK_BLOCK_ROWS].astype(np.float32) @ v32 for i in range(0, k, CHECK_BLOCK_ROWS)])
-            error = _error(run()[0], ref); t['error_pct'] = round(error * 100, 3) if math.isfinite(error) else None
+            t0 = time.perf_counter(); y = run()[0]; first_s = time.perf_counter() - t0
+            error = _error(y, ref); y = None; t['error_pct'] = round(error * 100, 3) if math.isfinite(error) else None
             if not error <= TOLERANCE['bandwidth']: notes.append(f'{label}: relative error {error:.4f}'); continue
-            gb_s = round(W.nbytes * _throughput(run, seconds) / 1e9, 1)
+            if _slow(first_s, seconds): rate = 1 / first_s; notes.append(_slow_note(label, first_s, seconds))
+            else: rate = _throughput(run, seconds)                          # only what checked is timed
+            gb_s = round(W.nbytes * rate / 1e9, 1)
             t.update(bandwidth_gb_s=gb_s, checked=True); notes.append(f'{label}: {gb_s} GB/s, relative error {error:.4f}')
             if best is None or gb_s > best[0]: best = (gb_s, label)
         except Exception as e:                                              # noqa: BLE001 — out of memory for this size
@@ -227,10 +269,10 @@ def _bandwidth(dev, fp, seconds, sizes, out):
     out['check'].append(f'bandwidth best: {best[1] if best else "none"}; ' + '; '.join(notes))
 
 
-def main(dev, seconds, sizes=(64,)):
+def main(dev, seconds, sizes=(64,), budget_s=None):
     if MISSING: return {'problem': f'the Python of DirectML lacks the module {MISSING}',
                         'hint': 'pip install onnxruntime-directml numpy onnx in that Python'}
-    ort.set_default_logger_severity(3)
+    _set_limit(budget_s); ort.set_default_logger_severity(3)
     out = {'checked': {}, 'check': []}
     fp, why = _float_type(dev)
     out['precision'] = 'f16' if fp == 'fp16' else 'f32'
@@ -245,10 +287,11 @@ def main(dev, seconds, sizes=(64,)):
 
 
 def answer(argv):
-    """the answer for the command line (adapter, seconds, sizes): the measurement, or the problem and what to do"""
+    """the answer for the command line (adapter, seconds, sizes, time limit): the measurement, or the problem and what to do"""
     try:
         sizes = [int(x) for x in argv[3].split(',')] if len(argv) > 3 else [64]
-        return main(int(argv[1]), float(argv[2]) if len(argv) > 2 else 2.0, sizes)
+        budget = float(argv[4]) if len(argv) > 4 else None                 # the time limit the plugin gives (ADR-0020)
+        return main(int(argv[1]), float(argv[2]) if len(argv) > 2 else 2.0, sizes, budget)
     except Exception as e:                                                  # noqa: BLE001
         return {'problem': f'the DirectML measurement failed: {_first_line(e)}',
                 'hint': 'check the adapter index (directml:<n> in hw-ai-probe get devices) and update the GPU driver and onnxruntime-directml'}

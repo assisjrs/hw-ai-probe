@@ -343,7 +343,7 @@ def test_emulated_int8_does_not_count_and_the_unreported_one_counts_with_a_note(
     emulated = {**_m(9.0, 3.0, 50.0, []), 'int8_runs_as': 'fp16'}
     r = ai.measure(_inventory(), None, ['gpu.1'], meters={'openvino': lambda c, a, s: emulated if a == 'GPU.0' else None}, declared_from=lambda inv: [])
     g = r['devices'][0]
-    assert g['int8_tops'] is None and g['checked'] is False and 'emulated' in g['check'] and g['int8_runs_as'] == 'fp16'
+    assert g['int8_tops'] is None and g['checked'] is True and 'emulated' in g['check'] and g['int8_runs_as'] == 'fp16'   # ADR-0017
     silent = {**_m(4.7, 2.8, 47.0, []), 'int8_runs_as': None}
     n = ai.measure(_inventory(), None, ['npu.0'], meters={'openvino': lambda c, a, s: silent if a == 'NPU' else None}, declared_from=lambda inv: [])['devices'][0]
     assert n['int8_tops'] == 4.7 and n['checked'] is True and n['int8_runs_as'] is None
@@ -437,7 +437,7 @@ def test_the_plugin_passes_the_sizes_to_the_script():
     ctx = type('C', (), {'python_for': lambda self, *a, **k: 'py', 'import_module': lambda self, n: None, 'cache_mb': lambda self: 24,
                          'run_cmd': lambda self, cmd, t: calls.append(cmd) or '{"problem": "x"}'})()
     openvino.measure(ctx, 'GPU.0', 1)
-    assert calls[0][-1] == '64,128,256,512'
+    assert calls[0][5] == '64,128,256,512'
 
 
 def test_the_bandwidth_sizes_fit_in_the_free_memory():
@@ -462,7 +462,7 @@ def test_the_plugin_does_not_start_a_measurement_that_does_not_fit_in_ram():
     assert '1024 MB' in r['problem'] and '8000 MB' in r['problem'] and 'free' in r['hint']
     ctx.memory = lambda: {'memory_mb': 16087, 'memory_available_mb': 15000}
     openvino.measure(ctx, 'CPU', 1)
-    assert calls[0][-1] == '1024'
+    assert calls[0][5] == '1024'
 
 
 def test_each_bandwidth_size_appears_in_the_tests():
@@ -540,7 +540,7 @@ def test_the_card_bandwidth_does_not_come_from_the_cpu_cache():
     ctx = types.SimpleNamespace(python_for=lambda *a, **k: 'py', cache_mb=lambda: 600.0,
                                 run_cmd=lambda args, t: calls.append(args) or '{"tests": []}')
     cuda.measure(ctx, 0, 1)
-    assert calls[0][-1] == ','.join(str(t) for t in ai.BANDWIDTH_SIZES_MB)
+    assert calls[0][5] == ','.join(str(t) for t in ai.BANDWIDTH_SIZES_MB)
 
 
 def _cuda_module(name):
@@ -622,6 +622,15 @@ def _measure_script(monkeypatch, name, fakes):
     spec = importlib.util.spec_from_file_location(name[:-3] + '_index', filepath); mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _fake_clock(monkeypatch, mod):
+    """the script's clock moves only when the returned advance(seconds) is called: Windows' time.sleep(0.1) can end before 0.1 s of
+    perf_counter (99.885 ms on a CI runner), and a test of 'a run of 100 ms' then failed by chance"""
+    import time
+    now = [time.perf_counter()]
+    monkeypatch.setattr(mod, 'time', types.SimpleNamespace(perf_counter=lambda: now[0]))
+    return lambda seconds: now.__setitem__(0, now[0] + seconds)
 
 
 def test_the_measurement_scripts_pass_the_same_device_to_every_step(monkeypatch):
@@ -708,3 +717,151 @@ def test_a_maxwell_card_has_its_declared_fp16_and_no_int8():
     assert m930['declared_int8_tops'] is None and m930['declared_memory_bandwidth_gb_s'] == 14.4
     tegra = cuda.capability(None, attributes=lambda: {0: {16: 2, 13: 1000000, 36: 1600000, 37: 64, 75: 5, 76: 3}})[0]
     assert tegra['declared_fp16_tops'] == pytest.approx(2 * 1e9 * 512 / 1e12, abs=0.05)          # 5.3 does native fp16 at twice fp32
+
+
+def test_a_chip_without_native_int8_still_checks_and_says_why():
+    """the HD 520 (int8 emulated) and the 930M (int8 not available) came out checked=false with no problem, as if a measure had failed,
+    though every number that came out passed: a precision the chip does not run natively is left out, said in check, and does not fail
+    the row nor the machine; an int8 that ran and missed the tolerance still fails (ADR-0017)"""
+    no_int8 = {'checked': {'int8': False, 'fp16': True, 'bandwidth': True}, 'check': 'fp16 ok'}
+    def int8_test(**k): return {'test': 'matmul 4096', 'precision': 'int8', 'throughput_tops': None, 'bandwidth_gb_s': None, 'latency_ms': None, 'checked': False, **k}
+    emulated = {**_m(None, 0.42, 9.0, [int8_test(runs_as='fp32', error_pct=1.7)]), **no_int8}
+    unavailable = {**_m(None, 0.5, 12.8, [int8_test(runs_as='int8', error_pct=None)]), **no_int8}
+    missed = {**_m(None, 0.5, 12.8, [int8_test(runs_as='int8', error_pct=40.0)]), **no_int8}
+    for meter, ok in ((emulated, True), (unavailable, True), (missed, False)):
+        r = ai.measure(_inventory(), None, ['cpu.0'], meters={'openvino': lambda c, a, s, m=meter: m}, declared_from=lambda inv: [])
+        row = r['devices'][0]
+        assert row['checked'] is ok and r['checked'] is ok and row['int8_tops'] is None and row['fp16_tops'] is not None, meter
+        assert ('int8: not run natively by this chip with openvino' in row['check']) is ok
+    nothing = {**_m(None, None, None, [int8_test(runs_as='int8', error_pct=None)]), 'checked': {'int8': False, 'fp16': False, 'bandwidth': False}}
+    r = ai.measure(_inventory(), None, ['cpu.0'], meters={'openvino': lambda c, a, s: nothing}, declared_from=lambda inv: [])
+    assert r['devices'][0]['checked'] is False                       # with nothing measured there is nothing that checked
+
+
+def test_the_hint_without_a_runtime_names_only_the_runtimes_asked_for():
+    """--backend cuda on a GPU that cuda could not measure answered 'install PyTorch ...; or install OpenVINO ... set backend-python
+    openvino', though OpenVINO was configured and left out by the option: the hint names only the runtimes the run could use"""
+    hints = {'cuda': 'install PyTorch with CUDA', 'openvino': 'install OpenVINO'}
+    r = ai.measure(_inventory(), None, ['gpu.0'], meters={'cuda': lambda c, a, s: None, 'openvino': lambda c, a, s: None},
+                   declared_from=lambda inv: [], measure_hints=hints, backends=['cuda'])
+    g = r['devices'][0]
+    assert g['problem'] and g['hint'] == 'install PyTorch with CUDA'
+    r = ai.measure(_inventory(), None, ['gpu.0'], meters={'cuda': lambda c, a, s: None, 'openvino': lambda c, a, s: None},
+                   declared_from=lambda inv: [], measure_hints=hints)
+    assert 'PyTorch' in r['devices'][0]['hint'] and 'OpenVINO' in r['devices'][0]['hint']      # without --backend, every runtime of the chip
+
+
+def test_each_chip_has_its_peak_temperature_and_the_cpu_one_while_it_was_measured():
+    """the temperatures were only watched by hand, outside the tool: each chip row keeps the hottest reading of its own sensor and
+    of the CPU while that chip was measured (an integrated GPU without its own sensor shares the CPU die: the CPU peak tells); a
+    chip with no sensor has null; a sensor that fails does not stop the measure"""
+    calls = []
+    def temperatures():
+        calls.append(1); n = len(calls)
+        return [{'device': 'cpu.0', 'temperature_c': 50.0 + 10 * n}, {'device': 'gpu.0', 'temperature_c': 40.0 + 5 * n}]
+    meters = {'openvino': lambda c, a, s: _m(1.0, 1.0, 50.0, []), 'cuda': lambda c, a, s: _m(2.0, 2.0, 100.0, [])}
+    r = ai.measure(_inventory(), None, ['gpu.0', 'gpu.1'], meters=meters, declared_from=lambda inv: [], temperatures_fn=temperatures)
+    g0, g1 = r['devices']
+    assert len(calls) >= 4                                            # at least before and after each chip
+    assert g0['peak_temperature_c'] is not None and g0['peak_cpu_temperature_c'] > g0['peak_temperature_c']
+    assert g1['peak_temperature_c'] is None and g1['peak_cpu_temperature_c'] > g0['peak_cpu_temperature_c']   # measured after gpu.0
+    broken = ai.measure(_inventory(), None, ['gpu.1'], meters=meters, declared_from=lambda inv: [],
+                        temperatures_fn=lambda: (_ for _ in ()).throw(OSError('sensor gone')))['devices'][0]
+    assert broken['fp16_tops'] == 1.0 and broken['peak_temperature_c'] is None and broken['peak_cpu_temperature_c'] is None
+    assert contract.validate(r, 'run benchmark ai') == []
+
+
+def test_the_sampler_reads_while_the_chip_is_measured_and_survives_bad_or_slow_sensors():
+    """the test above used instant meters, so the periodic reading never ran: one that only read before and after would pass. Here the
+    measure lasts several periods; a reading that is not a number is skipped; a sensor stuck past the wait does not hold the measure"""
+    import threading, time as _time
+    calls = []
+    def read(): calls.append(1); return [{'device': 'cpu.0', 'temperature_c': 50.0 + len(calls)}, {'device': 'gpu.0', 'temperature_c': 'n/a'}]
+    with ai._peaks(read, every_s=0.02) as peaks: _time.sleep(0.2)
+    assert len(calls) >= 6 and peaks == {'cpu.0': 50.0 + len(calls)}
+    release = threading.Event()
+    def stuck(): release.wait(5); return []
+    t = _time.perf_counter()
+    with ai._peaks(stuck, every_s=0.01, wait_s=0.1, final=False) as peaks: _time.sleep(0.05)
+    release.set()
+    assert _time.perf_counter() - t < 1.0 and peaks == {}
+
+
+def test_the_benchmark_reads_the_sensors_with_its_inventory_and_only_for_chips_it_measures(monkeypatch):
+    """the tests replace the real sensors (conftest); here the default reading must get the inventory already collected (without it,
+    each reading would collect it again) and a chip with no runtime to measure it gets no reading"""
+    seen = []
+    monkeypatch.setattr(ai, '_temperatures', lambda inventory=None: seen.append(inventory) or [{'device': 'gpu.1', 'temperature_c': 60.0}])
+    inv = _inventory()
+    r = ai.measure(inv, None, ['gpu.1', 'npu.0'], meters={'openvino': lambda c, a, s: _m(1.0, 1.0, 50.0, []) if a == 'GPU.0' else None},
+                   declared_from=lambda inv: [])
+    assert seen and all(x is inv for x in seen)
+    rows = {x['device']: x for x in r['devices']}
+    assert rows['gpu.1']['peak_temperature_c'] == 60.0
+    before = len(seen)
+    ai.measure(inv, None, ['npu.0'], meters={}, declared_from=lambda inv: [])
+    assert len(seen) == before                                        # no runtime: nothing measured, no sensor read
+
+
+def test_cuda_a_run_slower_than_the_test_is_the_measure_and_past_the_limit_nothing_starts(monkeypatch):
+    """the same as in OpenVINO (ADR-0020), without a card: a run longer than the whole test is the measure (no windows, no latency
+    runs); past the time limit the plugin gives, a test does not start and says so"""
+    import types, time
+    ns = types.SimpleNamespace
+    torch = {'cuda': ns(synchronize=lambda: None, empty_cache=lambda: None), 'nn': ns(functional=ns())}
+    mod = _measure_script(monkeypatch, '_measure_cuda.py', {'torch': torch, 'torch.nn': torch['nn'], 'torch.nn.functional': ns()})
+    runs, advance = [], _fake_clock(monkeypatch, mod)
+    def slow(a, b): runs.append(1); advance(0.1); return 0
+    out, best, notes = {'tests': []}, {'fp16': None, 'int8': None}, []
+    mod._test('slow', 'fp16', out, best, notes, lambda: (1, 2), slow, 10 ** 9, lambda c, a, b: (True, 0.0, 'ok'), 0.01)
+    t = out['tests'][0]
+    assert t['checked'] and len(runs) == 1 and t['latency_ms'] == pytest.approx(100, abs=0.01)
+    assert any('one run took' in n and 'timed by that run' in n for n in notes)
+    monkeypatch.setattr(mod, 'DEADLINE', mod.time.perf_counter() - 1); monkeypatch.setattr(mod, 'BUDGET_S', 450)
+    mod._test('late', 'fp16', out, best, notes, lambda: pytest.fail('nothing may start past the limit'), slow, 1, lambda c, a, b: (True, 0.0, 'ok'), 0.01)
+    assert len(out['tests']) == 1 and notes[-1] == 'fp16 late: left out (the measure reached its 450 s limit)'
+
+
+def test_each_measuring_plugin_gives_its_script_a_limit_below_its_own_timeout(monkeypatch):
+    """the plugin kills the script at MEASURE_TIME_S; the script gets a shorter limit, so it stops starting tests in time to answer"""
+    import types
+    from hw_ai_probe.inventory.backends import cuda, openvino
+    calls = []
+    ctx = types.SimpleNamespace(import_module=lambda name: object(), python_for=lambda *a, **k: 'py', cache_mb=lambda: 4.0,
+                                memory=lambda: {'memory_available_mb': 8000}, run_cmd=lambda cmd, timeout: calls.append((cmd, timeout)) or '{}')
+    openvino.measure(ctx, 'GPU.1', 2.0); cuda.measure(ctx, 0, 2.0)
+    assert len(calls) == 2
+    for cmd, timeout in calls: assert 0 < float(cmd[-1]) < timeout, (cmd, timeout)
+
+
+def test_a_chip_the_runtimes_asked_for_do_not_measure_is_an_error_before_measuring(monkeypatch, capsys):
+    """'run benchmark ai cpu.0 --backend cuda' answered 0 with no chip and no reason: the chip vanished from the result. A chip asked
+    for by name that none of the runtimes in --backend measures, or a --backend that measures no chip of the machine, is an error
+    before measuring, and the hint names the runtimes that measure it"""
+    from hw_ai_probe import __main__ as main
+    monkeypatch.setattr(ai, 'plugin_meters', lambda: {'cuda': lambda c, a, s: None, 'openvino': lambda c, a, s: None})
+    monkeypatch.setattr(ai, 'measure', lambda *a, **k: pytest.fail('nothing may be measured'))
+    capsys.readouterr()
+    assert main.console(collect=_inventory).run(['run', 'benchmark', 'ai', 'cpu.0', '--backend', 'cuda', '-o', 'json']) == 2
+    e = json.loads(capsys.readouterr().out)          # -o json: the error is JSON on stdout
+    assert e == {'error': 'cpu.0 is not measured by cuda', 'hint': 'measure it with: --backend openvino'}
+    only_cpu = _inventory(); only_cpu['devices'] = only_cpu['devices'][:1]
+    assert main.console(collect=lambda: only_cpu).run(['run', 'benchmark', 'ai', '--backend', 'cuda', '-o', 'json']) == 2
+    e = json.loads(capsys.readouterr().out)          # -o json: the error is JSON on stdout
+    assert e == {'error': 'no device of this machine is measured by cuda', 'hint': 'the runtimes that measure them: openvino'}
+
+
+def test_an_unwritable_file_is_an_error_before_measuring(monkeypatch, capsys, tmp_path):
+    """with --file where nothing can be written, the CPU was measured for 101 s before the error, and the measure was lost: the path is
+    tried first, and the result file is not created before there is a result"""
+    from hw_ai_probe import __main__ as main
+    monkeypatch.setattr(ai, 'measure', lambda *a, **k: pytest.fail('nothing may be measured'))
+    blocker = tmp_path / 'a_file'; blocker.write_text('x')
+    capsys.readouterr()
+    assert main.console(collect=_inventory).run(['run', 'benchmark', 'ai', 'cpu.0', '--file', str(blocker / 'ai.json'), '-o', 'json']) == 2
+    e = json.loads(capsys.readouterr().out)          # -o json: the error is JSON on stdout
+    assert e['error'].startswith('could not write ') and 'ai.json' in e['error'] and '--file' in e['hint']
+    monkeypatch.setattr(ai, 'measure', lambda *a, **k: 1 / 0)
+    target = tmp_path / 'new' / 'ai.json'
+    assert main.console(collect=_inventory).run(['run', 'benchmark', 'ai', 'cpu.0', '--file', str(target)]) != 0   # the measure failed
+    assert target.parent.is_dir() and list(target.parent.iterdir()) == []      # tried, nothing left behind

@@ -78,8 +78,8 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   environment.
 
 ## Supported systems
-- **Officially supported:** Windows (x86-64) first, Linux (x86-64) second. Every feature must work and be tested on Windows;
-  Linux comes next. Fix Windows issues before Linux ones.
+- **Officially supported:** Windows (x86-64) and Linux (x86-64), on the same level (ADR-0019). Every feature must work and be
+  tested on both, or say where it does not exist yet.
 - **Not officially supported (for now):** macOS, ARM, 32-bit and others. Keep what already works there, do not break it on
   purpose, but do not spend effort on them or block a change because of them.
 
@@ -89,8 +89,9 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   breaking the contract after 1.0.0. The output contract (`contract.json` `version`) goes up whenever a field or type is added,
   removed or renamed, or the score formula or reference changes. Once a version is published, its fingerprint in
   `tests/guards/test_contract.py` is never overwritten: a change adds a new version. `inventory_schema` and
-  `measurements_schema` go up only when that file's structure changes, together with the migration of stored files. Until the
-  first public release the contract stays at version 1.
+  `measurements_schema` go up only when that file's structure changes, together with the migration of stored files. The package
+  is published (PyPI, since 0.1.0): every change to the contract is a new version, even before 1.0.0; between two releases the
+  changes go together into the next version (an unreleased version's fingerprint may still be updated).
 - **TDD, always.** Write the test first, run it alone and see it fail for the right reason (it must catch the known defect),
   then write the code and see it pass. Every test you add must actually run — a test that cannot fail is a defect.
 - **Tests live in three folders:** `tests/guards/` (guardrails: the package, no network, the output contract, no brand words in
@@ -124,9 +125,11 @@ A verb-resource command line: one predictable shape, plain English verbs, nouns 
 error shape for every command, so whoever learns one command can guess the others and an AI can discover everything from
 `api-resources`. The engine is `hw_ai_probe/console.py` (generic: it knows nothing about hardware, so a program that uses the lib
 can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
-- **Shape:** `hw-ai-probe <verb> <resource> [name...] [--option value | --flag] [-o table|wide|json] [--no-headers] [-- command...]`.
+- **Shape:** `hw-ai-probe <verb> <resource> [name...] [--option value | --flag] [-o table|wide|json] [--no-headers]`.
   Verbs are plain English actions (`get`, `describe`, `scan`, `run`, `set`, `logs`); resources are nouns, plural for lists
-  (`get devices`) and singular for one item (`describe device gpu.0`). Everything after `--` is passed through untouched.
+  (`get devices`) and singular for one item (`describe device gpu.0`). The console passes what comes after `--` untouched only
+  to a command registered with `takes_command=True`; every other command refuses it (exit 2), and the usage line shows
+  `[-- command...]` only when some command takes one. No hw-ai-probe command takes one today.
 - **Always present:** `api-resources` (every verb and resource, `-o json` for an AI), `explain <resource>` (what each field
   means), `completion powershell|bash` (Tab completion), `version` and `help`.
 - **A command is a function** `f(names, options, rest)` registered with `@console.comando(verb, resource, help, apelidos=(...),

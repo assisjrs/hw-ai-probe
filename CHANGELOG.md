@@ -7,6 +7,13 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 ## [Não lançado]
 
 ### Adicionado
+- **Condições da medida (contrato versão 2, ADR-0018):** o `run benchmark ai` passa a trazer o perfil de energia (`power_profile`:
+  no Windows o plano ativo, no Linux o perfil do firmware, a preferência de energia da CPU ou o governor; `power_profile_source` diz
+  de onde veio) e, por chip, a maior temperatura enquanto ele era medido (`peak_temperature_c` do próprio chip e
+  `peak_cpu_temperature_c` da CPU). A sentinela aceita `sensors` (por exemplo `usage.temperatures`): grava as temperaturas nos eventos
+  e `get runs`/`get health` mostram o pico de cada dispositivo (`peak_temperatures`). `usage.temperatures()` lê só os sensores (27 ms,
+  contra 229 ms da leitura inteira do uso) e não acorda uma placa em suspensão. No Windows, o "modo de energia" do Windows 11 ainda não
+  é lido, e a temperatura da CPU é a zona térmica ACPI mais quente.
 - **`run benchmark ai --backend <runtime[,runtime]>`:** mede só com os runtimes pedidos. Com `run benchmark ai gpu.0 --backend cuda`,
   uma placa que também aparece no OpenVINO é medida só pelo PyTorch, e o outro runtime nem começa. Um chip sem nenhum dos runtimes
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
@@ -20,9 +27,92 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 ### Mudado
 - **`run benchmark disk --folder` cria a pasta que falta:** uma pasta que ainda não existe (com as pastas acima dela) é criada e
   fica no disco, como já fazia o `--file`; antes o comando parava com `folder not found`. Só o arquivo temporário do teste é
-  apagado. Um caminho que não pode virar pasta (um arquivo, sem permissão) dá `could not create the folder` com a dica.
+  apagado. Um caminho que não pode virar pasta (abaixo de um arquivo, sem permissão) dá `could not create the folder` com a dica;
+  um arquivo passado como pasta dá `not a folder`.
+- **Windows e Linux com o mesmo suporte (ADR-0019, substitui o ADR-0011):** nenhum dos dois é mais o sistema principal.
 
 ### Corrigido
+- **Chip lento não trava mais a medida (ADR-0020):** a GeForce 930M pelo OpenVINO leva 40 s por inferência, e a medida passava de uma
+  hora até o plugin matá-la sem resposta. Um teste cuja execução de conferência já passa do tempo do teste é medido por ela, e o
+  script tem um prazo: o que não couber fica de fora com nota, e a resposta vem com o que foi medido.
+- **TOPS de um teste muito lento não aparecem mais como 0.0:** abaixo de 0,1, o valor guarda dois algarismos significativos (a matmul
+  4096 da 930M pelo OpenVINO dá 0.0034 TOPS, e saía 0.0 conferido).
+- **`--backend` que não mede o chip pedido:** `run benchmark ai cpu.0 --backend cuda` saía com código 0 e sem o chip; agora é um erro
+  antes de medir, com os runtimes que medem o chip.
+- **`--file` sem permissão:** o caminho é testado antes do trabalho; o benchmark não mede mais por minutos para falhar ao gravar.
+- **TOPS do CUDA em uma casa decimal:** o script do CUDA arredondava os TOPS em uma casa e o do OpenVINO em duas; um teste de
+  atenção de 0,03 TOPS saía como 0.0 TOPS, conferido. Os dois arredondam com a mesma constante (duas casas), e um teste de guarda
+  confere que ela é igual em todos os scripts de medida.
+- **Dica de runtime com `--backend`:** sem runtime que medisse o chip, `run benchmark ai gpu.0 --backend cuda` mandava também instalar
+  e configurar o OpenVINO, que já estava configurado e tinha ficado de fora pela opção. A dica cita só os runtimes pedidos.
+- **Chip sem int8 nativo saía reprovado sem motivo:** uma GPU com int8 emulado ou indisponível saía `checked: false` com `problem:
+  null`, e a máquina inteira também, embora cada número mostrado tivesse conferido. A precisão que o chip não roda nativamente fica
+  de fora, o `check` diz qual e com que runtime, e a linha continua conferida; um int8 que rodou e errou continua reprovando
+  (ADR-0017).
+- **Revisão dos benchmarks de memória e disco:** o bloco padrão do `memory` passa a ter teto de 1024 MB (numa CPU de cache enorme ia a
+  4 GB, alocado duas vezes); a nota de bloco pequeno não pede mais um tamanho que a RAM livre recusaria, e com quase nenhuma RAM
+  livre a medida não começa (antes copiava um bloco de 0 MB e dizia 0 GB/s conferido). No `disk`, uma montagem sobre outra no mesmo
+  ponto passa a valer a de cima, e os escapes octais do `/proc/mounts` são lidos. `--file=` vazio deixa de ser ignorado. A decisão
+  do tamanho do bloco fica no ADR-0016.
+- **Ajuda do `run benchmark`:** citava o `--size-mb` só para o `disk`, embora o `memory` também o aceite. A ajuda lista as opções
+  de cada benchmark, e um teste a confere contra a tabela de opções aceitas.
+- **Caminhos com `~` e relativos:** a ferramenta mostra a pasta pessoal como `~`, mas `--folder '~/x'` dava `folder not found` (só o
+  shell expande o `~`, e não entre aspas); uma pasta relativa saía como `.`; e `set backend-python` e `set python-search` gravavam
+  um caminho relativo que só funcionava a partir daquela pasta. `--folder`, `--file`, `--log` e os dois `set` passam a aceitar `~` e
+  a usar e gravar o caminho absoluto.
+- **`explain benchmark`:** `device`, `checked` e `check` saíam com o texto do benchmark de IA (`device`: "the generic id (cpu.0,
+  gpu.0, npu.0)"), errado para o `memory` e o `disk`, cujo device é `memory` ou `disk`. Os campos comuns descrevem todos os
+  benchmarks, e o `note` diz sobre o que avisa.
+- **Device no `run benchmark memory` e `disk`:** `run benchmark memory gpu.0` media a RAM e descartava o `gpu.0` sem aviso. Só o
+  benchmark de IA mede chips; nos outros, um device é erro que aponta o `run benchmark ai <device>`.
+- **`--size-mb` e `--seconds` com valor errado:** `--size-mb -5` dizia `invalid --size-mb: True`, porque o `-5` era lido como outra
+  opção (e descartado), e a opção sem valor dizia o mesmo `True`. Um número negativo passa a ser lido como valor, e a mensagem mostra
+  o que foi digitado ou diz que o valor falta.
+- **Bloco do `run benchmark memory` conforme o cache da máquina:** um bloco que, com a cópia, ainda cabe perto do cache da CPU mede
+  o cache e o custo de cada cópia, não a RAM (com L3 de 4 MB, 8 MB deram 7,4 GB/s contra 9–10 GB/s a partir de 32 MB), e saía sem
+  aviso. O limite passa a ser 8× o maior cache da CPU de quem roda (64 MB se não for conhecido): abaixo dele o resultado traz uma
+  nota, e o bloco padrão cresce até ele (dentro da memória livre) numa CPU de cache grande.
+- **`run benchmark disk` numa pasta em memória:** com a pasta num tmpfs (o `/tmp` de muitos Linux), a leitura dava 2,8 GB/s e a
+  nota dizia que o número refletia o disco. Uma pasta num sistema de arquivos em memória (tmpfs, ramfs) passa a ter uma nota
+  dizendo que mediu a RAM, não um disco.
+- **`run benchmark disk` numa pasta sem permissão:** `--folder /` ou `--folder /proc` terminava com o `PermissionError` cru do
+  Python e código 1, porque a criação do arquivo de teste ficava fora do tratamento de erro. Agora é o erro de pasta de sempre
+  (código 2), com a pasta na mensagem; um arquivo passado como pasta diz `not a folder`.
+- **Escrita do `run benchmark disk` subestimada:** o sha256 dos dados era calculado dentro do tempo da escrita, e numa CPU lenta
+  (360 MB/s de sha256) a escrita de um SSD SATA saía 188 MB/s em vez de ~395 MB/s. O hash passa a ser calculado fora do tempo
+  medido, como já era na leitura.
+- **`run benchmark memory` com bloco maior que a memória livre:** o bloco é alocado duas vezes (origem e destino), e no Linux um
+  `--size-mb` maior que a RAM livre não era recusado (o sistema empresta memória que não tem) e levava a máquina ao swap. Agora o
+  tamanho é conferido contra a memória livre antes de alocar, e o erro diz quanto cabe.
+- **Mensagens de erro mais claras:** uma falha ao gravar o `--file` dizia "could not write the file: No such file or directory" sem
+  dizer qual arquivo; agora diz o caminho (a pasta pessoal como `~`). Uma opção desconhecida num comando sem opções próprias dava
+  "accepts: none", como se nem `-o` valesse; agora a dica diz as opções do comando e lembra `-o` e `--no-headers`. Os arquivos do
+  `--file` passam a sair com fim de linha LF também no Windows (antes, CRLF), como o arquivo de medições.
+- **Clock da GPU sem plugin de uso (Linux):** uma GPU integrada sem plugin que leia o uso (HD Graphics 520) saía toda `-` no
+  `get usage`, embora o kernel mostre o clock dela a qualquer usuário. Quando nenhum plugin informa o clock, ele vem do sysfs do
+  dispositivo PCI (o `act_freq` da placa ou do GT, que dá 0 com a GPU dormindo, ou o nível de DPM marcado com `*`). Uma GPU em
+  suspensão (runtime suspend) não é lida, para não acordá-la.
+- **`explain devices` sem o resto do `scan devices`:** descrevia cada device, mas não `schema`, `os`, `memory` (e os módulos), `disks`,
+  `audio`, os campos de `warnings` nem a resposta do `scan devices --file`. Agora descreve todos, e o teste que confere o explain
+  contra o contrato passa a cobrir o inventário inteiro.
+- **Comando depois de `--` ignorado:** a linha de uso anunciava `[-- command...]`, mas nenhum comando roda um, e `get devices -- ls`
+  listava os devices e descartava o `ls` sem aviso. Agora só um comando que roda outro aceita o `--`; os demais dão erro, e a linha
+  de uso só mostra `[-- command...]` quando algum comando o aceita.
+- **Tab depois do recurso:** o completar só conhecia o verbo e o recurso; `run benchmark <Tab>` oferecia `benchmark` de novo, e
+  `explain <Tab>` e `completion <Tab>` não ofereciam nada. Agora o Tab completa os nomes fixos do comando (`ai`, `disk`,
+  `memory`, só como primeiro nome), as opções depois de um `-`, os formatos depois de `-o`, os recursos do `explain` e os shells do
+  `completion`, no bash e no PowerShell. Depois de uma opção que pede valor (`--file`, `--folder`, `--log`), o bash completa arquivos.
+- **`get usage` de um device que não existe:** `get usage gpu.9` respondia "(nothing)" com código 0, enquanto `get device gpu.9`
+  e `get capability gpu.9` dizem `unknown device`. Agora dá o mesmo erro, conferido contra o inventário: um device que existe mas
+  ficou sem leitura (a fonte de uso falhou) sai sem linha e com um aviso no stderr, não como desconhecido.
+- **`get runs` com um nome que não está no log:** respondia "(nothing)" com código 0, como se a execução ainda não tivesse
+  começado, enquanto o `logs run` já dizia `unknown run`. Agora os dois dão o mesmo erro. Quem consultava `get runs <nome>` antes
+  do primeiro evento da execução passa a receber código 2; para esperar o início, use `logs run <nome> --follow`.
+- **`logs run --follow` de uma execução perdida:** um processo que morre sem evento de fim nunca grava esse evento, e o
+  `--follow` esperava para sempre. Quando a execução fica `lost` (como o `get runs` já mostra), ele imprime o que há e termina
+  com erro (`run lost: process <pid> is gone without an end event`, código 2). Uma execução só fica `lost` quando nem o vigia
+  (o processo que gravou o início) nem o filho estão vivos: um filho que saiu enquanto um neto ainda escreve não conta mais como
+  perdido. O `--follow` lê só os eventos da execução que segue.
 - **`nvidia-smi` dos drivers antigos (Windows):** drivers anteriores aos DCH (369.09, GeForce GT 740M) instalam o `nvidia-smi` em
   `Program Files\NVIDIA Corporation\NVSMI`, fora do PATH e do System32. A placa ficava sem o backend `cuda`, sem banda declarada,
   sem temperatura no `get usage` e com a dica de instalar o driver que já tinha. O inventário e o uso ao vivo procuram também ali.

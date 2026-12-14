@@ -2,18 +2,22 @@
 Each returns {"benchmark", "device", "result", "elapsed_s", "checked", "check"}; the check is mandatory: the hash of what was
 read/copied must match the hash of what was written/the original (checked=false says it did not match).
 It measures, it does not decide: nothing here chooses where to run; the disk benchmark only runs in the folder the caller gives."""
-import ctypes, hashlib, mmap, os, sys, tempfile, threading, time
+import ctypes, hashlib, mmap, os, re, sys, tempfile, threading, time
 
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import common
 
 MB = 1048576
 DEFAULT_BLOCK_MB = 128
+CACHE_FACTOR = 8               # ADR-0016: a block under this many times the largest CPU cache measures the cache and each copy's cost, not the RAM
+RAM_BLOCK_MB = 64              # that limit when the cache size is unknown
+MAX_DEFAULT_BLOCK_MB = 1024    # the default block stops here, so the benchmark stays quick (a bigger one: --size-mb)
 TARGET_TIME_S = 2.0
 MIN_REPETITIONS = 3
 DEFAULT_FILE_MB = 256
 DISK_CHUNK = 4 * MB
 ALIGNMENT = MB                  # uncached reads need buffer, size and position to be multiples of the sector size (512 B to 4 KiB); 1 MiB fits all
+FREE_MEMORY_SHARE = 0.75      # the two copies of the block may take at most this share of the free memory (the rest is the system's)
 MAX_THREADS = 8               # cap on memory-copy threads: going beyond it adds almost nothing and only contends for the bus
 
 
@@ -45,10 +49,52 @@ def _copy_in_threads(destination, origin, threads, move=ctypes.memmove):
     for t in ts: t.join()
 
 
-def memory(size_mb=DEFAULT_BLOCK_MB, target_time_s=TARGET_TIME_S, copy_fn=_copy_in_threads, threads=None):
+def _available_mb():
+    from hw_ai_probe import usage
+    return usage.memory_available_mb()
+
+
+def _cache_mb(): return common.largest_cache_mb()
+
+
+def _fits_mb(free_mb):
+    """the biggest block whose two copies fit in FREE_MEMORY_SHARE of the free memory"""
+    return int(free_mb * FREE_MEMORY_SHARE / 2)
+
+
+def ram_block(size_mb, cache_mb, available_mb):
+    """(block to copy in MB, the smallest block that measures the RAM on this machine), per ADR-0016: the limit is CACHE_FACTOR times
+    the largest CPU cache (RAM_BLOCK_MB if unknown); without size_mb the block is DEFAULT_BLOCK_MB or that limit, the bigger, up to
+    MAX_DEFAULT_BLOCK_MB (a quick benchmark) and within the free memory"""
+    limit = int(CACHE_FACTOR * cache_mb) if cache_mb else RAM_BLOCK_MB
+    if size_mb: return int(size_mb), limit
+    block = min(max(DEFAULT_BLOCK_MB, limit), MAX_DEFAULT_BLOCK_MB)
+    return (min(block, _fits_mb(available_mb)) if available_mb else block), limit
+
+
+def _small_block_note(block, limit, cache, free, chosen):
+    """why a block under the limit does not measure the RAM, and what to do that will work"""
+    why = f'{CACHE_FACTOR}x the largest CPU cache, {cache:g} MB' if cache else 'the CPU cache size is unknown'
+    head = f'the block of {block} MB is under the {limit} MB ({why}) that measure the RAM here, so it also measures the CPU cache and the cost of each copy'
+    if free and _fits_mb(free) < limit: return f'{head}; the free memory ({free} MB) does not hold a bigger one'
+    if chosen: return f'{head}; use --size-mb {limit} or more'
+    return f'{head}; the default block stops at {MAX_DEFAULT_BLOCK_MB} MB to stay quick: use --size-mb {limit} to measure the RAM'
+
+
+def memory(size_mb=None, target_time_s=TARGET_TIME_S, copy_fn=_copy_in_threads, threads=None, available_mb=_available_mb, cache_mb=_cache_mb):
     """copy a block of size_mb in memory several times (>= MIN_REPETITIONS, up to target_time_s) in `threads` threads
-    (default: min(CPUs, MAX_THREADS)); GB/s = 1e9 bytes per second; copy_fn(destination, origin, threads) is injectable"""
+    (default: min(CPUs, MAX_THREADS)); GB/s = 1e9 bytes per second; copy_fn(destination, origin, threads) is injectable.
+    Without size_mb the block follows the CPU cache (ram_block). The block is allocated twice: one that does not fit in
+    FREE_MEMORY_SHARE of the free memory is refused before allocating (an operating system that lends memory it does not have would
+    send the machine into swap)"""
+    free, cache, chosen = available_mb(), cache_mb(), bool(size_mb)
+    size_mb, limit = ram_block(size_mb, cache, free)
+    close = 'close some programs and try again'
+    if size_mb < 1: raise Error(f'not enough free memory for the memory benchmark: {free} MB are free', close)
     t0 = time.perf_counter(); n = int(size_mb) * MB; threads = int(threads) if threads else _default_threads()
+    if free and 2 * int(size_mb) > free * FREE_MEMORY_SHARE:
+        raise Error(f'a {size_mb} MB block needs about {2 * int(size_mb)} MB of free memory; {free} MB are free',
+                    f'use a smaller block: --size-mb {_fits_mb(free)} or less' if _fits_mb(free) >= 1 else close)
     try:
         destination = bytearray(n); origin = os.urandom(n)
     except (MemoryError, OverflowError, ValueError):
@@ -59,12 +105,13 @@ def memory(size_mb=DEFAULT_BLOCK_MB, target_time_s=TARGET_TIME_S, copy_fn=_copy_
     spent = time.perf_counter() - t_start
     same = hashlib.sha256(destination).digest() == hashlib.sha256(origin).digest()
     copy_rate = reps * n / 1e9 / spent
+    note = {'note': _small_block_note(int(size_mb), limit, cache, free, chosen)} if int(size_mb) < limit else {}
     return {'benchmark': 'memory', 'device': 'memory',
             'result': {'copy_gb_s': round(copy_rate, 3), 'read_write_gb_s': round(2 * copy_rate, 3), 'block_mb': int(size_mb), 'repetition_count': reps,
                        'thread_count': threads},
             'elapsed_s': round(time.perf_counter() - t0, 3), 'checked': same,
             'check': f'sha256 of destination equals sha256 of source ({size_mb} MB)' if same
-                     else 'mismatch: sha256 of destination differs from source (the copy did not reproduce the data)'}
+                     else 'mismatch: sha256 of destination differs from source (the copy did not reproduce the data)', **note}
 
 
 def _read_discarding(filepath, block):
@@ -138,27 +185,51 @@ def _file_size(size_mb):
     return max(1, int(size_mb)) * MB // ALIGNMENT * ALIGNMENT
 
 
-def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached=_read_uncached):
+MEMORY_FILESYSTEMS = ('tmpfs', 'ramfs')     # filesystems held in RAM: a "disk" benchmark there measures the memory
+
+
+def _read_mounts():
+    """the mount table (Linux /proc/mounts); None where there is none"""
+    try:
+        with open('/proc/mounts', encoding='utf-8') as f: return f.read()
+    except OSError: return None
+
+
+def _filesystem_of(folder, mounts):
+    """the filesystem type of the mount that holds the folder (the longest mount point above it), from a /proc/mounts text"""
+    path, best = os.path.realpath(folder), (-1, None)
+    for line in (mounts or '').splitlines():
+        parts = line.split()
+        if len(parts) < 3: continue
+        point = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m.group(1), 8)), parts[1])        # /proc/mounts escapes as \\040 (octal)
+        inside = path == point or path.startswith(point.rstrip('/') + '/')
+        if inside and len(point) >= best[0]: best = (len(point), parts[2])           # on the same point, the later mount covers
+    return best[1]
+
+
+def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached=_read_uncached, mounts=_read_mounts):
     """write (with fsync) and read a temporary file of size_mb inside folder; MB/s = 1e6 bytes per second; the file is deleted.
     A missing folder is created (with its parents) and kept, as --file does; only the temporary file is removed.
     The read bypasses the system cache (uncached(path, block) -> (hash, seconds)); if that fails, it falls back to a plain read
     (reader(path, block) -> hash) and says so in the note"""
     if not folder: raise Error('missing --folder', 'pass the folder to test: hw-ai-probe run benchmark disk --folder <folder>')
     shown = common.sanitize(str(folder), home=home)
+    if os.path.exists(folder) and not os.path.isdir(folder): raise Error(f'not a folder: {shown}', 'pass a folder, not a file: --folder <folder>')
     try:
         os.makedirs(folder, exist_ok=True)
     except OSError as e:
         raise Error(f'could not create the folder: {e.strerror or e}', 'choose a writable path for --folder <folder>') from None
-    t0 = time.perf_counter(); total = _file_size(size_mb); chunk = os.urandom(min(DISK_CHUNK, total))
-    fd, filepath = tempfile.mkstemp(prefix='hw-ai-probe-bench-', suffix='.tmp', dir=folder)
+    t0 = time.perf_counter(); total = _file_size(size_mb); chunk = os.urandom(min(DISK_CHUNK, total)); filepath = None
     try:
-        h, remaining = hashlib.sha256(), total
+        fd, filepath = tempfile.mkstemp(prefix='hw-ai-probe-bench-', suffix='.tmp', dir=folder)   # a folder it cannot write fails here
+        parts = [chunk[:min(len(chunk), total - start)] for start in range(0, total, len(chunk))]   # what is written, in order
         t_start = time.perf_counter()
         with os.fdopen(fd, 'wb', buffering=0) as f:
-            while remaining > 0:
-                part = chunk[:remaining]; f.write(part); h.update(part); remaining -= len(part)
+            for part in parts: f.write(part)
             os.fsync(f.fileno())
-        write_s = time.perf_counter() - t_start
+        write_s = time.perf_counter() - t_start          # the write alone: the hash below would halve it on a slow CPU
+        h = hashlib.sha256()
+        for part in parts: h.update(part)
         mode, reason = 'unbuffered', None
         try:
             read_hash, read_s = uncached(filepath, DISK_CHUNK)
@@ -168,12 +239,16 @@ def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached
             read_hash = reader(filepath, DISK_CHUNK)
         same = read_hash == h.hexdigest()
     except OSError as e:
-        raise Error(f'could not use the folder: {e.strerror or e}', 'choose a folder with free space and write permission') from None
+        raise Error(f'could not use the folder {shown}: {e.strerror or e}', 'choose a folder with free space and write permission') from None
     finally:
-        try: os.remove(filepath)
+        try:
+            if filepath: os.remove(filepath)
         except OSError: pass
     note = ('the read bypassed the operating system cache (unbuffered, sector-aligned), so it reflects the disk itself' if mode == 'unbuffered'
             else f'could not read without the cache ({reason}); the read may be served from the operating system cache, so it can show more than the disk itself')
+    fs = _filesystem_of(folder, mounts())
+    if fs in MEMORY_FILESYSTEMS:
+        note = f'the folder is on {fs}, a filesystem held in memory: this measures the RAM, not a disk; pass a folder on the disk to test'
     return {'benchmark': 'disk', 'device': 'disk', 'folder': shown,
             'result': {'write_mb_s': round(total / 1e6 / write_s, 1), 'read_mb_s': round(total / 1e6 / max(read_s, 1e-9), 1),
                        'file_mb': total // MB, 'read_mode': mode},

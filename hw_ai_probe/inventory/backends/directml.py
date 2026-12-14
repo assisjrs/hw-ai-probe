@@ -45,7 +45,8 @@ def measure(ctx, target, seconds):
     if no_room: return no_room
     sizes = [t for t in sizes if t >= 2 * LARGEST_GPU_CACHE_MB] or [max(sizes)]   # above the GPU's own cache too (ADR-0007, ADR-0015)
     script = os.path.join(os.path.dirname(__file__), '_measure_directml.py')
-    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), ','.join(str(t) for t in sizes)], MEASURE_TIME_S)   # -I: no plugins folder on the path
+    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), ','.join(str(t) for t in sizes), str(ai.measure_limit_s(MEASURE_TIME_S))],
+                         MEASURE_TIME_S)   # -I: no plugins folder on the path; the limit lets the script answer in time (ADR-0020)
     try: return json.loads((output or '').strip().splitlines()[-1])
     except (ValueError, IndexError): return {'problem': f'the DirectML measurement on adapter {target} gave no answer (timeout or crash)',
                                              'hint': 'run it again; if it repeats, update the GPU driver and onnxruntime-directml'}

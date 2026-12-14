@@ -148,3 +148,76 @@ def test_process_that_vanished_without_an_end_becomes_lost(tmp_path, clock):
     r = {x['run']: x for x in s.health(log, now=s._t('2026-12-11T10:05:00+00:00'), alive=lambda pid, start=None: pid == 333)}
     assert r['vanished']['status'] == 'lost' and '222' in r['vanished']['problem']
     assert r['alive']['status'] == 'running' and r['old']['status'] == 'running'
+def test_a_child_gone_while_its_watcher_lives_is_not_lost(tmp_path):
+    """the child exited but a grandchild still holds its output open: the watcher (the start pid) is alive and will write the end.
+    The run is only lost when neither the watcher nor the child is alive; state() answers for one run from its own events"""
+    log = str(tmp_path / 'runs.jsonl')
+    s._write(log, {'event_at': '2026-12-11T10:00:00+00:00', 'run': 'held', 'event': 'start', 'pid': 111})
+    s._write(log, {'event_at': '2026-12-11T10:00:01+00:00', 'run': 'held', 'event': 'process', 'pid': 222})
+    now = s._t('2026-12-11T10:05:00+00:00')
+    assert s.state(s.events(log, 'held'), now=now, alive=lambda pid, start=None: pid == 111)['status'] == 'running'
+    assert s.state(s.events(log, 'held'), now=now, alive=lambda pid, start=None: False)['status'] == 'lost'
+
+
+
+
+# ---------------- temperatures of the run (sensors given by the caller) ----------------
+def test_a_run_records_the_temperatures_and_health_shows_the_peak_of_each_device(tmp_path, clock):
+    """the log only said whether a run was alive: a job that cooked the GPU looked like any other. With sensors (a function the caller
+    gives: the sentinel stays apart from the rest of the library), the start, the end and the heartbeats spaced by sensors_every_s
+    carry the temperatures, and the run state keeps the hottest reading of each device"""
+    log = str(tmp_path / 'runs.jsonl'); readings = iter([55.0, 71.0, 90.0, 66.0])
+    def sensors(): t = next(readings); return [{'device': 'cpu.0', 'temperature_c': t}, {'device': 'gpu.0', 'temperature_c': t - 10}]
+    with s.Run(log, 'hot', sensors=sensors, sensors_every_s=30, clock=clock) as ex:
+        clock.t += 31; ex.heartbeat('step 1')                        # 31 s after the start reading: reads (71)
+        clock.t += 5; ex.heartbeat('step 2')                         # 5 s later: no new reading
+        clock.t += 40; ex.heartbeat('step 3')                        # reads (90)
+    ev = s.events(log, 'hot')
+    assert [('temperatures' in e) for e in ev] == [True, True, False, True, True]
+    assert ev[-1]['temperatures'] == [{'device': 'cpu.0', 'temperature_c': 66.0}, {'device': 'gpu.0', 'temperature_c': 56.0}]
+    state = s.health(log)[0]
+    assert state['status'] == 'ok' and state['peak_temperatures'] == [{'device': 'cpu.0', 'temperature_c': 90.0},
+                                                                      {'device': 'gpu.0', 'temperature_c': 80.0}]
+
+
+def test_without_sensors_or_with_a_broken_one_the_run_goes_on_without_temperatures(tmp_path, clock):
+    log = str(tmp_path / 'runs.jsonl')
+    with s.Run(log, 'plain', clock=clock) as ex: ex.heartbeat('x')
+    def broken(): raise OSError('sensor gone')
+    with s.Run(log, 'broken', sensors=broken, clock=clock) as ex: ex.heartbeat('x')
+    assert not any('temperatures' in e for e in s.events(log))
+    assert all('peak_temperatures' not in r for r in s.health(log)) and [r['status'] for r in s.health(log)] == ['ok', 'ok']
+
+
+def test_watch_process_passes_the_sensors_on(tmp_path):
+    log = str(tmp_path / 'runs.jsonl')
+    code = s.watch_process(log, 'proc', [sys.executable, '-c', 'print("one")'], sensors=lambda: [{'device': 'cpu.0', 'temperature_c': 60.0}])
+    assert code == 0 and s.health(log)[0]['peak_temperatures'] == [{'device': 'cpu.0', 'temperature_c': 60.0}]
+
+
+def test_the_temperatures_of_runs_follow_the_contract(tmp_path, capsys):
+    from hw_ai_probe import contract
+    from hw_ai_probe import __main__ as main
+    log = str(tmp_path / 'runs.jsonl')
+    with s.Run(log, 'hot', sensors=lambda: [{'device': 'gpu.0', 'temperature_c': 88.0}]) as ex: ex.heartbeat('x')
+    try:
+        with s.Run(log, 'failed', sensors=lambda: [{'device': 'gpu.0', 'temperature_c': 95.0}]): raise RuntimeError('CUDA error: device lost')
+    except RuntimeError: pass
+    for args, command in ((['get', 'runs'], 'get runs'), (['get', 'health'], 'get health'), (['logs', 'run', 'hot'], 'logs run')):
+        assert main.console().run(args + ['--log', log, '-o', 'json']) == 0
+        assert contract.validate(json.loads(capsys.readouterr().out), command) == [], command
+
+
+def test_health_does_not_break_on_temperatures_written_by_other_code(tmp_path):
+    """the log may be written by another program: a temperatures field that is not a list, an entry without a device or a value that
+    is not a finite number are skipped, and health still answers within the contract"""
+    from hw_ai_probe import contract
+    log = tmp_path / 'runs.jsonl'
+    rows = [{'event_at': '2026-12-13T10:00:00Z', 'run': 'x', 'event': 'start', 'temperatures': 7},
+            {'event_at': '2026-12-13T10:00:05Z', 'run': 'x', 'event': 'heartbeat', 'temperatures': [{'temperature_c': 80}, 'hot',
+             {'device': 'gpu.0', 'temperature_c': float('nan')}, {'device': 'gpu.0', 'temperature_c': 70}]},
+            {'event_at': '2026-12-13T10:00:09Z', 'run': 'x', 'event': 'end', 'status': 'ok'}]
+    log.write_text('\n'.join(json.dumps(r) for r in rows) + '\n')
+    state = s.health(str(log))[0]
+    assert state['peak_temperatures'] == [{'device': 'gpu.0', 'temperature_c': 70}]
+    assert contract.validate([state], 'get runs') == []

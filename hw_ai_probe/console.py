@@ -1,6 +1,6 @@
 """Command-line console in the <verb> <resource> format, dependency-free and unaware of hardware: another program can reuse it.
 
-  <program> <verb> <resource> [name...] [--option value | --flag] [-o table|json] [-- command...]
+  <program> <verb> <resource> [name...] [--option value | --flag] [-o table|wide|json] [-- command...]  (-- only for a command that runs one)
 
 Each command is a function f(names, options, rest) registered with @console.command(verb, resource, help_text) and returns the DATA:
   list of dicts -> table (uppercase header; empty becomes '-')   dict -> 'key: value' per line
@@ -10,7 +10,7 @@ exit code 2 (with -o json, {"error", "hint"} on the output). Unexpected failure 
 These always exist: api-resources (the verbs and resources), version and help.
 Everything that is output is in English, as in common command-line tools: commands, help, errors and JSON (the part other people
 and machines deal with)."""
-import json, sys
+import json, re, sys
 
 FORMATS = ('table', 'wide', 'json')
 
@@ -75,7 +75,9 @@ def _parse_argv(argv):
             name, value = a[2:].split('=', 1); op[name.replace('-', '_')] = value; k += 1; continue
         if a.startswith('--'):
             name = a[2:].replace('-', '_')
-            if k + 1 < len(argv) and not argv[k + 1].startswith('-'): op[name] = argv[k + 1]; k += 2
+            following = argv[k + 1] if k + 1 < len(argv) else None              # a negative number is a value, not an option
+            if following is not None and (not following.startswith('-') or re.fullmatch(r'-\d+(\.\d+)?', following)):
+                op[name] = following; k += 2
             else: op[name] = True; k += 1
             continue
         pos.append(a); k += 1
@@ -103,13 +105,15 @@ class Console:
         self._cmds = {}        # (verb, resource or alias) -> {f, help, resource, aliases, columns, fields, options}
         self._order = []
 
-    def command(self, verb, resource, help_text, aliases=(), columns=None, fields=None, options=None, text=None):
+    def command(self, verb, resource, help_text, aliases=(), columns=None, fields=None, options=None, text=None, names=(), takes_command=False):
         """columns: those of the default table (-o wide and json show all of them); fields: {field: what it is}, for explain; options: the
         options the command accepts (with '_' in place of '-'): an option outside them is an error; None = accepts any; text: the field
-        that holds a document, printed as is in table mode (JSON keeps the whole object)"""
+        that holds a document, printed as is in table mode (JSON keeps the whole object); names: the fixed names the command takes
+        (offered by Tab completion); takes_command: it runs the command given after -- (any other command refuses one)"""
         def register_fn(f):
             c = {'f': f, 'help': help_text, 'resource': resource, 'aliases': tuple(aliases), 'columns': columns, 'fields': dict(fields or {}),
-                 'options': None if options is None else tuple(options), 'text': text}
+                 'options': None if options is None else tuple(options), 'text': text, 'names': tuple(names),
+                 'takes_command': takes_command}
             for r in (resource, *aliases): self._cmds[(verb, r)] = c
             self._order.append((verb, resource)); return f
         return register_fn
@@ -125,7 +129,8 @@ class Console:
         cmds = '\n'.join(f'  {v} {r}'.ljust(width + 4) + self._cmds[(v, r)]['help'] for v, r in self._order)
         fixed = '\n'.join(f'  {c}'.ljust(width + 4) + a for c, a in self.BUILTIN_COMMANDS)
         return (f'{self.name} {self.version} — {self.description}\n\nUsage: {self.name} <verb> <resource> [name...] [--option value] '
-                f'[-o table|wide|json] [--no-headers] [-- command...]\n\n{cmds}\n{fixed}')
+                f'[-o table|wide|json] [--no-headers]{" [-- command...]" if any(c["takes_command"] for c in self._cmds.values()) else ""}'
+                f'\n\n{cmds}\n{fixed}')
 
     def explain(self, resource):
         """the fields of a resource (by name, singular or alias), merging those of all its commands"""
@@ -139,25 +144,48 @@ class Console:
             for k, text in self._cmds[(v, r)]['fields'].items(): fields.setdefault(k, text)
         return {'resource': target, 'commands': [f'{v} {r}' for v, r in cmds], 'fields': fields}
 
-    def completion(self, shell):
+    SHELLS = ('powershell', 'bash')
+
+    def _completion_words(self):
+        """what Tab offers: verbs; per verb, its resources (explain: every resource; completion: the shells); per command, its names and,
+        after a '-', its options"""
         verbs = list(dict.fromkeys(v for v, _ in self._order)) + ['api-resources', 'explain', 'completion', 'version', 'help']
         by_verb = {v: sorted({r for (vv, r) in self._cmds if vv == v}) for v in dict.fromkeys(v for v, _ in self._order)}
+        by_verb['explain'] = sorted({r for (_, r) in self._cmds}); by_verb['completion'] = list(self.SHELLS)
+        flags = lambda c: [f"--{o.replace('_', '-')}" for o in (c['options'] or ())]  + ['-o', '--no-headers']
+        per_cmd = {f'{v} {r}': (list(c['names']), flags(c)) for (v, r), c in self._cmds.items()}
+        return verbs, by_verb, per_cmd
+
+    def completion(self, shell):
+        verbs, by_verb, per_cmd = self._completion_words()
+        q = lambda words: ', '.join(repr(w) for w in words)
         if shell == 'powershell':
-            cases = '\n'.join(f"        '{v}' {{ @({', '.join(repr(r) for r in rs)}) }}" for v, rs in by_verb.items())
+            cases = '\n'.join(f"        '{v}' {{ @({q(rs)}) }}" for v, rs in by_verb.items())
+            cmds = '\n'.join(f"        '{k}' {{ ,@(@({q(n)}), @({q(f)})) }}" for k, (n, f) in per_cmd.items())
             return (f"# {self.name}: Tab completion. Use: {self.name} completion powershell | Out-String | Invoke-Expression\n"
-                    f"Register-ArgumentCompleter -Native -CommandName {', '.join(repr(n) for n in (self.name, *self.aliases))} -ScriptBlock {{\n"
+                    f"Register-ArgumentCompleter -Native -CommandName {q((self.name, *self.aliases))} -ScriptBlock {{\n"
                     f"    param($word, $line, $cursor)\n"
                     f"    $parts = @($line.ToString().Split(' ', [StringSplitOptions]::RemoveEmptyEntries))\n"
                     f"    $n = if ($word) {{ $parts.Count - 1 }} else {{ $parts.Count }}\n"
-                    f"    $options = if ($n -le 1) {{ @({', '.join(repr(v) for v in verbs)}) }} else {{ switch ($parts[1]) {{\n{cases}\n        default {{ @() }} }} }}\n"
+                    f"    $options = if ($n -le 1) {{ @({q(verbs)}) }} elseif ($n -eq 2) {{ switch ($parts[1]) {{\n{cases}\n        default {{ @() }} }} }}\n"
+                    f"    elseif ($parts[$n - 1] -eq '-o') {{ @({q(FORMATS)}) }}\n"
+                    f"    else {{ $c = switch (\"$($parts[1]) $($parts[2])\") {{\n{cmds}\n        default {{ ,@(@(), @()) }} }}\n"
+                    f"        if ($word -like '-*') {{ $c[1] }} elseif ($parts[$n - 1] -like '-*') {{ @() }} elseif ($n -eq 3) {{ $c[0] }} else {{ @() }} }}\n"
                     f"    $options | Where-Object {{ $_ -like \"$word*\" }} | ForEach-Object {{ [System.Management.Automation.CompletionResult]::new($_) }}\n}}")
         if shell == 'bash':
             cases = '\n'.join(f'        {v}) options="{" ".join(rs)}";;' for v, rs in by_verb.items())
+            cmds = '\n'.join(f'        "{k}") names="{" ".join(n)}"; flags="{" ".join(f)}";;' for k, (n, f) in per_cmd.items())
             fn = '_' + self.name.replace('-', '_')
             return (f"# {self.name}: Tab completion. Use: source <({self.name} completion bash)\n{fn}() {{\n"
-                    f"    local cur=${{COMP_WORDS[COMP_CWORD]}} options\n"
-                    f'    if [ "$COMP_CWORD" -eq 1 ]; then options="{" ".join(verbs)}"\n    else case "${{COMP_WORDS[1]}}" in\n{cases}\n        *) options="";;\n    esac; fi\n'
-                    f'    COMPREPLY=($(compgen -W "$options" -- "$cur"))\n}}\ncomplete -F {fn} {" ".join((self.name, *self.aliases))}')
+                    f"    local cur=${{COMP_WORDS[COMP_CWORD]}} prev=${{COMP_WORDS[COMP_CWORD-1]}} options names flags\n"
+                    f'    if [ "$COMP_CWORD" -eq 1 ]; then options="{" ".join(verbs)}"\n'
+                    f'    elif [ "$COMP_CWORD" -eq 2 ]; then case "${{COMP_WORDS[1]}}" in\n{cases}\n        *) options="";;\n    esac\n'
+                    f'    elif [ "$prev" = "-o" ]; then options="{" ".join(FORMATS)}"\n'
+                    f'    else case "${{COMP_WORDS[1]}} ${{COMP_WORDS[2]}}" in\n{cmds}\n    esac\n'
+                    f'        if [[ "$cur" == -* ]]; then options="$flags"\n'
+                    f'        elif [[ "$prev" == -* || "$prev" == "=" ]]; then options=""\n'      # an option's value: files (complete -o default)
+                    f'        elif [ "$COMP_CWORD" -eq 3 ]; then options="$names"\n        else options=""; fi\n    fi\n'
+                    f'    COMPREPLY=($(compgen -W "$options" -- "$cur"))\n}}\ncomplete -o default -F {fn} {" ".join((self.name, *self.aliases))}')
         raise Error(f'unsupported shell: {shell}', 'use: completion powershell or completion bash')
 
     def _execute(self, argv):
@@ -182,8 +210,11 @@ class Console:
         if c['options'] is not None:
             outside = [o for o in op if o not in c['options'] and o not in GLOBAL_OPTIONS]
             if outside:
-                accepted = ', '.join(f'--{o.replace("_", "-")}' for o in c['options']) or 'none'
-                raise Error(f'unknown option: --{outside[0].replace("_", "-")}', f'{self.name} {verb} {c["resource"]} accepts: {accepted}')
+                accepted = ', '.join(f'--{o.replace("_", "-")}' for o in c['options'])
+                takes = f'accepts: {accepted}, plus -o and --no-headers' if accepted else 'takes no options besides -o and --no-headers'
+                raise Error(f'unknown option: --{outside[0].replace("_", "-")}', f'{self.name} {verb} {c["resource"]} {takes}')
+        if rest and not c['takes_command']:
+            raise Error(f'unexpected command after --: {" ".join(rest)}', f'{self.name} {verb} {c["resource"]} takes no command after --')
         data = c['f'](names, op, rest)
         if c['text'] and fmt != 'json' and isinstance(data, dict) and c['text'] in data: return data[c['text']].rstrip('\n'), fmt, None, header
         return data, fmt, (None if fmt == 'wide' else c['columns']), header

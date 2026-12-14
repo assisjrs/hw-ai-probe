@@ -3,6 +3,7 @@
 program can reuse it); the JSON output is stable for an AI to read,
 and every error says what to do."""
 import json
+import sys
 
 import pytest
 
@@ -23,7 +24,7 @@ def con():
         if not names: raise Error('missing chip name', 'list the names with: test get chips')
         return {'id': names[0], 'backends': ['cuda', 'vulkan'], 'detail': options.get('detail', False)}
 
-    @c.command('exec', 'chip', 'runs a command on the chip', options=('timeout',))
+    @c.command('exec', 'chip', 'runs a command on the chip', options=('timeout',), takes_command=True)
     def _exec(names, options, rest):
         return {'chip': names[0], 'timeout': options.get('timeout'), 'command': rest}
 
@@ -144,7 +145,7 @@ def test_completion_powershell_and_bash(con2, capsys):
     assert 'Tab completion' in out and 'completar' not in out          # the output is English, comment included
     exit_code, out, _ = _run_cmd(con2, capsys, 'completion', 'bash')
     assert 'Tab completion' in out and 'completar' not in out
-    assert exit_code == 0 and 'complete -F' in out and 'chips' in out
+    assert exit_code == 0 and 'complete -o default -F' in out and 'chips' in out
     exit_code, _, err = _run_cmd(con2, capsys, 'completion', 'fish')
     assert exit_code == 2 and 'powershell' in err
 
@@ -191,7 +192,79 @@ def test_completion_covers_the_name_and_the_aliases(capsys):
     c.command('get', 'chips', 'list')(lambda n, o, r: [])
     ps, sh = c.completion('powershell'), c.completion('bash')
     assert "-CommandName 'test-full', 'tc'" in ps
-    assert sh.rstrip().endswith('complete -F _test_full test-full tc')
+    assert sh.rstrip().endswith('complete -o default -F _test_full test-full tc')
+
+
+def test_a_command_after_double_dash_is_an_error_where_nothing_runs_it(con, capsys):
+    """get devices -- ls ran the listing and dropped 'ls' in silence: only a command that runs one takes what comes after --"""
+    exit_code, out, _ = _run_cmd(con, capsys, 'get', 'chips', '-o', 'json', '--', 'ls')
+    e = json.loads(out)
+    assert exit_code == 2 and e['error'] == 'unexpected command after --: ls' and 'takes no command' in e['hint']
+    exit_code, out, _ = _run_cmd(con, capsys, 'exec', 'chip', 'gpu0', '-o', 'json', '--', 'ls')
+    assert exit_code == 0 and json.loads(out)['command'] == ['ls']
+
+
+def test_the_usage_line_shows_double_dash_only_when_a_command_takes_it(con):
+    """the usage line promised [-- command...] in a program where no command runs one"""
+    assert '[-- command...]' in con.help()
+    c = Console('prog', '1.0', 'x'); c.command('get', 'chips', 'list')(lambda n, o, r: [])
+    assert '[-- command...]' not in c.help() and '[--no-headers]' in c.help()
+
+
+def test_an_unknown_option_names_what_the_command_takes():
+    """a command with no options of its own answered 'accepts: none', which reads as if not even -o worked; the hint names its options
+    and the ones every command takes"""
+    c = Console('prog', '1.0', 'x')
+    c.command('get', 'chips', 'list', options=())(lambda n, o, r: [])
+    c.command('get', 'runs', 'list', options=('log',))(lambda n, o, r: [])
+    for argv, hint in ((['get', 'chips', '--xyz'], 'prog get chips takes no options besides -o and --no-headers'),
+                       (['get', 'runs', '--xyz'], 'prog get runs accepts: --log, plus -o and --no-headers')):
+        try: c._execute(argv); pytest.fail('an unknown option must be an error')
+        except Error as e: assert (e.message, e.hint) == ('unknown option: --xyz', hint)
+
+
+def _completion_console():
+    c = Console('prog', '1.0', 'x')
+    c.command('get', 'chips', 'list', aliases=('chip',), options=('log',))(lambda n, o, r: [])
+    c.command('run', 'test', 'run one', names=('fast', 'slow'), options=('size_mb', 'file'))(lambda n, o, r: [])
+    return c
+
+
+def _bash_complete(script, line):
+    """the words bash offers for the command line (the last word is the one being typed), split as bash splits it: '=' is a word"""
+    import re, subprocess
+    words = [w for w in re.split(r' |(=)', line) if w is not None]
+    words = [w for i, w in enumerate(words) if w or i == len(words) - 1]
+    code = (f'{script}\nCOMP_WORDS=({" ".join(repr(w) for w in words)}); COMP_CWORD={len(words) - 1}; _prog; echo "${{COMPREPLY[*]}}"')
+    return subprocess.run(['bash', '-c', code], capture_output=True, text=True, check=True).stdout.split()
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='the bash script runs on bash')
+def test_bash_completion_goes_past_the_resource():
+    """after the resource it offered the resources again (run benchmark <Tab> gave 'benchmark'); explain and completion offered
+    nothing. Now: explain takes the resources, completion the shells, a command its names (memory, disk, ai), a '-' its options,
+    and -o the formats"""
+    sh = _completion_console().completion('bash')
+    assert _bash_complete(sh, 'prog run test ') == ['fast', 'slow']
+    assert _bash_complete(sh, 'prog run test fast ') == []                    # one name: what follows is not a name again
+    assert _bash_complete(sh, 'prog run test --file ') == []                  # an option's value: no names (bash falls back to files)
+    assert _bash_complete(sh, 'prog run test --size-mb=') == []
+    assert 'complete -o default -F _prog prog' in sh
+    assert _bash_complete(sh, 'prog run test -') == ['--size-mb', '--file', '-o', '--no-headers']
+    assert _bash_complete(sh, 'prog get chip --') == ['--log', '--no-headers']
+    assert _bash_complete(sh, 'prog get chips -o ') == ['table', 'wide', 'json']
+    assert _bash_complete(sh, 'prog get chips ') == []
+    assert _bash_complete(sh, 'prog explain ') == ['chip', 'chips', 'test']
+    assert _bash_complete(sh, 'prog completion ') == ['powershell', 'bash']
+
+
+def test_powershell_completion_goes_past_the_resource():
+    """the same words as bash, after the resource: names, options, formats, resources and shells"""
+    ps = _completion_console().completion('powershell')
+    assert "'run test' { ,@(@('fast', 'slow'), @('--size-mb', '--file', '-o', '--no-headers')) }" in ps
+    assert "'explain' { @('chip', 'chips', 'test') }" in ps and "'completion' { @('powershell', 'bash') }" in ps
+    assert "elseif ($parts[$n - 1] -eq '-o') { @('table', 'wide', 'json') }" in ps
+    assert "elseif ($parts[$n - 1] -like '-*') { @() }" in ps and "elseif ($n -eq 3) { $c[0] }" in ps
 
 
 def test_a_text_field_is_printed_raw_in_table_mode_and_kept_in_json(capsys):

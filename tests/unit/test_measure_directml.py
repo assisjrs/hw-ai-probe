@@ -28,7 +28,9 @@ def test_directml_measures_the_adapter_in_the_python_that_has_directml():
     assert backend == 'directml' and module == 'onnxruntime'
     assert accepts[1](['DmlExecutionProvider', 'CPUExecutionProvider']) and not accepts[1](['CPUExecutionProvider'])
     cmd = calls[1]
-    assert cmd[1] == '-I' and cmd[2].endswith('_measure_directml.py') and cmd[3:] == ['1', '2.0', '256']
+    from hw_ai_probe import ai
+    limit = str(ai.measure_limit_s(directml.MEASURE_TIME_S))      # the time limit, so the script answers before the timeout (ADR-0020)
+    assert cmd[1] == '-I' and cmd[2].endswith('_measure_directml.py') and cmd[3:] == ['1', '2.0', '256', limit]
     assert r == {'checked': {}}
 
 
@@ -39,9 +41,9 @@ def test_directml_bandwidth_sizes_stay_above_the_largest_gpu_cache():
     from hw_ai_probe.inventory.backends import directml
     calls = []
     directml.measure(_ctx(calls, available_mb=6000), 0, 2.0)
-    assert calls[-1][-1] == '256,512'
+    assert calls[-1][-2] == '256,512'
     directml.measure(_ctx(calls, available_mb=1500), 0, 2.0)
-    assert calls[-1][-1] == '128'
+    assert calls[-1][-2] == '128'
 
 
 def test_directml_without_its_python_or_without_an_adapter_index_does_not_measure():
@@ -150,12 +152,45 @@ def test_a_nan_in_the_directml_result_fails_the_check(monkeypatch):
 def test_a_failed_directml_measurement_says_what_to_do(monkeypatch):
     """an invalid adapter index or a broken driver: the answer has the problem and a hint, and the arguments reach main"""
     mod = _script(monkeypatch)
-    def broken(dev, seconds, sizes): raise RuntimeError('Conflicting session configuration')
+    def broken(dev, seconds, sizes, budget_s=None): raise RuntimeError('Conflicting session configuration')
     monkeypatch.setattr(mod, 'main', broken)
     r = mod.answer(['_measure_directml.py', '7', '2.0', '64,128'])
     assert 'Conflicting session configuration' in r['problem'] and 'get devices' in r['hint']
-    monkeypatch.setattr(mod, 'main', lambda dev, seconds, sizes: {'got': [dev, seconds, sizes]})
-    assert mod.answer(['_measure_directml.py', '7', '2.0', '64,128']) == {'got': [7, 2.0, [64, 128]]}
+    monkeypatch.setattr(mod, 'main', lambda dev, seconds, sizes, budget_s=None: {'got': [dev, seconds, sizes, budget_s]})
+    assert mod.answer(['_measure_directml.py', '7', '2.0', '64,128']) == {'got': [7, 2.0, [64, 128], None]}
+    assert mod.answer(['_measure_directml.py', '7', '2.0', '64,128', '675']) == {'got': [7, 2.0, [64, 128], 675.0]}
+
+
+def test_a_slow_directml_run_is_itself_the_measure(monkeypatch):
+    """one matmul 4096 takes ~6 s on a 2013 integrated GPU: a checking run longer than SLOW_RUN_FACTOR times the test time is the
+    measure, without the time windows that would repeat it (ADR-0020)"""
+    from test_ai import _fake_clock
+    mod = _script(monkeypatch)
+    def never(*a): raise AssertionError('repeated a run that was already slower than the whole test')
+    monkeypatch.setattr(mod, '_throughput', never); monkeypatch.setattr(mod, '_latency_ms', never)
+    out, best, notes = {'tests': []}, {'fp16': None, 'int8': None}, []
+    advance = _fake_clock(monkeypatch, mod)
+    run = lambda: advance(0.05)
+    mod._test('matmul 4096', 'fp16', 'fp32', out, best, notes, lambda: (run, 'ref'), lambda y, ref: (True, 0.0, 'ok'), 1e10, 0.001)
+    t = out['tests'][0]
+    assert t['checked'] and t['throughput_tops'] == 0.2 and abs(t['latency_ms'] - 50) < 0.01      # numpy is a fake here: no approx
+    assert any('timed by that run' in n for n in notes)
+
+
+def test_past_its_time_limit_the_directml_script_starts_no_test(monkeypatch):
+    """the plugin kills the script at its timeout and everything measured is lost: past the limit no test starts, the ones left
+    are noted and what was measured is answered (ADR-0020)"""
+    mod = _script(monkeypatch)
+    monkeypatch.setattr(mod, 'np', ns(random=ns(default_rng=lambda seed: None)))
+    def never(*a): raise AssertionError('started a test past the time limit')
+    monkeypatch.setattr(mod, '_case', never); monkeypatch.setattr(mod, '_session', never)
+    mod._set_limit(0)
+    out = {'checked': {}, 'check': []}
+    mod._compute(0, 'fp32', 0.01, out)
+    mod._bandwidth(0, 'fp32', 0.01, [256], out)
+    assert out['tests'] == [] and out['checked'] == {'fp16': False, 'int8': False, 'bandwidth': False}
+    assert out['check'][0].count('left out') == 5 and 'left out' in out['check'][1]
+    mod._set_limit(None)
 
 
 def test_a_directml_result_that_does_not_match_is_neither_timed_nor_counted(monkeypatch):

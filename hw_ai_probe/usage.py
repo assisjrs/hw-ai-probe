@@ -114,6 +114,12 @@ def linux_cpu(root='/', read_stat=None):
     try: cores = [d for d in os.listdir(base) if re.fullmatch(r'cpu\d+', d)]
     except OSError: cores = []
     clocks = [c for c in (_number(os.path.join(base, d, 'cpufreq', 'scaling_cur_freq'), 1000) for d in cores) if c]
+    return {'utilization_pct': util, 'clock_mhz': round(sum(clocks) / len(clocks)) if clocks else None,
+            'temperature_c': linux_cpu_temperature(root)}
+
+
+def linux_cpu_temperature(root='/'):
+    """the hottest reading of the CPU sensors in hwmon (CPU_SENSORS), in °C, or None"""
     temps = []
     hw = os.path.join(root, 'sys', 'class', 'hwmon')
     try: sensors = os.listdir(hw)
@@ -124,8 +130,7 @@ def linux_cpu(root='/', read_stat=None):
         except OSError: continue
         if sensor_name not in CPU_SENSORS: continue
         temps += [t for t in (_number(os.path.join(hw, sensor, a), 1000) for a in os.listdir(os.path.join(hw, sensor)) if re.fullmatch(r'temp\d+_input', a)) if t]
-    return {'utilization_pct': util, 'clock_mhz': round(sum(clocks) / len(clocks)) if clocks else None,
-            'temperature_c': round(max(temps), 1) if temps else None}
+    return round(max(temps), 1) if temps else None
 
 
 def _cpu_name():
@@ -189,6 +194,11 @@ class _MEMORYSTATUSEX(ctypes.Structure):
                 ('ullTotalVirtual', ctypes.c_ulonglong), ('ullAvailVirtual', ctypes.c_ulonglong), ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
 
 
+def memory_available_mb():
+    """the memory free now for a new program, in MB (MemAvailable on Linux, available physical memory on Windows); None if unknown"""
+    return _memory().get('memory_available_mb')
+
+
 def _memory():
     """{'memory_mb', 'memory_available_mb'} of the system RAM (Windows: GlobalMemoryStatusEx; Linux: /proc/meminfo)"""
     if os.name == 'nt':
@@ -201,10 +211,25 @@ def _memory():
     return {'memory_mb': kv.get('MemTotal', 0) // 1024 or None, 'memory_available_mb': kv.get('MemAvailable', 0) // 1024 or None}
 
 
-def _by_plugins(inventory, readings, read_sys=None):
+def _kernel_gpu_clock_mhz(read_sys, list_sys, slot):
+    """the GPU clock now, as the kernel shows it to every user in the sysfs of the PCI device: a card's act_freq (drm/cardN), the
+    first GT's act_freq (0 while the GPU sleeps), or the DPM level marked '*'; None when the driver shows none, or when the device is
+    in runtime suspend (reading could wake it up)"""
+    d = f'sys/bus/pci/devices/{slot}'
+    if (read_sys(f'{d}/power/runtime_status') or '').strip() == 'suspended': return None
+    cards = [c for c in list_sys(f'{d}/drm') if re.fullmatch(r'card\d+', c)]
+    for rel in [f'{d}/drm/{c}/gt_act_freq_mhz' for c in cards] + [f'{d}/tile0/gt0/freq0/act_freq']:
+        text = (read_sys(rel) or '').strip()
+        if text.isdigit(): return int(text)
+    level = next((l for l in (read_sys(f'{d}/pp_dpm_sclk') or '').splitlines() if l.rstrip().endswith('*')), '')
+    m = re.search(r'(\d+)\s*mhz', level, re.I)
+    return int(m.group(1)) if m else None
+
+
+def _by_plugins(inventory, readings, read_sys=None, list_sys=None):
     """outside Windows, each GPU and NPU of the inventory with the usage its backend plugin read (matching backend and
     index); without a reading, the row shows unknown usage (null): the device exists, the number is what is missing"""
-    read_sys = read_sys or _read_from_system
+    read_sys, list_sys = read_sys or _read_from_system, list_sys or _list_from_system
     by = {(l['backend'], l['index']): l for l in readings}
     out = []
     for d in inventory.get('devices') or []:
@@ -218,7 +243,14 @@ def _by_plugins(inventory, readings, read_sys=None):
             from hw_ai_probe.inventory import linux as _linux
             gen, lanes = _linux.pcie_link(read_sys, [f'sys/bus/pci/devices/{slot}'], 'current')
             out[-1].update(pcie_generation=gen, pcie_lane_count=lanes)
+            if out[-1]['clock_mhz'] is None: out[-1]['clock_mhz'] = _kernel_gpu_clock_mhz(read_sys, list_sys, slot)   # no plugin: the kernel's
     return out
+
+
+def _list_from_system(rel):
+    """the names in a system folder by its path relative to the root (sys/...); [] if it does not exist"""
+    try: return os.listdir(os.path.join(os.sep, *rel.split('/')))
+    except OSError: return []
 
 
 def _read_from_system(rel):
@@ -256,6 +288,40 @@ def _process_inventory():
     does not rerun the plugins on every reading; a card plugged in later shows up in the next process)"""
     from hw_ai_probe import inventory as _inventory
     return _inventory.collect()
+
+
+def _awake(inventory, backend, read_sys):
+    """True when a card of the inventory read by this backend is not in runtime suspend (asking its tool would wake it up)"""
+    for d in inventory.get('devices') or []:
+        if not any(b.get('name') == backend for b in d.get('backends') or []): continue
+        slot = (d.get('raw') or {}).get('pci_slot')
+        if not slot or (read_sys(f'sys/bus/pci/devices/{slot}/power/runtime_status') or '').strip() != 'suspended': return True
+    return False
+
+
+def temperatures(inventory=None, read_fn=None, system=None, cpu_temperature=None, readings=None, read_sys=None):
+    """[{'device', 'temperature_c'}] of each device that has a sensor now (the RAM and the rows without a reading are left out), for
+    whoever samples them while a job runs. Outside Windows only the sensors are read: the CPU one (hwmon) and the cards' plugins,
+    each only when one of its cards is awake. On Windows the CPU reading comes from the performance counters, so it is the whole
+    usage reading (about half a second). inventory: the one already collected (without it, it is collected once per process);
+    a failure gives no reading"""
+    system = system or platform.system()
+    try:
+        if read_fn or system == 'Windows':
+            rows = (read_fn or read)(inventory=(lambda: inventory) if inventory is not None else None)   # read takes a function
+        else:
+            inv = inventory if inventory is not None else _process_inventory(); read_sys = read_sys or _read_from_system
+            from hw_ai_probe import gpu_usage
+            cards = (readings or gpu_usage.read_devices)(only=lambda backend: _awake(inv, backend, read_sys))
+            rows = [{'device': 'cpu.0', 'temperature_c': (cpu_temperature or linux_cpu_temperature)()}]
+            by = {(l['backend'], l.get('index')): l for l in cards}
+            for d in inv.get('devices') or []:
+                if d['type'] in ('gpu', 'npu'):
+                    l = next((by[(b['name'], b.get('index'))] for b in d.get('backends') or [] if (b['name'], b.get('index')) in by), {})
+                    rows.append({'device': d['id'], 'temperature_c': l.get('temperature_c')})
+    except Exception: return []                                 # noqa: BLE001 — a sensor that fails never stops the job being watched
+    return [{'device': r['device'], 'temperature_c': r['temperature_c']} for r in rows
+            if r.get('device') != 'memory' and r.get('temperature_c') is not None]
 
 
 def read(dxgi=None, system=None, dxcore=None, inventory=None, readings=None, counters=None, cpu=None, pcie=None, read_sys=None, warn=None):

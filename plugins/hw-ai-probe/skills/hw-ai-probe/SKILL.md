@@ -45,7 +45,9 @@ Not for: choosing where to run a task or running AI models — that is the job o
   and checked (null = not measured or the check failed; see `check`, `problem`, `hint`). `score` per chip: 1000 = a chip with
   10 TOPS, 100 GB/s and 8 GB for AI (the `reference` in the output); no ceiling. `machine.best_score` is what one job alone reaches,
   `machine.total_score` the sum per memory domain (each dedicated card, plus the best of CPU, integrated GPU and NPU, which share the
-  RAM). `power_source` says ac or battery (on battery a laptop measures 30-60% less). Compare chips by the measured numbers.
+  RAM). `power_source` says ac or battery (on battery a laptop measures 30-60% less); `power_profile` the power plan or profile the
+  clocks followed (on Windows the plan only, not the Windows 11 power mode slider); each chip has `peak_temperature_c` and `peak_cpu_temperature_c` (a chip near its limit slows down). Compare chips
+  by the measured numbers, under the same power source and profile.
 - `llm_<N>b_int4_tok_s` (N = 3, 7, 14, 32, 70): the ceiling of tokens/s for an N-billion-parameter LLM in int4 on that chip
   (bandwidth ÷ weights; one user, whole model in that chip memory with 1 GB left for context and runtime; real programs reach
   ~60–85%; null = does not fit).

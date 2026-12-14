@@ -5,11 +5,14 @@ only): it can become a library of its own the day someone wants just it. No stat
   with Run(log, 'job-1', task='task-a', device='gpu.0', expected_s=60, heartbeat_max_s=120) as ex:
       ...; ex.heartbeat('frame 10/49')
   watch_process(log, 'job-1', [cmd...], expected_s=60, timeout_s=600)   → each output line is a sign of life
-  health(log)       → the state of each run: ok, error, running, stalled (no sign of life or far beyond the expected time)
+  health(log)       → the state of each run (state(events) for one): ok, error, running, stalled (no sign of life or far beyond the expected time)
   events(log, run)  → the events of a run (for auditing)
 
-Events (in English, one per line): start, heartbeat, end (status ok), error (error_class, message, exit_code)."""
-import collections, datetime, json, os, queue, re, subprocess, threading, time
+Events (in English, one per line): start, heartbeat, end (status ok), error (error_class, message, exit_code).
+Temperatures: Run(..., sensors=fn) and watch_process(..., sensors=fn), fn() → [{'device', 'temperature_c'}] (in the library:
+hw_ai_probe.usage.temperatures); read at the start, at the end and on the heartbeats spaced by sensors_every_s; the run state keeps the
+peak of each device (peak_temperatures). A sensor that fails never stops the run."""
+import collections, datetime, json, math, os, queue, re, subprocess, threading, time
 
 SLOW_FACTOR = 3.0                 # more than 3× the expected time without finishing: stalled
 RECENT_HEARTBEAT_S = 60          # a sign of life newer than this holds back 'lost' (the process grandchildren still write)
@@ -17,6 +20,7 @@ START_DIFFERENCE_S = 2.0          # a pid with a different birth time is another
 TIMEOUT_EXIT_CODE = 124       # the same code as coreutils timeout
 LINES_TO_CLASSIFY = 40      # the last output lines that explain the error
 MESSAGE_SIZE = 300
+SENSORS_EVERY_S = 10.0       # the temperatures go with a heartbeat at most this often (the start and the end always have them)
 
 CLASSES = (  # (class, patterns) — the first one that matches wins; order matters: "CUDA error: out of memory" is an out-of-memory
     ('interrupted', (r'KeyboardInterrupt',)),
@@ -35,6 +39,14 @@ def classify(text):
     return 'unknown'
 
 
+def _reading(x):
+    """{'device', 'temperature_c'} when x is a valid reading (a device and a finite number), else None"""
+    if not isinstance(x, dict) or x.get('device') is None: return None
+    t = x.get('temperature_c')
+    if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t): return None
+    return {'device': str(x['device']), 'temperature_c': t}
+
+
 def _iso(t): return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')   # ISO 8601 UTC with Z
 
 
@@ -51,11 +63,22 @@ def _write(log, event):
 
 class Run:
     """a watched run: start on entering, heartbeat on each heartbeat(), end or error on leaving (the error propagates)"""
-    def __init__(self, log, run, task=None, device=None, expected_s=None, heartbeat_max_s=None, clock=time.time):
+    def __init__(self, log, run, task=None, device=None, expected_s=None, heartbeat_max_s=None, clock=time.time, sensors=None,
+                 sensors_every_s=SENSORS_EVERY_S):
         self.log, self.run, self.clock = log, run, clock
+        self.sensors, self.sensors_every_s, self.read_at = sensors, sensors_every_s, None
         self.extra = {k: v for k, v in (('task', task), ('device', device), ('expected_s', expected_s), ('heartbeat_max_s', heartbeat_max_s))
                       if v is not None}
         self.t0 = None
+
+    def _temperatures(self, always=False):
+        """the sensors now ([{'device', 'temperature_c'}]), or None: no sensors, too soon after the last reading, or a failure"""
+        now = self.clock()
+        if not self.sensors or (not always and self.read_at is not None and now - self.read_at < self.sensors_every_s): return None
+        self.read_at = now
+        try: readings = list(self.sensors() or [])
+        except Exception: return None                               # noqa: BLE001 — a sensor that fails never stops the run
+        return [r for r in map(_reading, readings) if r] or None
 
     def _event(self, event, **fields):
         now = self.clock()
@@ -65,19 +88,21 @@ class Run:
 
     def __enter__(self):
         self.t0 = self.clock()                             # the pid and the time the process was born (health checks whether it is still alive)
-        self._event('start', pid=os.getpid(), pid_started_at=_iso_or_none(process_start(os.getpid())), **self.extra); return self
+        self._event('start', pid=os.getpid(), pid_started_at=_iso_or_none(process_start(os.getpid())), **self.extra,
+                    temperatures=self._temperatures(always=True)); return self
 
     def process(self, pid):
         """the process that does the work (the child of watch_process): the one health checks"""
         self._event('process', pid=pid, pid_started_at=_iso_or_none(process_start(pid)))
 
     def heartbeat(self, message=None):
-        self._event('heartbeat', message=(message or None) and str(message)[:MESSAGE_SIZE])
+        self._event('heartbeat', message=(message or None) and str(message)[:MESSAGE_SIZE], temperatures=self._temperatures())
 
     def error(self, text, exit_code=None, klass=None):
-        self._event('error', error_class=klass or classify(text), message=(text or '')[-MESSAGE_SIZE:] or None, exit_code=exit_code)
+        self._event('error', error_class=klass or classify(text), message=(text or '')[-MESSAGE_SIZE:] or None, exit_code=exit_code,
+                    temperatures=self._temperatures(always=True))
 
-    def tail(self): self._event('end', status='ok')
+    def tail(self): self._event('end', status='ok', temperatures=self._temperatures(always=True))
 
     def __exit__(self, kind, value, tb):
         if kind is None: self.tail()
@@ -95,12 +120,14 @@ def _end_tree(pid):
 
 
 def watch_process(log, run, cmd, task=None, device=None, expected_s=None, timeout_s=None, heartbeat_max_s=None, cwd=None, env=None,
-                    heartbeat_every_s=0.0, echo=None, output_file=None):
+                    heartbeat_every_s=0.0, echo=None, output_file=None, sensors=None, sensors_every_s=SENSORS_EVERY_S):
     """runs the watched command: each output line is a sign of life (at most one per heartbeat_every_s); past timeout_s,
     it ends the tree by PID and returns TIMEOUT_EXIT_CODE; a nonzero code becomes an error classified from the output.
     echo: a function that receives each line (without the line ending), so the output keeps showing up for the caller (e.g. print)
-    output_file: stdout goes whole to this file (the program RESULT, e.g. a JSON) and stderr is what gets watched"""
-    ex = Run(log, run, task=task, device=device, expected_s=expected_s, heartbeat_max_s=heartbeat_max_s); ex.__enter__()
+    output_file: stdout goes whole to this file (the program RESULT, e.g. a JSON) and stderr is what gets watched
+    sensors: the temperatures of the run (see Run)"""
+    ex = Run(log, run, task=task, device=device, expected_s=expected_s, heartbeat_max_s=heartbeat_max_s, sensors=sensors,
+             sensors_every_s=sensors_every_s); ex.__enter__()
     extra = {} if os.name == 'nt' else {'start_new_session': True}
     result = open(output_file, 'w', encoding='utf-8') if output_file else None
     try:
@@ -202,26 +229,38 @@ def process_alive(pid, start=None):
     return alive
 
 
+def state(evs, now=None, alive=None):
+    """the state of one run from its own events: ok, error, running, stalled or lost. Lost only when no process of the run is
+    alive (the watcher that wrote start, and the child it ran) and nothing was written for a while (the grandchildren still write)"""
+    now = time.time() if now is None else now; alive = alive or process_alive
+    start_event = next((e for e in evs if e.get('event') == 'start'), evs[0]); last_event = evs[-1]
+    r = {'run': start_event.get('run'), 'task': start_event.get('task'), 'device': start_event.get('device'),
+         'started_at': start_event.get('event_at'), 'expected_s': start_event.get('expected_s')}
+    if last_event.get('event') == 'end': r.update(status='ok', elapsed_s=last_event.get('elapsed_s'))
+    elif last_event.get('event') == 'error':
+        r.update(status='error', elapsed_s=last_event.get('elapsed_s'), error_class=last_event.get('error_class'), problem=last_event.get('message'))
+    else:
+        elapsed = round(now - _t(start_event['event_at']), 1); stalled_s = round(now - _t(last_event['event_at']), 1); r.update(status='running', elapsed_s=elapsed)
+        with_pid = [e for e in evs if e.get('event') in ('process', 'start') and e.get('pid')]
+        is_alive = lambda e: alive(e['pid'], _t(e['pid_started_at']) if e.get('pid_started_at') else None)
+        if with_pid and stalled_s > RECENT_HEARTBEAT_S and not any(is_alive(e) for e in with_pid):
+            r.update(status='lost', problem=f'process {with_pid[-1]["pid"]} is gone without an end event')
+        elif start_event.get('heartbeat_max_s') and stalled_s > start_event['heartbeat_max_s']:
+            r.update(status='stalled', problem=f'no heartbeat for {stalled_s:.0f} s (limit {start_event["heartbeat_max_s"]} s)')
+        elif start_event.get('expected_s') and elapsed > SLOW_FACTOR * start_event['expected_s']:
+            r.update(status='stalled', problem=f'running for {elapsed:.0f} s, expected {start_event["expected_s"]} s')
+    peaks = {}
+    for e in evs:                                                     # the log may come from other code: only valid readings count
+        temps = e.get('temperatures')
+        for x in filter(None, map(_reading, temps if isinstance(temps, list) else [])):
+            peaks[x['device']] = max(peaks.get(x['device'], x['temperature_c']), x['temperature_c'])
+    if peaks: r['peak_temperatures'] = [{'device': k, 'temperature_c': peaks[k]} for k in sorted(peaks, key=str)]
+    return r
+
+
 def health(log, now=None, alive=None):
     """the state of each run in the log: ok, error, running, stalled or lost (the process vanished without an end), with the reason, in
     the order they started"""
-    now = time.time() if now is None else now; alive = alive or process_alive; by_run = {}
+    now = time.time() if now is None else now; by_run = {}
     for e in events(log): by_run.setdefault(e.get('run'), []).append(e)
-    out = []
-    for run, evs in by_run.items():
-        start_event = next((e for e in evs if e.get('event') == 'start'), evs[0]); last_event = evs[-1]
-        r = {'run': run, 'task': start_event.get('task'), 'device': start_event.get('device'), 'started_at': start_event.get('event_at'), 'expected_s': start_event.get('expected_s')}
-        if last_event.get('event') == 'end': r.update(status='ok', elapsed_s=last_event.get('elapsed_s'))
-        elif last_event.get('event') == 'error':
-            r.update(status='error', elapsed_s=last_event.get('elapsed_s'), error_class=last_event.get('error_class'), problem=last_event.get('message'))
-        else:
-            elapsed = round(now - _t(start_event['event_at']), 1); stalled_s = round(now - _t(last_event['event_at']), 1); r.update(status='running', elapsed_s=elapsed)
-            ev_pid = next((e for e in reversed(evs) if e.get('event') in ('process', 'start') and e.get('pid')), None)
-            if ev_pid and stalled_s > RECENT_HEARTBEAT_S and not alive(ev_pid['pid'], _t(ev_pid['pid_started_at']) if ev_pid.get('pid_started_at') else None):
-                r.update(status='lost', problem=f'process {ev_pid["pid"]} is gone without an end event')
-            elif start_event.get('heartbeat_max_s') and stalled_s > start_event['heartbeat_max_s']:
-                r.update(status='stalled', problem=f'no heartbeat for {stalled_s:.0f} s (limit {start_event["heartbeat_max_s"]} s)')
-            elif start_event.get('expected_s') and elapsed > SLOW_FACTOR * start_event['expected_s']:
-                r.update(status='stalled', problem=f'running for {elapsed:.0f} s, expected {start_event["expected_s"]} s')
-        out.append(r)
-    return out
+    return [{**state(evs, now, alive), 'run': run} for run, evs in by_run.items()]

@@ -111,7 +111,8 @@ def measure(ctx, target, seconds):
     from hw_ai_probe import ai
     sizes, no_room = ai.host_bandwidth_sizes(ctx, target)                    # the bandwidth sizes that fit in the free RAM (ADR-0014)
     if no_room: return no_room
-    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), ','.join(str(t) for t in sizes)], MEASURE_TIME_S)   # -I: no plugins folder on the path
+    output = ctx.run_cmd([py, '-I', script, str(target), str(seconds), ','.join(str(t) for t in sizes), str(ai.measure_limit_s(MEASURE_TIME_S))],
+                         MEASURE_TIME_S)   # -I: no plugins folder on the path
     try: return json.loads((output or '').strip().splitlines()[-1])
     except (ValueError, IndexError): return {'problem': f'the OpenVINO measurement on {target} gave no answer (timeout or crash)',
                                              'hint': 'run it again; if it repeats, update the device driver and OpenVINO'}

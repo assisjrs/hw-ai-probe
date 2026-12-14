@@ -1,6 +1,6 @@
 """Console commands of the hardware library: get/describe/scan devices and run benchmark. The inventory comes from a function
 (injectable in tests); nothing is written except where the caller says so (--file)."""
-import json, os, re, sys
+import errno, json, os, re, sys, tempfile
 
 from hw_ai_probe import benchmarks
 from hw_ai_probe.console import Error
@@ -9,23 +9,34 @@ from hw_ai_probe.inventory import common
 COLUMNS = ('id', 'type', 'name', 'memory_mb', 'backends')
 DEVICE_FIELDS = {
     'id': 'type.number; within a type, more dedicated memory first (gpu.0 is the dedicated one)',
-    'type': 'cpu, gpu, npu or unknown', 'identified': 'true when the operating system said what the device is (false: raw has what it said)',
-    'vendor': 'manufacturer as reported', 'name': 'commercial name', 'model': 'model or hardware id (pci:<vendor>:<device> for PCI)',
-    'driver_version': 'driver version', 'firmware_version': 'firmware version, when known', 'memory_mb': 'dedicated memory in MB (null if unknown)',
+    'type': 'cpu, gpu, npu or unknown (in disks: ssd, hdd or unknown; in memory modules: DDR4, DDR5…)', 'identified': 'true when the operating system said what the device is (false: raw has what it said)',
+    'vendor': 'manufacturer as reported', 'name': 'commercial name (in audio: the sound device)', 'model': 'model or hardware id (pci:<vendor>:<device> for PCI)',
+    'driver_version': 'driver version', 'firmware_version': 'firmware version, when known', 'memory_mb': 'dedicated memory in MB (null if unknown); in memory: the system RAM; in modules: the size of the module',
     'shared_memory': 'true when it uses system memory',
     'max_pcie_generation': 'the highest PCIe generation of its link (4 = PCIe 4.0); null for chips inside the processor (no PCIe link)',
     'max_pcie_lane_count': 'the most PCIe lanes of its link (16 = x16); it decides how fast a model loads and how offload suffers', 'instructions': 'instruction sets (cpu) or architecture tags',
     'precisions': 'numeric precisions it computes in (fp32, fp16, bf16, int8…)',
     'backends': 'ways to run AI on it: [{name, index | device}] (cuda, openvino, directml, vulkan, rocm, metal…); empty: none installed',
-    'hint': 'what to install when an accelerator has no backend', 'raw': 'what the system reported, untouched',
+    'hint': 'what to install when an accelerator has no backend (in warnings: what to do about that source)', 'raw': 'what the system reported, untouched',
     'index': 'inside backends: the number of the device in that runtime (cuda:0 → 0)',
     'device': 'inside backends: the name of the device in that runtime (openvino:GPU.0 → GPU.0)',
-    'warnings': 'scan devices: the system sources that failed or came back empty ({source, problem, hint}); get devices prints them to stderr'}
-MEASURE_FIELDS = {'benchmark': 'memory, disk or ai', 'device': 'what was measured (memory, disk, or a chip id in the ai rows)', 'result': 'the measures (each name ends with its unit)',
-                 'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed',
+    'warnings': 'scan devices: the system sources that failed or came back empty ({source, problem, hint}); get devices prints them to stderr',
+    'source': 'in warnings: the system source that failed (a command, a file or an API)', 'problem': 'in warnings: what went wrong with it',
+    'schema': 'scan devices: the inventory format (hw-ai-probe/inventory/v3)', 'os': 'scan devices: {system, release, machine}',
+    'system': 'in os: Windows, Linux or Darwin', 'release': 'in os: the version of the system (the kernel on Linux)',
+    'machine': 'in os: the processor architecture (AMD64, x86_64, arm64…)', 'devices': 'scan devices: the devices, each as in get devices',
+    'memory': 'scan devices: the system RAM {memory_mb, modules}', 'modules': 'in memory: each memory module {memory_mb, speed_mhz, type}',
+    'speed_mhz': 'in modules: the speed of the module in MHz (the data rate in MT/s, as the firmware reports it)',
+    'disks': 'scan devices: each physical disk {model, size_gb, type, bus}', 'size_gb': 'in disks: the size in GB (10^9 bytes)',
+    'bus': 'in disks: how it is connected (nvme, sata, usb, mmc, virtio…; unknown if the system does not say)',
+    'audio': 'scan devices: each sound device {name, vendor}',
+    'file': 'scan devices --file: the file written', 'device_count': 'scan devices --file: how many devices it holds'}
+MEASURE_FIELDS = {'benchmark': 'memory, disk or ai', 'device': 'what was measured: memory, disk, or the chip id (cpu.0, gpu.0, npu.0) in the ai rows', 'result': 'the measures (each name ends with its unit)',
+                 'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed (ai: every measured number passed its check; a precision the chip does not run natively, such as int8, is left out, not failed)',
                  'power_source': 'ai only: ac (plugged in), battery (the measurements can be 30-60% lower) or null (unknown)',
-                 'check': 'what was checked (or why it failed)', 'folder': 'disk only: the folder used (the user folder shown as ~)',
-                 'note': 'caveats about the measure',
+                 'check': 'what was checked and the errors found (or why it failed)', 'folder': 'disk only: the folder used (the user folder shown as ~)',
+                 'note': 'caveats about the measure (memory: a block too small to measure the RAM on this machine; disk: a read through '
+                         'the system cache, or a folder held in memory)',
                  # inside result: memory
                  'copy_gb_s': 'memory: copy speed (read + write of a block)', 'read_write_gb_s': 'memory: read and write speed',
                  'block_mb': 'memory: size of the block copied', 'repetition_count': 'memory: how many times the block was copied',
@@ -73,6 +84,17 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
              'mean of the checked int8 and fp16; no ceiling (older chips below 1000, newer above); null without measures',
     'checked': 'true when every measured number passed its check', 'check': 'what was checked and the errors found',
     'problem': 'why the chip was not measured', 'hint': 'what to do about it',
+    'peak_temperature_c': 'the hottest reading of the chip own sensor while it was measured; null when the library does not read '
+                          'its sensor (today, the cards a runtime plugin reads usage from) or the chip has none: an integrated GPU '
+                          'shares the CPU die, see peak_cpu_temperature_c',
+    'peak_cpu_temperature_c': 'the hottest CPU reading while this chip was measured (the CPU drives every test and shares the die '
+                              'with an integrated GPU or NPU); a chip near its limit slows its clock and measures less. Linux: the CPU '
+                              'sensor; Windows: the hottest ACPI thermal zone, which may not be the die itself',
+    'power_profile': 'the power profile the clocks followed (Windows: the power plan, balanced, high_performance, power_saver, '
+                     'ultimate_performance or custom, without the power mode slider of Windows 11, which is not read; Linux: as '
+                     'the system names it); on a laptop it moves the numbers more than the operating system does; null when unknown',
+    'power_profile_source': 'where power_profile was read: power_plan (Windows), platform_profile (the firmware profile), '
+                            'energy_performance_preference (the CPU preference) or cpufreq_governor',
     'reference': 'the fixed chip worth 1000 points (changing it is a new contract version)',
     'tests': 'every test of every runtime of every chip: device, backend, test (the shape: square matmul, LLM-prefill matmul, 3×3 '
              'convolution), precision, throughput_tops, error_pct (relative error against the CPU, in %) and checked; a chip keeps its '
@@ -90,7 +112,7 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
                'parallel; integrated GPU, NPU and CPU share the system RAM), total_int8_tops and total_fp16_tops (the measured TOPS of '
                'the chips added up) and declared_total_int8_tops / declared_total_fp16_tops (the same for the declared)'}
 AI_COLUMNS = {'devices': ('device', 'name', 'backend', 'int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s', 'memory_mb', 'llm_7b_int4_tok_s',
-                          'score', 'checked', 'problem', 'hint'),
+                          'score', 'peak_temperature_c', 'peak_cpu_temperature_c', 'checked', 'problem', 'hint'),
               'tests': ('device', 'backend', 'test', 'precision', 'runs_as', 'throughput_tops', 'bandwidth_gb_s', 'latency_ms', 'error_pct',
                         'checked')}
 
@@ -98,7 +120,8 @@ AI_COLUMNS = {'devices': ('device', 'name', 'backend', 'int8_tops', 'fp16_tops',
 def _size(options):
     v = options.get('size_mb')
     if v is None: return None
-    if v is True or not str(v).isdigit() or int(v) < 1:
+    if v is True or v == '': raise Error('missing value for --size-mb', 'use a whole number of megabytes, e.g. --size-mb 128')
+    if not str(v).isdigit() or int(v) < 1:
         raise Error(f'invalid --size-mb: {v}', 'use a whole number of megabytes, e.g. --size-mb 128')
     return int(v)
 
@@ -132,6 +155,7 @@ def register(con, collect):
         seconds = _seconds(options, ai.SECONDS_PER_MEASURE); target = _file(options)     # option errors before measuring
         runtimes = _backends(options, sorted(ai.plugin_meters()))
         inv = collect(); ids = [d['id'] for d in find(names, inv)] if names else None
+        if runtimes: _measured_by(inv, ids, runtimes, ai)                                    # before measuring, as the other errors
         r = ai.measure(inv, common.Ctx(), ids, seconds=seconds, backends=runtimes)
         if r.get('power_source') == 'battery':
             _warn({'source': 'power', 'problem': 'the machine is on battery: the measurements can be 30-60% lower',
@@ -148,10 +172,11 @@ def register(con, collect):
         inv = collect(); ids = {d['id'] for d in find(names, inv)}
         return [x for x in ai.declared(inv, ctx=common.Ctx()) if x['device'] in ids]
 
-    @con.command('run', 'benchmark', 'quick benchmark: memory | disk --folder <folder> (optional --size-mb N) | ai [device...] '
-                 '(--backend <runtime[,runtime]> to measure with those only, --seconds N per test; TOPS, bandwidth and the AI score of each '
+    @con.command('run', 'benchmark', 'quick benchmark: memory [--size-mb N] | disk --folder <folder> [--size-mb N] | ai [device...] '
+                 '[--backend <runtime[,runtime]>: measure with those only] [--seconds N per test] (TOPS, bandwidth and the AI score of each '
                  'chip and the machine; heavy: it warms every chip, so run it when the GPU is idle); --file <f.json> writes the result; '
-                 'always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **AI_FIELDS}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)))
+                 'always self-checked', columns=AI_COLUMNS, fields={**MEASURE_FIELDS, **{k: v for k, v in AI_FIELDS.items() if k not in MEASURE_FIELDS}}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)),
+                 names=BENCHMARKS)
     def _run(names, options, rest):
         if not names or names[0] not in BENCHMARKS:
             raise Error(f'unknown benchmark: {names[0]}' if names else 'missing benchmark name', f'available: {", ".join(BENCHMARKS)}')
@@ -160,10 +185,12 @@ def register(con, collect):
             raise Error(f'--{other[0].replace("_", "-")} does not apply to run benchmark {names[0]}',
                         f'run benchmark {names[0]} accepts: ' + ', '.join(f'--{o.replace("_", "-")}' for o in BENCHMARK_OPTIONS[names[0]]))
         if names[0] == 'ai': return _ai(names[1:], options)
+        if names[1:]:                                                  # only the AI benchmark measures chips: a device here is a mistake
+            raise Error(f'run benchmark {names[0]} takes no device: {names[1]}', 'to measure a chip: run benchmark ai <device>')
         size_mb = _size(options); target = _file(options)
         if names[0] == 'memory': r = benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
         else:
-            folder = options.get('folder'); folder = None if folder is True else folder
+            folder = options.get('folder'); folder = None if folder in (None, True, '') else _path(folder)   # _path(None) is '<cwd>/None'
             r = benchmarks.disk(folder, **({'size_mb': size_mb} if size_mb else {}))
         if target: _write_json(target, r)
         return r
@@ -179,19 +206,65 @@ def read_skill():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'agent_skill.md'), encoding='utf-8') as f: return f.read()
 
 
+def _path(v):
+    """a path given on the command line, as the program uses and saves it: ~ expanded (the tool shows the user folder as ~, and
+    the shell does not expand it inside quotes) and absolute (a saved relative path would only work from that folder)"""
+    return os.path.abspath(os.path.expanduser(str(v)))
+
+
 def _file(options):
-    """the --file path (None without the option); --file without a path is an error (it is not silently ignored)"""
+    """the --file path (None without the option), already tried (_writable); --file without a path is an error (it is not silently
+    ignored)"""
     target = options.get('file')
-    if target is True: raise Error('missing file after --file', 'use --file <file.json>')
+    if target is True or target == '': raise Error('missing file after --file', 'use --file <file.json>')
+    return _writable(_path(target)) if target else target
+
+
+def _cannot_write(target, e):
+    return Error(f'could not write {os.path.abspath(target)}: {e.strerror or e}', 'choose a writable path for --file')
+
+
+def _writable(target):
+    """tries the --file path before the work: a benchmark that could only write at the end lost the whole measure. Creates any
+    missing folder (as the writing does) and a scratch file beside the target, removed at once; the target is not created yet"""
+    folder = os.path.dirname(target)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        if os.path.isdir(target): raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR))
+        if os.path.exists(target) and not os.access(target, os.W_OK): raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        fd, scratch = tempfile.mkstemp(prefix='.hw-ai-probe-', dir=folder); os.close(fd); os.remove(scratch)
+    except OSError as e: raise _cannot_write(target, e) from None
     return target
 
 
-def _write_json(target, data):
-    """writes the JSON where asked, creating any missing folder (the same for every command with --file)"""
+def _measured_by(inv, ids, runtimes, ai):
+    """with --backend: each chip asked for by name is measured by one of those runtimes, and without names some chip of the machine
+    is; otherwise an error before measuring (the chip used to vanish from the result, with exit 0 and no reason)"""
+    chips = [d for d in inv.get('devices') or [] if d['type'] in ai.AI_TYPES and (not ids or d['id'] in ids)]
+    known = set(ai.plugin_meters())
+    own = lambda d: sorted({b['name'] for b in d.get('backends') or [] if b['name'] in known})
+    asked = ', '.join(runtimes)
+    if ids:
+        for d in chips:
+            if not set(own(d)) & set(runtimes):
+                raise Error(f"{d['id']} is not measured by {asked}",
+                            f"measure it with: --backend {','.join(own(d))}" if own(d) else 'no AI runtime of this library measures it')
+    elif not any(set(own(d)) & set(runtimes) for d in chips):
+        others = sorted({b for d in chips for b in own(d)})
+        raise Error(f'no device of this machine is measured by {asked}',
+                    f"the runtimes that measure them: {', '.join(others)}" if others else 'no AI runtime of this library measures them')
+
+
+def _write_file(target, text):
+    """writes the text where --file asked, creating any missing folder (the same for every command with --file)"""
     try:
         os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
-        with open(target, 'w', encoding='utf-8') as f: json.dump(data, f, ensure_ascii=False, indent=1, default=str)
-    except OSError as e: raise Error(f'could not write the file: {e.strerror or e}', 'choose a writable path for --file') from None
+        with open(target, 'w', encoding='utf-8', newline='\n') as f: f.write(text)
+    except OSError as e: raise _cannot_write(target, e) from None
+
+
+def _write_json(target, data):
+    _write_file(target, json.dumps(data, ensure_ascii=False, indent=1, default=str))
 
 
 def _backends(options, known):
@@ -208,9 +281,10 @@ def _backends(options, known):
 def _seconds(options, default):
     v = options.get('seconds')
     if v is None: return default
+    if v is True or v == '': raise Error('missing value for --seconds', 'use a positive number of seconds per test, e.g. --seconds 2')
     try: s = float(v)
     except (TypeError, ValueError): s = 0
-    if v is True or s <= 0: raise Error(f'invalid --seconds: {v}', 'use a positive number of seconds per test, e.g. --seconds 2')
+    if s <= 0: raise Error(f'invalid --seconds: {v}', 'use a positive number of seconds per test, e.g. --seconds 2')
     return s
 
 
@@ -218,7 +292,11 @@ def _seconds(options, default):
 RUN_FIELDS = {'run': 'the run name or id', 'status': 'ok, error, running, stalled or lost (in logs run, only the end event has it: ok)', 'task': 'what kind of job', 'device': 'where it ran',
                    'started_at': 'start time (ISO 8601 UTC)', 'elapsed_s': 'seconds so far, or in total (in logs run: since the start, at that event)', 'expected_s': 'seconds it was expected to take',
                    'error_class': 'out_of_memory, timeout, device_lost, device_error, missing_file, interrupted, nonzero_exit or unknown',
-                   'problem': 'why it is stalled or lost, or the end of the error message'}
+                   'problem': 'why it is stalled or lost, or the end of the error message',
+                   'peak_temperatures': 'the hottest reading of each device during the run, [{device, temperature_c}]; only when the '
+                                        'program that runs it gave the sentinel its sensors (e.g. sensors=lambda: '
+                                        'usage.temperatures(inventory=inv))',
+                   'temperature_c': 'the temperature of one device, in degrees Celsius'}
 HEALTH_FIELDS = {'log': 'the log read', 'run_count': 'runs in the log', 'ok_count': 'finished well', 'error_count': 'finished with an error',
                 'running_count': 'running and alive', 'stalled_count': 'no heartbeat for too long, or far beyond the expected time', 'lost_count': 'its process is gone without an end event',
                 'healthy': 'true when nothing is stalled or failed', 'problems': 'the stalled and failed runs, each with the fields below',
@@ -228,19 +306,22 @@ EVENT_FIELDS = {'event_at': 'time of the event (ISO 8601 UTC)', 'run': 'the run'
                  'status': 'end event only: ok (the run finished without error)',
                  'pid': 'start and process events: the process id being watched',
                  'pid_started_at': 'start and process events: when that process started (ISO 8601 UTC), so a reused pid is not mistaken for it',
-                 'heartbeat_max_s': 'start event: seconds without a heartbeat before the run counts as stalled'}
+                 'heartbeat_max_s': 'start event: seconds without a heartbeat before the run counts as stalled',
+                 'temperatures': 'start, end, error and some heartbeats (at most one reading every sensors_every_s): the temperature of '
+                                 'each device with a sensor, [{device, temperature_c}]; only when the run was given sensors',
+                 'temperature_c': RUN_FIELDS['temperature_c']}
 
 
 def _log(options, must_exist=True):
     """the --log path; it must exist unless the command waits for it (logs run --follow)"""
     v = options.get('log')
     if not v or v is True: raise Error('missing --log', 'point to the JSONL log of the runs: --log <file.jsonl> (the program that uses the library knows where its own is)')
-    if must_exist and not os.path.isfile(str(v)):
+    if must_exist and not os.path.isfile(_path(v)):
         raise Error(f'log not found: {v}', 'check the path given to --log: the log is the file the runs write (sentinel.Run or watch_process)')
-    return str(v)
+    return _path(v)
 
 
-def register_usage(con):
+def register_usage(con, collect=None):
     """the usage now (RAM, each GPU and NPU) — hw_ai_probe.usage"""
     @con.command('get', 'usage', 'what is in use now: system memory, the CPU, and each GPU and NPU (busiest engine %, memory in use, '
                  'temperature, clock)',
@@ -254,11 +335,18 @@ def register_usage(con):
                          'pcie_generation': 'PCIe generation of the link now (drops when idle to save power; if it stays low '
                                             'under load, the card sits in a slower slot or riser)',
                          'pcie_lane_count': 'PCIe lanes of the link now',
-                         'clock_mhz': 'clock now in MHz (cpu: frequency × % performance on Windows, cpufreq average on Linux; gpu: its plugin); '
+                         'clock_mhz': 'clock now in MHz (cpu: frequency × % performance on Windows, cpufreq average on Linux; gpu: its plugin, or on Linux the clock the kernel shows in sysfs, 0 while the GPU sleeps); '
                                       'null when unknown'}, options=())
     def _usage(names, options, rest):
         from hw_ai_probe import usage
-        return [x for x in usage.read(warn=_warn) if not names or x['device'] in names]   # a source that fails warns on stderr
+        rows = usage.read(warn=_warn)                                                     # a source that fails warns on stderr
+        unread = [n for n in names if n not in {x['device'] for x in rows}]
+        if unread:          # not read is not absent: only an id the inventory lacks is unknown (memory and cpu.0 always have a row)
+            known = {d['id'] for d in (collect() if collect else {}).get('devices') or []}
+            unknown = [n for n in unread if n not in known]
+            if unknown: raise Error(f'unknown device: {unknown[0]}', f'list the ids with: {con.name} get devices')
+            for n in unread: _warn({'source': 'usage', 'problem': f'no usage reading for {n}', 'hint': 'its usage source failed or is not supported here'})
+        return [x for x in rows if not names or x['device'] in names]
 
 
 CONFIG_FIELDS = {'file': 'the configuration file', 'backend_python': 'backend → the Python that has its module',
@@ -283,10 +371,7 @@ def register_config(con):
         front = dict(re.findall(r'^(name|description):\s*(.+)$', content.split('---')[1], re.M)) if content.startswith('---') else {}
         head = {'name': front.get('name'), 'description': front.get('description')}
         if target is None: return {**head, 'content': content}
-        try:
-            os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
-            with open(target, 'w', encoding='utf-8', newline='\n') as f: f.write(content)
-        except OSError as e: raise Error(f'could not write the file: {e.strerror or e}', 'choose a writable path for --file') from None
+        _write_file(target, content)
         return {'file': common.sanitize(os.path.abspath(target)), **head}
 
     @con.command('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', fields=CONFIG_FIELDS, options=())
@@ -297,6 +382,7 @@ def register_config(con):
         with_module = ', '.join(sorted(modules))
         if len(names) != 2: raise Error('missing backend or python', f'usage: {con.name} set backend-python <backend> <python>  (backends: {with_module})')
         if names[0] not in modules: raise Error(f'unknown backend: {names[0]}', f'use one of: {with_module}')
+        names = [names[0], _path(names[1])]
         if not os.path.isfile(names[1]): raise Error(f'python not found: {names[1]}', 'give the full path of python(.exe) inside the environment')
         if not common.python_has_module(names[1], modules[names[0]]):
             raise Error(f'{modules[names[0]]} is not installed in that python', getattr(plugins[names[0]], 'MEASURE_HINT', None) or
@@ -308,6 +394,7 @@ def register_config(con):
                  '[--add: keep the ones already there]', fields=CONFIG_FIELDS, options=('add',))
     def _python_search(names, options, rest):
         if not names: raise Error('missing folder', f'usage: {con.name} set python-search <folder> [folder...]')
+        names = [_path(n) for n in names]
         missing = [n for n in names if not os.path.isdir(n)]
         if missing: raise Error(f'folder not found: {missing[0]}', 'give folders that hold Python environments (each with Scripts/python.exe or bin/python)')
         d = common.read_config()                              # --add: adds to the ones already there, without repeating
@@ -321,7 +408,9 @@ def register_sentinel(con):
     @con.command('get', 'runs', 'the runs in a log and the state of each one: --log <file.jsonl>', aliases=('run',),
                  columns=('run', 'status', 'task', 'device', 'elapsed_s', 'problem'), fields=RUN_FIELDS, options=('log',))
     def _runs(names, options, rest):
-        return common.sanitize([r for r in sentinel.health(_log(options)) if not names or r['run'] in names])
+        rs = sentinel.health(_log(options)); missing = [n for n in names if n not in {r['run'] for r in rs}]
+        if missing: raise Error(f'unknown run: {missing[0]}', f'list the runs with: {con.name} get runs --log <file.jsonl>')
+        return common.sanitize([r for r in rs if not names or r['run'] in names])
 
     @con.command('get', 'health', 'health check of the runs in a log (stalled and failed ones): --log <file.jsonl>', fields=HEALTH_FIELDS, options=('log',))
     def _health(names, options, rest):
@@ -342,5 +431,8 @@ def register_sentinel(con):
                 for e in evs[seen:]: print(json.dumps(common.sanitize(e), ensure_ascii=False), flush=True)   # without the user folder here too
                 seen = len(evs)
                 if evs and evs[-1].get('event') in ('end', 'error'): return None
+                now = sentinel.state(evs) if evs else {}                                  # this run only, from the events just read
+                if now.get('status') == 'lost':
+                    raise Error(f'run lost: {now["problem"]}', f'no process of the run is alive to write an end; see: {con.name} get runs --log <file.jsonl>')
                 time.sleep(1); evs = sentinel.events(path, names[0])
         return common.sanitize(evs)

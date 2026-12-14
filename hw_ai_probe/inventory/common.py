@@ -186,6 +186,11 @@ def _default_classes():
     return windows.cores_by_efficiency()
 
 
+def largest_cache_mb():
+    """the largest CPU cache of this machine in MB (the L3 on most), or None when the system does not say"""
+    return _default_cache()
+
+
 def _default_cache():
     """the largest processor cache of this machine, in MB (Windows: GetLogicalProcessorInformation; Linux: /sys), or None"""
     try:

@@ -60,6 +60,29 @@ def test_get_usage_in_the_console(capsys, monkeypatch):
     assert code == 0 and json.loads(out)[0]['device'] == 'memory'
 
 
+def test_get_usage_of_a_device_that_does_not_exist_is_an_error(capsys, monkeypatch):
+    """get usage gpu.9 answered '(nothing)' with exit 0, while get device gpu.9 and get capability gpu.9 say 'unknown device'.
+    The same error here; a device that exists still filters"""
+    from hw_ai_probe import __main__ as main
+    monkeypatch.setattr(usage, 'read', lambda **kw: [{'device': 'memory', 'name': 'system memory'}, {'device': 'gpu.0', 'name': 'g'}])
+    inv = lambda: {'devices': [{'id': 'gpu.0'}, {'id': 'npu.0'}]}
+    code = main.console(collect=inv).run(['get', 'usage', 'gpu.0', '-o', 'json'])
+    assert code == 0 and [x['device'] for x in json.loads(capsys.readouterr().out)] == ['gpu.0']
+    code = main.console(collect=inv).run(['get', 'usage', 'gpu.0', 'gpu.9', '-o', 'json'])
+    e = json.loads(capsys.readouterr().out)
+    assert code == 2 and e['error'] == 'unknown device: gpu.9' and 'get devices' in e['hint']
+
+
+def test_get_usage_of_a_device_with_no_reading_is_not_called_unknown(capsys, monkeypatch):
+    """a device in the inventory whose usage source failed (DXGI or the NPU counters in a sandbox) is not 'unknown': it exists, its
+    reading is what is missing. No row, exit 0, and a warning on stderr that says so"""
+    from hw_ai_probe import __main__ as main
+    monkeypatch.setattr(usage, 'read', lambda **kw: [{'device': 'memory', 'name': 'system memory'}])
+    code = main.console(collect=lambda: {'devices': [{'id': 'npu.0'}]}).run(['get', 'usage', 'npu.0', '-o', 'json'])
+    o = capsys.readouterr()
+    assert code == 0 and json.loads(o.out) == [] and 'no usage reading for npu.0' in o.err
+
+
 # ---------------- off Windows, the GPU through the plugins (the goal is to answer everything in a vendor-agnostic way) ----------------
 def test_off_windows_each_gpu_and_npu_of_the_inventory_with_the_plugin_usage(monkeypatch):
     from hw_ai_probe.inventory import common
@@ -191,3 +214,68 @@ def test_without_counters_get_usage_warns(monkeypatch, capsys):
     main.console().run(['get', 'usage', '-o', 'json'])
     o = capsys.readouterr()
     assert 'warning: pdh: no data' in o.err and o.out.strip() == '[]'
+
+
+def test_off_windows_a_gpu_no_plugin_reads_gets_the_clock_the_kernel_shows():
+    """an integrated GPU with no usage plugin came out all null, though the kernel shows its clock now to every user (sysfs of the
+    PCI device: the card's act_freq, a GT's act_freq or the DPM level marked '*'). A plugin's clock still wins"""
+    from hw_ai_probe.inventory import common
+    def gpu(name, slot, backends=()):
+        d = common.new_device('gpu', name=name); d['raw'] = {'pci_slot': slot}; d['backends'] = list(backends); return d
+    inv = {'devices': [gpu('a', '0000:00:02.0'), gpu('b', '0000:03:00.0'), gpu('c', '0000:04:00.0'),
+                       gpu('d', '0000:01:00.0', [{'name': 'fake', 'index': 0}]), gpu('e', '0000:05:00.0'), gpu('f', '0000:06:00.0'),
+                       gpu('g', '0000:07:00.0')]}
+    common.assign_ids(inv['devices'])
+    pci = 'sys/bus/pci/devices/'
+    files = {pci + '0000:00:02.0/drm/card17/gt_act_freq_mhz': '300\n',
+             pci + '0000:03:00.0/pp_dpm_sclk': '0: 500Mhz\n1: 1800Mhz *\n2: 2400Mhz\n',
+             pci + '0000:04:00.0/tile0/gt0/freq0/act_freq': '1250\n',
+             pci + '0000:01:00.0/drm/card0/gt_act_freq_mhz': '999\n',
+             pci + '0000:06:00.0/power/runtime_status': 'suspended\n', pci + '0000:06:00.0/pp_dpm_sclk': '0: 300Mhz *\n',
+             pci + '0000:07:00.0/drm/card2/gt_act_freq_mhz': '0\n'}
+    folders = {pci + '0000:00:02.0/drm': ['card17', 'renderD128'], pci + '0000:01:00.0/drm': ['card0'], pci + '0000:07:00.0/drm': ['card2']}
+    rows = usage._by_plugins(inv, [{'backend': 'fake', 'index': 0, 'clock_mhz': 135}], read_sys=files.get,
+                             list_sys=lambda rel: folders.get(rel, []))
+    # f is in runtime suspend: reading its clock could wake it, so it stays unknown; g sleeps (the kernel says 0 MHz)
+    assert {r['name']: r['clock_mhz'] for r in rows} == {'a': 300, 'b': 1800, 'c': 1250, 'd': 135, 'e': None, 'f': None, 'g': 0}
+
+
+def test_the_temperatures_now_are_the_devices_that_have_a_sensor():
+    """the temperature of each device that has a sensor, for whoever samples it while a job runs (the AI benchmark, the run
+    sentinel): the rows without a reading and the RAM are left out; the inventory is passed on, not collected again (usage.read
+    takes it as a function that returns it: given as a dict it broke, and the AI benchmark came out with no temperature at all)"""
+    seen = {}
+    def read(inventory=None):                                    # as usage.read: the inventory is a function that returns it
+        seen['inventory'] = inventory()
+        return [{'device': 'memory', 'temperature_c': None}, {'device': 'cpu.0', 'temperature_c': 61.0},
+                {'device': 'gpu.0', 'temperature_c': 47}, {'device': 'gpu.1', 'temperature_c': None}]
+    assert usage.temperatures(inventory={'devices': []}, read_fn=read) == [{'device': 'cpu.0', 'temperature_c': 61.0},
+                                                                            {'device': 'gpu.0', 'temperature_c': 47}]
+    assert seen['inventory'] == {'devices': []}
+    assert usage.temperatures(read_fn=lambda inventory=None: (_ for _ in ()).throw(OSError('no sensor'))) == []   # a failure: no reading
+
+
+def test_on_linux_the_temperatures_read_only_the_sensors_and_do_not_wake_a_sleeping_gpu():
+    """the temperatures went through the whole usage reading every 2 s (the /proc/stat window, the clocks, the PCIe link) and called the
+    card's tool even while that card was in runtime suspend, waking it up and heating the shared cooler during a CPU measure: on Linux
+    only the CPU sensor and the cards' plugins are read, and a plugin is read only when one of its cards is awake"""
+    cpu = {'id': 'cpu.0', 'type': 'cpu', 'name': 'cpu', 'backends': []}
+    gpu = {'id': 'gpu.0', 'type': 'gpu', 'name': 'card', 'backends': [{'name': 'cuda', 'index': 0}], 'raw': {'pci_slot': '0000:01:00.0'}}
+    inv = {'devices': [cpu, gpu]}; asked = []
+    def readings(only=None):
+        asked.append(only('cuda'))
+        return [{'backend': 'cuda', 'index': 0, 'temperature_c': 52}] if only('cuda') else []
+    def sysfs(status): return lambda rel: status if rel.endswith('power/runtime_status') else None
+    awake = usage.temperatures(inventory=inv, system='Linux', cpu_temperature=lambda: 61.0, readings=readings, read_sys=sysfs('active'))
+    assert awake == [{'device': 'cpu.0', 'temperature_c': 61.0}, {'device': 'gpu.0', 'temperature_c': 52}]
+    asleep = usage.temperatures(inventory=inv, system='Linux', cpu_temperature=lambda: 61.0, readings=readings, read_sys=sysfs('suspended'))
+    assert asleep == [{'device': 'cpu.0', 'temperature_c': 61.0}] and asked == [True, False]
+
+
+def test_the_cpu_temperature_is_the_hottest_cpu_sensor(tmp_path):
+    def sensor(n, name, temps):
+        d = tmp_path / 'sys' / 'class' / 'hwmon' / f'hwmon{n}'; d.mkdir(parents=True); (d / 'name').write_text(name + '\n')
+        for i, t in enumerate(temps, 1): (d / f'temp{i}_input').write_text(f'{t}\n')
+    sensor(0, 'acpitz', [99000]); sensor(1, 'coretemp', [48000, 55000, 53000])
+    assert usage.linux_cpu_temperature(str(tmp_path)) == 55.0
+    assert usage.linux_cpu_temperature(str(tmp_path / 'none')) is None
