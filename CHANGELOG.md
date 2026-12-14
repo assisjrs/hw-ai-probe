@@ -12,6 +12,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **TOPS do CUDA em uma casa decimal:** o script do CUDA arredondava os TOPS em uma casa e o do OpenVINO em duas; um teste de
+  atenção de 0,03 TOPS saía como 0.0 TOPS, conferido. Os dois arredondam com a mesma constante (duas casas), e um teste de guarda
+  confere que ela é igual em todos os scripts de medida.
 - **Dica de runtime com `--backend`:** sem runtime que medisse o chip, `run benchmark ai gpu.0 --backend cuda` mandava também instalar
   e configurar o OpenVINO, que já estava configurado e tinha ficado de fora pela opção. A dica cita só os runtimes pedidos.
 - **Chip sem int8 nativo saía reprovado sem motivo:** uma GPU com int8 emulado ou indisponível saía `checked: false` com `problem:

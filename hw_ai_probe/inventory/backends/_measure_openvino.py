@@ -25,6 +25,7 @@ INT4_BLOCKS = 16               # the int4 weights and their NumPy reference are 
 # the bandwidth: several sizes the library picks above twice the cache, and the best counts (on the integrated GPU, the runtime
 # switches path with giant weights and the 'bandwidth' drops because of software — in one measurement, 128 MB → 45 GB/s and
 # 512 MB → 7 GB/s —, so a single size will not do)
+TOPS_DECIMALS = 2            # the same in every measuring script: a slow test (0.03 TOPS) is not shown as 0.0
 ACTIVATION_LIMIT = 5.0
 TOLERANCE = {'fp16': 0.02, 'int8': 0.05, 'bandwidth': 0.02}
 F32_OUTPUT = {'INFERENCE_PRECISION_HINT': 'f32'}
@@ -198,7 +199,7 @@ def _compute(core, dev, rng, seconds, out):
                 if prec == 'fp16' and 'compile_s' not in out:
                     out['compile_s'] = round(tc, 2); out['startup_s'] = round(time.perf_counter() - T0, 2)
                     out['precision'] = test['runs_as'] or _precision(cm)       # the execution one; without it, the requested one
-                tops = round(ops * _throughput(cm, {0: X}, seconds) / 1e12, 2); del cm
+                tops = round(ops * _throughput(cm, {0: X}, seconds) / 1e12, TOPS_DECIMALS); del cm
                 try: latency = _latency_ms(core, _model(A, W, compute, axes, int8), dev, extra, {0: X})
                 except Exception: latency = None                                # noqa: BLE001 — without latency mode: the throughput counts all the same
                 note_suffix = '' if test['runs_as'] else ' (execution precision not reported by the runtime)'

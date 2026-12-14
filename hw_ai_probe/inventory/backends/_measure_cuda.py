@@ -18,6 +18,7 @@ FORMATS = (('matmul 4096', ('mm', 4096, 4096, 4096)), ('matmul 512x8192 (LLM pre
             ('attention 32 heads x 512 x 128 batch 8 (transformer)', ('attn', 32, 512, 128, 8)))
 TRANSFER_MB = 512
 RELEASE_SLACK_MB = 64      # the memory goes back to the level it had before, within this slack
+TOPS_DECIMALS = 2            # the same in every measuring script: a slow test (0.03 TOPS) is not shown as 0.0
 SAMPLES = 24                 # checked rows spread from start to end, not just the first ones
 
 
@@ -77,7 +78,7 @@ def _test(name, prec, out, best, notes, create, compute, ops, check, seconds, co
         t['error_pct'] = round(error * 100, 3) if error is not None and math.isfinite(error) else None   # a failure is not an error of 0
         if not ok: notes.append(f'{prec} {name}: {text}'); return
         if prec == 'fp16' and 'startup_s' not in out: out['startup_s'] = round(time.perf_counter() - T0, 2)
-        tops = round(ops * _throughput(lambda: compute(*data), seconds) / 1e12, 1)
+        tops = round(ops * _throughput(lambda: compute(*data), seconds) / 1e12, TOPS_DECIMALS)
         t.update(throughput_tops=tops, latency_ms=_latency_ms(lambda: compute(*data)), checked=True); notes.append(f'{prec} {name}: {tops} TOPS, {text}')
         if counts_for_chip and (best[prec] is None or tops > best[prec][0]): best[prec] = (tops, name)
     except Exception as e:                                                  # noqa: BLE001 — out of memory or torch without the operation
