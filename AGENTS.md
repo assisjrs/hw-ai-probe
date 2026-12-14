@@ -50,7 +50,7 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   device matrix and the calibration of chip order live in the scheduler. Do not add task names, model names or model weights here.
   What it does measure for AI is synthetic and model-free: the declared and measured TOPS (matrix multiplication in int8 and
   fp16), the memory bandwidth (matrix × vector) and the AI score of each chip and of the machine (`hw_ai_probe/ai.py`; each
-  runtime's measurement lives in its plugin, `_medir_<backend>.py`, run in that runtime's Python with `-I`).
+  runtime's measurement lives in its plugin, `_measure_<backend>.py`, run in that runtime's Python with `-I`).
 - **Vendor-agnostic.** No brand words ("rtx", "arc", "nvidia" as a role…) in the core logic. Devices are `type.number`
   (`cpu.0`, `gpu.0`, `npu.0`); among GPUs, `gpu.0` has the most dedicated memory. A device the library does not recognise is
   never dropped: it is listed with `identified: false` and the raw system data. Identity comes from the operating system;
@@ -132,8 +132,8 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
   `[-- command...]` only when some command takes one. No hw-ai-probe command takes one today.
 - **Always present:** `api-resources` (every verb and resource, `-o json` for an AI), `explain <resource>` (what each field
   means), `completion powershell|bash` (Tab completion), `version` and `help`.
-- **A command is a function** `f(names, options, rest)` registered with `@console.comando(verb, resource, help, apelidos=(...),
-  colunas=(...), campos={...})`. It returns DATA, never prints: a list of dicts becomes a table (upper-case headers, empty
+- **A command is a function** `f(names, options, rest)` registered with `@console.command(verb, resource, help_text, aliases=(...),
+  columns=(...), fields={...})`. It returns DATA, never prints: a list of dicts becomes a table (upper-case headers, empty
   values as `-`), a dict becomes `key: value` lines, text stays text, `None` prints nothing.
   - `aliases`: aliases of the resource (e.g. the singular form);
   - `columns`: the columns of the default table (`-o wide` and `-o json` show all fields);
