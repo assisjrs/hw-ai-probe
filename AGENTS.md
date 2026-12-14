@@ -109,7 +109,7 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
 - **Language.** The code is in English: module, function, class and variable names, comments, docstrings, and everything a
   user or a machine sees (commands, help, errors, hints, JSON keys and values, package metadata). The documents for people stay
   in Portuguese for now: README.md (the English version comes once the library is stable), the ADRs, CHANGELOG.md and the
-  commit messages.
+  commit messages. The one exception is `docs/reference-machines.md`, written in English.
 - **Console style:** see "Command style" below; new commands follow it exactly.
 - **Three attempts.** When a fix does not work, try at most three times; then choose the best working option, move on and
   report what was left.
@@ -162,6 +162,11 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
 - Temporary files go to a scratch folder outside the repository and outside the user's home.
 - Tools that look for their own instruction file (`CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`) find a short
   pointer to this file; the rules live only here.
+- **Reference machines** (`docs/reference-machines.md`, in English): the machines where every command was run by hand and
+  compared with what the documentation promises, with the hardware, the versions, expected vs found, the measured numbers and
+  the problems found (fixed or open). Validate a new machine with the steps listed there and add its section; after a change that
+  affects a machine already listed, run its commands again and update its section. Hardware models, versions and measured numbers
+  only: no user, computer or home-folder names, serial numbers or real paths.
 
 ## Privacy and safety
 - **No personal data in the repository or in the output.** No person, user or computer names, e-mails or home paths in files;
