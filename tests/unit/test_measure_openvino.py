@@ -106,7 +106,8 @@ def test_the_int4_test_needs_little_more_ram_than_its_weights(mod, monkeypatch):
     np = pytest.importorskip('numpy')
     core, _ = _fake_runtime(monkeypatch, mod, lambda v: np.zeros((1, 128), dtype=np.float32))
     mb = 1                                                                 # 1 MB of int4 weights: 128 x 16384
-    peak = _peak_mb(lambda: mod._int4(core, 'CPU', np.random.default_rng(0), 0.01, {'tests': [], 'check': []}, mb))
+    rng = np.random.default_rng(0)           # before measuring: its first use imports numpy.random (~4 MB), which is not the test's
+    peak = _peak_mb(lambda: mod._int4(core, 'CPU', rng, 0.01, {'tests': [], 'check': []}, mb))
     assert peak <= 3 * mb, f'{peak:.1f} MB of RAM for {mb} MB of int4 weights'
 
 
