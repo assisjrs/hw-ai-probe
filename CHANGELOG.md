@@ -182,6 +182,11 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   das opções que aquele benchmark aceita, em vez de ser ignorada em silêncio.
 - **`explain backend-python` e `explain python-search` descrevem os campos:** os dois `set` devolvem a configuração
   (`file`, `backend_python`, `python_search`), mas o `explain` deles saía sem nenhum campo.
+- **TOPS declarados de placas Turing sem Tensor Cores:** a capacidade 7.5 também é a dos chips Turing sem Tensor Cores (TU116 e
+  TU117: GeForce GTX 16xx, MX450, MX550, T400 a T2000), que eram declarados pela taxa dos Tensor Cores. A GeForce MX450 saía com
+  45,16 TOPS int8 e 22,58 fp16, cerca de quatro vezes o que o chip faz (mediu 2,73 e 0,46). Com menos de 30 SMs, uma placa 7.5 conta
+  a taxa dos núcleos: fp16 ao dobro do fp32 e int8 pelo produto escalar de 4 vias (11,29 e 5,64 TOPS na MX450), e o
+  `declared_source` diz `without tensor cores`.
 
 ### Testado neste hardware
 VM Linux x86-64 de nuvem: Xeon Family 6 Model 173 (4 vCPUs, AMX int8/bf16, AVX-512 com FP16, VNNI), 504 MB de L3 do

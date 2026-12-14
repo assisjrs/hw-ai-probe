@@ -110,6 +110,12 @@ def usage_data():
 RATE_PER_SM = {(3, 0): (None, 384), (3, 2): (None, 384), (3, 5): (None, 384), (3, 7): (None, 384), (5, 0): (None, 256), (5, 2): (None, 256), (5, 3): (None, 512), (6, 0): (None, 256), (6, 1): (1024, 4), (7, 0): (512, 1024), (7, 2): (512, 1024), (7, 5): (2048, 1024),
                (8, 0): (4096, 2048), (8, 6): (2048, 1024), (8, 7): (2048, 1024), (8, 9): (2048, 1024), (9, 0): (8192, 4096),
                (10, 0): (16384, 8192), (12, 0): (2048, 1024)}
+# 7.5 is also Turing without tensor cores (TU116, TU117: GeForce GTX 16xx, MX450, MX550, T400 to T2000), at most 24 SMs; every Turing
+# with them (TU102, TU104, TU106: RTX 20xx, T4, Quadro RTX) has 30 or more. Without them: the 64 cores per SM, fp16 at twice fp32
+# and int8 by the 4-way dot product
+TURING = (7, 5)
+TURING_TENSOR_CORE_MIN_SM = 30
+RATE_WITHOUT_TENSOR_CORES = (512, 256)
 ATTRIBUTES = {'sm': 16, 'clock_khz': 13, 'memory_khz': 36, 'bus_bits': 37, 'cc_major': 75, 'cc_minor': 76,
               'pci_domain': 50, 'pci_bus': 33, 'pci_device': 34}
 MEASURE_TIME_S = 600
@@ -148,14 +154,17 @@ def capability(ctx, attributes=None):
     from hw_ai_probe.ai import TOPS_DECIMALS
     out = []
     for i, a in enumerate(_by_pci((attributes or _driver_attributes)() or {})):
-        cc = (a.get(ATTRIBUTES['cc_major']), a.get(ATTRIBUTES['cc_minor'])); rate = RATE_PER_SM.get(cc)
-        cycles = (a.get(ATTRIBUTES['sm']) or 0) * (a.get(ATTRIBUTES['clock_khz']) or 0) * 1e3 / 1e12
+        cc = (a.get(ATTRIBUTES['cc_major']), a.get(ATTRIBUTES['cc_minor'])); sm = a.get(ATTRIBUTES['sm']) or 0
+        without_tensor_cores = cc == TURING and 0 < sm < TURING_TENSOR_CORE_MIN_SM
+        rate = RATE_WITHOUT_TENSOR_CORES if without_tensor_cores else RATE_PER_SM.get(cc)
+        cycles = sm * (a.get(ATTRIBUTES['clock_khz']) or 0) * 1e3 / 1e12
         mem, bus = a.get(ATTRIBUTES['memory_khz']), a.get(ATTRIBUTES['bus_bits'])
         out.append({'backend': NAME, 'index': i,
                     'declared_int8_tops': round(cycles * rate[0], TOPS_DECIMALS) if rate and rate[0] and cycles else None,
                     'declared_fp16_tops': round(cycles * rate[1], TOPS_DECIMALS) if rate and cycles else None,
                     'declared_memory_bandwidth_gb_s': round(2 * mem * 1e3 * bus / 8 / 1e9, 1) if mem and bus else None,
-                    'declared_source': f'driver: SM count × clock × the per-SM dense rate of compute capability {cc[0]}.{cc[1]}'})
+                    'declared_source': f'driver: SM count × clock × the per-SM dense rate of compute capability {cc[0]}.{cc[1]}'
+                                       + (' without tensor cores' if without_tensor_cores else '')})
     return out
 
 

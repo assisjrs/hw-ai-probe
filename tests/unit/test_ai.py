@@ -56,6 +56,20 @@ def test_a_kepler_card_counts_its_fp32_rate_for_fp16():
     assert r['declared_memory_bandwidth_gb_s'] == pytest.approx(14.4)
 
 
+def test_a_turing_card_without_tensor_cores_counts_its_core_rate():
+    """compute capability 7.5 is also the Turing chips without tensor cores (TU116, TU117: GeForce GTX 16xx, MX450, MX550, T400 to
+    T2000). The GeForce MX450 (driver attributes read on the card: 14 SMs at 1575 MHz, 3501 MHz × 64-bit) was declared at the
+    tensor-core rate, 45.16 int8 and 22.58 fp16 TOPS, about four times what it can do. Without tensor cores the rate is the cores':
+    64 per SM, fp16 at twice fp32 (256 per cycle) and int8 by the 4-way dot product (512). A Turing card with tensor cores keeps them"""
+    from hw_ai_probe.inventory.backends import cuda
+    mx450 = cuda.capability(None, attributes=lambda: {0: {16: 14, 13: 1575000, 36: 3501000, 37: 64, 75: 7, 76: 5}})[0]
+    assert mx450['declared_fp16_tops'] == pytest.approx(14 * 1.575e9 * 256 / 1e12, abs=0.01)          # 5.64
+    assert mx450['declared_int8_tops'] == pytest.approx(14 * 1.575e9 * 512 / 1e12, abs=0.01)          # 11.29
+    assert mx450['declared_memory_bandwidth_gb_s'] == pytest.approx(56.0) and 'without tensor cores' in mx450['declared_source']
+    rtx2060 = cuda.capability(None, attributes=lambda: {0: {16: 30, 13: 1680000, 36: 7001000, 37: 192, 75: 7, 76: 5}})[0]
+    assert rtx2060['declared_fp16_tops'] == pytest.approx(30 * 1.68e9 * 1024 / 1e12, abs=0.01) and 'tensor' not in rtx2060['declared_source']
+
+
 def test_an_nvidia_card_of_unknown_architecture_has_no_tops_but_has_bandwidth():
     from hw_ai_probe.inventory.backends import cuda
     r = cuda.capability(None, attributes=lambda: {0: {16: 100, 13: 2000000, 36: 10000000, 37: 256, 75: 15, 76: 0}})[0]
