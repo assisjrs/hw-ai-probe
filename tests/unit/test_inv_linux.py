@@ -101,17 +101,18 @@ def test_without_the_sysfs_links_no_gpu_is_called_integrated(tmp_path):
 
 
 def test_the_ctx_resolves_a_sysfs_link_inside_its_root(tmp_path):
-    """the real path of a link, relative to the root, with '/' (what the topology rule reads); outside the root or missing: None"""
-    target = tmp_path / 'sys' / 'devices' / 'pci0000:00' / '0000:00:02.0'; target.mkdir(parents=True)
+    """the real path of a link, relative to the root, with '/' (what the topology rule reads); outside the root or missing: None.
+    The folder names have no ':' (the sysfs ones do): Windows refuses it in a name, and resolve does not depend on the name"""
+    target = tmp_path / 'sys' / 'devices' / 'root-bus' / 'gpu'; target.mkdir(parents=True)
     c = common.Ctx(system='Linux', root=str(tmp_path), run_cmd=lambda c, timeout=60: None, find=lambda n: None)
-    assert c.resolve('sys/devices/pci0000:00/0000:00:02.0') == 'sys/devices/pci0000:00/0000:00:02.0'
+    assert c.resolve('sys/devices/root-bus/gpu') == 'sys/devices/root-bus/gpu'
     assert c.resolve('sys/class/drm/card9/device') is None
     (tmp_path.parent / 'outside').mkdir(exist_ok=True)
     assert c.resolve('../outside') is None                                     # it exists, but leaves the root
     link = tmp_path / 'sys' / 'class' / 'drm' / 'card0'; link.mkdir(parents=True)
     try: os.symlink(str(target), str(link / 'device'))
     except (OSError, NotImplementedError): return                             # Windows without the right to create links
-    assert c.resolve('sys/class/drm/card0/device') == 'sys/devices/pci0000:00/0000:00:02.0'
+    assert c.resolve('sys/class/drm/card0/device') == 'sys/devices/root-bus/gpu'
 
 
 def test_without_lspci_gpu_keeps_pci_ids(tmp_path):
