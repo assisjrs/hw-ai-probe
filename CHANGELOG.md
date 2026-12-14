@@ -7,7 +7,7 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 ## [Não lançado]
 
 ### Adicionado
-- **Condições da medida (contrato versão 2, ADR-0017):** o `run benchmark ai` passa a trazer o perfil de energia (`power_profile`:
+- **Condições da medida (contrato versão 2, ADR-0018):** o `run benchmark ai` passa a trazer o perfil de energia (`power_profile`:
   no Windows o plano ativo, no Linux o perfil do firmware, a preferência de energia da CPU ou o governor; `power_profile_source` diz
   de onde veio) e, por chip, a maior temperatura enquanto ele era medido (`peak_temperature_c` do próprio chip e
   `peak_cpu_temperature_c` da CPU). A sentinela aceita `sensors` (por exemplo `usage.temperatures`): grava as temperaturas nos eventos
@@ -19,10 +19,10 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Alterado
-- **Windows e Linux com o mesmo suporte (ADR-0018, substitui o ADR-0011):** nenhum dos dois é mais o sistema principal.
+- **Windows e Linux com o mesmo suporte (ADR-0019, substitui o ADR-0011):** nenhum dos dois é mais o sistema principal.
 
 ### Corrigido
-- **Chip lento não trava mais a medida (ADR-0019):** a GeForce 930M pelo OpenVINO leva 40 s por inferência, e a medida passava de uma
+- **Chip lento não trava mais a medida (ADR-0020):** a GeForce 930M pelo OpenVINO leva 40 s por inferência, e a medida passava de uma
   hora até o plugin matá-la sem resposta. Um teste cuja execução de conferência já passa do tempo do teste é medido por ela, e o
   script tem um prazo: o que não couber fica de fora com nota, e a resposta vem com o que foi medido.
 - **TOPS de um teste muito lento não aparecem mais como 0.0:** abaixo de 0,1, o valor guarda dois algarismos significativos (a matmul
@@ -38,12 +38,12 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - **Chip sem int8 nativo saía reprovado sem motivo:** uma GPU com int8 emulado ou indisponível saía `checked: false` com `problem:
   null`, e a máquina inteira também, embora cada número mostrado tivesse conferido. A precisão que o chip não roda nativamente fica
   de fora, o `check` diz qual e com que runtime, e a linha continua conferida; um int8 que rodou e errou continua reprovando
-  (ADR-0016).
+  (ADR-0017).
 - **Revisão dos benchmarks de memória e disco:** o bloco padrão do `memory` passa a ter teto de 1024 MB (numa CPU de cache enorme ia a
   4 GB, alocado duas vezes); a nota de bloco pequeno não pede mais um tamanho que a RAM livre recusaria, e com quase nenhuma RAM
   livre a medida não começa (antes copiava um bloco de 0 MB e dizia 0 GB/s conferido). No `disk`, uma montagem sobre outra no mesmo
   ponto passa a valer a de cima, e os escapes octais do `/proc/mounts` são lidos. `--file=` vazio deixa de ser ignorado. A decisão
-  do tamanho do bloco fica no ADR-0015.
+  do tamanho do bloco fica no ADR-0016.
 - **Ajuda do `run benchmark`:** citava o `--size-mb` só para o `disk`, embora o `memory` também o aceite. A ajuda lista as opções
   de cada benchmark, e um teste a confere contra a tabela de opções aceitas.
 - **Caminhos com `~` e relativos:** a ferramenta mostra a pasta pessoal como `~`, mas `--folder '~/x'` dava `folder not found` (só o

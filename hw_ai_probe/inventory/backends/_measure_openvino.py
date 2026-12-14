@@ -89,12 +89,12 @@ def _int4_weights(cm):
 TIME_WINDOWS = 3                   # the time of each test in 3 windows; the median counts (ADR-0006)
 DEADLINE = None                    # past this time (perf_counter) no test starts; main sets it from the limit the plugin gives
 BUDGET_S = None
-SLOW_RUN_FACTOR = 5                # a run longer than this many times the test time is timed alone (ADR-0019)
+SLOW_RUN_FACTOR = 5                # a run longer than this many times the test time is timed alone (ADR-0020)
 
 
 def _out_of_time(label, notes):
     """True, with a note, once the measure passed its time limit: the tests left are left out and what was measured is still
-    answered (the plugin kills the script at its timeout, and everything measured was lost; ADR-0019)"""
+    answered (the plugin kills the script at its timeout, and everything measured was lost; ADR-0020)"""
     if DEADLINE is None or time.perf_counter() < DEADLINE: return False
     notes.append(f'{label}: left out (the measure reached its {BUDGET_S:g} s limit)'); return True
 
@@ -103,7 +103,7 @@ def _slow(first_s, seconds):
     """one run already took more than SLOW_RUN_FACTOR times the whole test: that run is the measure, since the time windows repeat
     it many times (on a discrete card through OpenVINO one run of matmul 4096 took 40 s, and the windows of that one test 643 s).
     A run just above the test time still goes through the windows: alone, a run of a model compiled for throughput uses part of the
-    CPU (0.07 TOPS against 0.12); ADR-0019"""
+    CPU (0.07 TOPS against 0.12); ADR-0020"""
     return first_s > SLOW_RUN_FACTOR * seconds
 
 
@@ -237,7 +237,7 @@ def _compute(core, dev, rng, seconds, out):
                 if prec == 'fp16' and 'compile_s' not in out:
                     out['compile_s'] = round(tc, 2); out['startup_s'] = round(time.perf_counter() - T0, 2)
                     out['precision'] = test['runs_as'] or _precision(cm)       # the execution one; without it, the requested one
-                if _slow(first_s, seconds):                                    # that run is the measure (ADR-0019)
+                if _slow(first_s, seconds):                                    # that run is the measure (ADR-0020)
                     tops = _tops(ops / first_s); latency = round(first_s * 1000, 3); del cm
                     notes.append(_slow_note(f'{prec} {format_name}', first_s, seconds))
                 else:
@@ -351,6 +351,6 @@ def main(dev, seconds, sizes=(128,), budget_s=None):
 
 if __name__ == '__main__':
     sizes = [int(x) for x in sys.argv[3].split(',')] if len(sys.argv) > 3 else [128]
-    budget = float(sys.argv[4]) if len(sys.argv) > 4 else None             # the time limit the plugin gives (ADR-0019)
+    budget = float(sys.argv[4]) if len(sys.argv) > 4 else None             # the time limit the plugin gives (ADR-0020)
     try: print(json.dumps(main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 2.0, sizes, budget)))
     except Exception as e: print(json.dumps({'problem': f'the OpenVINO measurement failed: {str(e).splitlines()[0][:200]}'}))  # noqa: BLE001

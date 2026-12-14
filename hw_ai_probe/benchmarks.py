@@ -9,7 +9,7 @@ from hw_ai_probe.inventory import common
 
 MB = 1048576
 DEFAULT_BLOCK_MB = 128
-CACHE_FACTOR = 8               # ADR-0015: a block under this many times the largest CPU cache measures the cache and each copy's cost, not the RAM
+CACHE_FACTOR = 8               # ADR-0016: a block under this many times the largest CPU cache measures the cache and each copy's cost, not the RAM
 RAM_BLOCK_MB = 64              # that limit when the cache size is unknown
 MAX_DEFAULT_BLOCK_MB = 1024    # the default block stops here, so the benchmark stays quick (a bigger one: --size-mb)
 TARGET_TIME_S = 2.0
@@ -63,7 +63,7 @@ def _fits_mb(free_mb):
 
 
 def ram_block(size_mb, cache_mb, available_mb):
-    """(block to copy in MB, the smallest block that measures the RAM on this machine), per ADR-0015: the limit is CACHE_FACTOR times
+    """(block to copy in MB, the smallest block that measures the RAM on this machine), per ADR-0016: the limit is CACHE_FACTOR times
     the largest CPU cache (RAM_BLOCK_MB if unknown); without size_mb the block is DEFAULT_BLOCK_MB or that limit, the bigger, up to
     MAX_DEFAULT_BLOCK_MB (a quick benchmark) and within the free memory"""
     limit = int(CACHE_FACTOR * cache_mb) if cache_mb else RAM_BLOCK_MB

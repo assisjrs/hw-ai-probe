@@ -1,4 +1,4 @@
-# ADR-0019: Um teste lento é medido por uma execução, e a medida tem prazo
+# ADR-0020: Um teste lento é medido por uma execução, e a medida tem prazo
 
 Data: 2026-12-14
 

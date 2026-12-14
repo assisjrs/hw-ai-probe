@@ -25,7 +25,7 @@ def memory_axis(mb):
 AI_TYPES = ('cpu', 'gpu', 'npu')
 SECONDS_PER_MEASURE = 2.0
 TEMPERATURE_EVERY_S = 2.0       # the sensors are read this often while a chip is measured
-MEASURE_LIMIT_SHARE = 0.75      # a measuring script starts no test past this share of its plugin timeout, so it answers (ADR-0019)
+MEASURE_LIMIT_SHARE = 0.75      # a measuring script starts no test past this share of its plugin timeout, so it answers (ADR-0020)
 SENSOR_WAIT_S = 5.0             # past this, a stuck sensor is left behind when the chip measure ends
 BYTES_PER_CHANNEL = 8                 # each listed RAM module is one 64-bit channel
 SHARED_FRACTION = 0.5          # integrated GPU and NPU: Windows gives them up to half of the RAM
@@ -270,7 +270,7 @@ def _measure_all(d, ctx, meters, seconds, backends=None):
     return out
 
 
-NATIVE_ONLY = ('int8',)           # precisions a chip may lack: run emulated or not at all, they are left out, not failed (ADR-0016)
+NATIVE_ONLY = ('int8',)           # precisions a chip may lack: run emulated or not at all, they are left out, not failed (ADR-0017)
 
 
 def _not_native(m, prec):
@@ -346,7 +346,7 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
         rows.append(chosen)
         tests += [{'device': d['id'], 'backend': b, **{k: t.get(k) for k in TEST_FIELDS}} for b, m in measures for t in m.get('tests') or []]
     measures = [x for x in rows if x['backend']]
-    profile = (power_profile_fn or _power_profile)()                  # the plan the clocks followed (ADR-0017)
+    profile = (power_profile_fn or _power_profile)()                  # the plan the clocks followed (ADR-0018)
     return {'benchmark': 'ai', 'reference': dict(REFERENCE), 'devices': rows, 'tests': tests, 'machine': machine_score(rows, memory_domains(inv)),
             'elapsed_s': round(time.perf_counter() - t0, 1), 'power_source': (power_source_fn or power.source)(),
             'power_profile': profile[0] if profile else None, 'power_profile_source': profile[1] if profile else None, 'checked': bool(measures) and all(x['checked'] for x in measures)}

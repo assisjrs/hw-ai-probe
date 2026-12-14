@@ -144,7 +144,7 @@ def test_the_bandwidth_matrix_is_not_copied_on_the_host(mod, monkeypatch):
 def test_a_run_slower_than_the_test_is_itself_the_measure(mod, monkeypatch):
     """on a discrete card through OpenVINO one inference of matmul 4096 took 40 s: the time windows (a warm-up round and one round
     per window, 4 requests each) took 643 s for one test, and the whole measure passed an hour and was killed with no answer. A run
-    that already took longer than the whole test is the measure: no windows, no second compile for the latency (ADR-0019)"""
+    that already took longer than the whole test is the measure: no windows, no second compile for the latency (ADR-0020)"""
     import time
     np = pytest.importorskip('numpy')
     monkeypatch.setattr(mod, 'FORMATS', (('matmul 8', ('mm', 8, 8, 8)),)); monkeypatch.setattr(mod, 'FP16_ONLY', ('mm',))

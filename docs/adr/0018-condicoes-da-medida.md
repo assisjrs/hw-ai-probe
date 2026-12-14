@@ -1,4 +1,4 @@
-# ADR-0017: O resultado diz em que condições mediu: perfil de energia e temperaturas
+# ADR-0018: O resultado diz em que condições mediu: perfil de energia e temperaturas
 
 Data: 2026-12-13
 

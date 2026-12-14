@@ -7,7 +7,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green.svg)](https://github.com/assisjrs/hw-ai-probe/blob/main/LICENSE)
 [![Dependências: nenhuma](https://img.shields.io/badge/depend%C3%AAncias-nenhuma%20no%20n%C3%BAcleo-brightgreen.svg)](https://github.com/assisjrs/hw-ai-probe/blob/main/pyproject.toml)
-[![Suporte: Windows & Linux](https://img.shields.io/badge/suporte-Windows%20%7C%20Linux%20x64-informational.svg)](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0018-windows-e-linux-iguais.mdficial.md)
+[![Suporte: Windows & Linux](https://img.shields.io/badge/suporte-Windows%20%7C%20Linux%20x64-informational.svg)](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0019-windows-e-linux-iguais.mdficial.md)
 
 Inventário unificado de **CPU, GPUs, NPUs, memória e discos**, uso ao vivo, expectativa real de **tokens/s para LLMs (3B a 70B)**, benchmarks sintéticos **auto-conferidos** e vigilância de execuções longas — em tabela limpa no terminal, API Python ou JSON contratual.
 
@@ -228,7 +228,7 @@ history = measurements.load("measurements.json")     # lê/registra histórico p
 - **Saída pronta para colar:** nomes de usuário e computador são omitidos e a pasta pessoal vira `~` em toda saída, incluindo erros (`common.sanitize`, [ADR-0012](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0012-saida-sem-dados-pessoais.md)).
 - **Execução segura:** sondas externas rodam com `python -I` e timeout; no Windows x64, a leitura de instruções `cpuid` usa página W^X (gravável ou executável, nunca ambas ao mesmo tempo — [ADR-0009](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0009-instrucoes-da-cpu.md)). Veja [SECURITY.md](https://github.com/assisjrs/hw-ai-probe/blob/main/SECURITY.md) para detalhes e relato de vulnerabilidades.
 
-**Suporte oficial ([ADR-0018](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0018-windows-e-linux-iguais.md)):** **Windows (x86-64)** e **Linux (x86-64)**, no mesmo nível (no Linux, CPU, GPU e NPU via `/proc` e `/sys`; nos dois, uso ao vivo de CPU, memória e GPUs com plugin). macOS, ARM e 32 bits não têm suporte oficial por enquanto (o macOS retorna inventário básico sem discos, áudio ou Neural Engine, sem garantias).
+**Suporte oficial ([ADR-0019](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0019-windows-e-linux-iguais.md)):** **Windows (x86-64)** e **Linux (x86-64)**, no mesmo nível (no Linux, CPU, GPU e NPU via `/proc` e `/sys`; nos dois, uso ao vivo de CPU, memória e GPUs com plugin). macOS, ARM e 32 bits não têm suporte oficial por enquanto (o macOS retorna inventário básico sem discos, áudio ou Neural Engine, sem garantias).
 
 ---
 

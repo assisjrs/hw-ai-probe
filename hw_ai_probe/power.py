@@ -1,6 +1,6 @@
 """The current power source: wall outlet ('ac'), battery ('battery') or unknown (None). On a laptop running on battery the measurements
 drop 30-60%: anyone comparing results needs to know (ADR-0006). And the power profile the clocks follow (profile(): (name, where it
-was read) or None), which on a laptop moves the measurements more than the operating system does (ADR-0017). Read-only, standard
+was read) or None), which on a laptop moves the measurements more than the operating system does (ADR-0018). Read-only, standard
 library only."""
 import ctypes, glob, os
 

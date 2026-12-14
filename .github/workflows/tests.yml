@@ -1,4 +1,4 @@
-# Os testes da hw-ai-probe nos dois sistemas oficiais (Windows e Linux, no mesmo nível: ADR-0018) e no Python mínimo do pyproject e num recente.
+# Os testes da hw-ai-probe nos dois sistemas oficiais (Windows e Linux, no mesmo nível: ADR-0019) e no Python mínimo do pyproject e num recente.
 # As guardas rodam primeiro (o conftest ordena: guards, unit, integration). Sem GPU nos runners: a integração confere só o formato.
 name: tests
 

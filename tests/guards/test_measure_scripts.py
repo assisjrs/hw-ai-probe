@@ -22,7 +22,7 @@ def test_every_runtime_rounds_the_compute_tops_the_same_way():
 
 
 def test_every_runtime_stops_in_time_the_same_way():
-    """a slow chip ran past the plugin timeout and the whole measure was lost (ADR-0019): every script has the time limit and the
+    """a slow chip ran past the plugin timeout and the whole measure was lost (ADR-0020): every script has the time limit and the
     rule of the slow run, and takes the limit as its fifth argument"""
     for path in SCRIPTS:
         text = path.read_text(encoding='utf-8')

@@ -1,4 +1,4 @@
-# ADR-0018: Windows e Linux têm o mesmo suporte
+# ADR-0019: Windows e Linux têm o mesmo suporte
 
 Data: 2026-12-14
 
@@ -20,7 +20,7 @@ no Linux. Chamar um deles de principal já não descreve o projeto.
 - Pôr o Linux primeiro: troca um desequilíbrio por outro.
 
 ## Consequências
-- Um recurso novo é feito para os dois sistemas, ou diz onde ainda não existe (ex.: o "modo de energia" do Windows 11, ADR-0017).
+- Um recurso novo é feito para os dois sistemas, ou diz onde ainda não existe (ex.: o "modo de energia" do Windows 11, ADR-0018).
 - A validação em máquina real precisa cobrir os dois; hoje falta uma rodada do benchmark de IA num Windows com GPU.
 
 ## No código

@@ -322,7 +322,7 @@ def test_emulated_int8_does_not_count_and_the_unreported_one_counts_with_a_note(
     emulated = {**_m(9.0, 3.0, 50.0, []), 'int8_runs_as': 'fp16'}
     r = ai.measure(_inventory(), None, ['gpu.1'], meters={'openvino': lambda c, a, s: emulated if a == 'GPU.0' else None}, declared_from=lambda inv: [])
     g = r['devices'][0]
-    assert g['int8_tops'] is None and g['checked'] is True and 'emulated' in g['check'] and g['int8_runs_as'] == 'fp16'   # ADR-0016
+    assert g['int8_tops'] is None and g['checked'] is True and 'emulated' in g['check'] and g['int8_runs_as'] == 'fp16'   # ADR-0017
     silent = {**_m(4.7, 2.8, 47.0, []), 'int8_runs_as': None}
     n = ai.measure(_inventory(), None, ['npu.0'], meters={'openvino': lambda c, a, s: silent if a == 'NPU' else None}, declared_from=lambda inv: [])['devices'][0]
     assert n['int8_tops'] == 4.7 and n['checked'] is True and n['int8_runs_as'] is None
@@ -692,7 +692,7 @@ def test_a_maxwell_card_has_its_declared_fp16_and_no_int8():
 def test_a_chip_without_native_int8_still_checks_and_says_why():
     """the HD 520 (int8 emulated) and the 930M (int8 not available) came out checked=false with no problem, as if a measure had failed,
     though every number that came out passed: a precision the chip does not run natively is left out, said in check, and does not fail
-    the row nor the machine; an int8 that ran and missed the tolerance still fails (ADR-0016)"""
+    the row nor the machine; an int8 that ran and missed the tolerance still fails (ADR-0017)"""
     no_int8 = {'checked': {'int8': False, 'fp16': True, 'bandwidth': True}, 'check': 'fp16 ok'}
     def int8_test(**k): return {'test': 'matmul 4096', 'precision': 'int8', 'throughput_tops': None, 'bandwidth_gb_s': None, 'latency_ms': None, 'checked': False, **k}
     emulated = {**_m(None, 0.42, 9.0, [int8_test(runs_as='fp32', error_pct=1.7)]), **no_int8}
@@ -774,7 +774,7 @@ def test_the_benchmark_reads_the_sensors_with_its_inventory_and_only_for_chips_i
 
 
 def test_cuda_a_run_slower_than_the_test_is_the_measure_and_past_the_limit_nothing_starts(monkeypatch):
-    """the same as in OpenVINO (ADR-0019), without a card: a run longer than the whole test is the measure (no windows, no latency
+    """the same as in OpenVINO (ADR-0020), without a card: a run longer than the whole test is the measure (no windows, no latency
     runs); past the time limit the plugin gives, a test does not start and says so"""
     import types, time
     ns = types.SimpleNamespace

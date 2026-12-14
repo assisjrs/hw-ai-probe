@@ -3,7 +3,7 @@
 Data: 2026-12-12
 
 ## Status
-Substituído por ADR-0018
+Substituído por ADR-0019
 
 ## Contexto
 Cada sistema expõe o hardware por caminhos diferentes (APIs do Windows, `/proc` e `/sys` no Linux, outros no macOS). Testar e
