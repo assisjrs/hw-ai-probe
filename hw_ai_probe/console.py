@@ -207,8 +207,9 @@ class Console:
         if c['options'] is not None:
             outside = [o for o in op if o not in c['options'] and o not in GLOBAL_OPTIONS]
             if outside:
-                accepted = ', '.join(f'--{o.replace("_", "-")}' for o in c['options']) or 'none'
-                raise Error(f'unknown option: --{outside[0].replace("_", "-")}', f'{self.name} {verb} {c["resource"]} accepts: {accepted}')
+                accepted = ', '.join(f'--{o.replace("_", "-")}' for o in c['options'])
+                takes = f'accepts: {accepted}, plus -o and --no-headers' if accepted else 'takes no options besides -o and --no-headers'
+                raise Error(f'unknown option: --{outside[0].replace("_", "-")}', f'{self.name} {verb} {c["resource"]} {takes}')
         if rest and not c['takes_command']:
             raise Error(f'unexpected command after --: {" ".join(rest)}', f'{self.name} {verb} {c["resource"]} takes no command after --')
         data = c['f'](names, op, rest)

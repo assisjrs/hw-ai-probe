@@ -194,12 +194,17 @@ def _file(options):
     return target
 
 
-def _write_json(target, data):
-    """writes the JSON where asked, creating any missing folder (the same for every command with --file)"""
+def _write_file(target, text):
+    """writes the text where --file asked, creating any missing folder (the same for every command with --file)"""
     try:
         os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
-        with open(target, 'w', encoding='utf-8') as f: json.dump(data, f, ensure_ascii=False, indent=1, default=str)
-    except OSError as e: raise Error(f'could not write the file: {e.strerror or e}', 'choose a writable path for --file') from None
+        with open(target, 'w', encoding='utf-8', newline='\n') as f: f.write(text)
+    except OSError as e:
+        raise Error(f'could not write {common.sanitize(os.path.abspath(target))}: {e.strerror or e}', 'choose a writable path for --file') from None
+
+
+def _write_json(target, data):
+    _write_file(target, json.dumps(data, ensure_ascii=False, indent=1, default=str))
 
 
 def _backends(options, known):
@@ -293,10 +298,7 @@ def register_config(con):
         front = dict(re.findall(r'^(name|description):\s*(.+)$', content.split('---')[1], re.M)) if content.startswith('---') else {}
         head = {'name': front.get('name'), 'description': front.get('description')}
         if target is None: return {**head, 'content': content}
-        try:
-            os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
-            with open(target, 'w', encoding='utf-8', newline='\n') as f: f.write(content)
-        except OSError as e: raise Error(f'could not write the file: {e.strerror or e}', 'choose a writable path for --file') from None
+        _write_file(target, content)
         return {'file': common.sanitize(os.path.abspath(target)), **head}
 
     @con.command('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', fields=CONFIG_FIELDS, options=())

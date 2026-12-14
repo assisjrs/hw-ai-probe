@@ -170,3 +170,13 @@ def test_explain_of_the_set_commands_describes_what_they_return(capsys):
     for resource in ('backend-python', 'python-search'):
         exit_code, out, _ = run_cmd(capsys, 'explain', resource, '-o', 'json')
         assert exit_code == 0 and set(json.loads(out)['fields']) == {'file', 'backend_python', 'python_search'}, resource
+
+
+def test_a_file_that_cannot_be_written_names_the_path(capsys, tmp_path):
+    """'could not write the file: Not a directory' did not say which file: the error names it (the user folder as ~)"""
+    blocker = tmp_path / 'plain.txt'; blocker.write_text('')
+    for argv in (('scan', 'devices'), ('get', 'skill')):
+        target = blocker / 'out.json'
+        exit_code, out, _ = run_cmd(capsys, *argv, '--file', str(target), '-o', 'json')
+        e = json.loads(out)
+        assert exit_code == 2 and e['error'].startswith('could not write ') and 'out.json' in e['error'] and '--file' in e['hint'], argv

@@ -12,6 +12,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **Mensagens de erro mais claras:** uma falha ao gravar o `--file` dizia "could not write the file: No such file or directory" sem
+  dizer qual arquivo; agora diz o caminho (a pasta pessoal como `~`). Uma opção desconhecida num comando sem opções próprias dava
+  "accepts: none", como se nem `-o` valesse; agora a dica diz as opções do comando e lembra `-o` e `--no-headers`.
 - **Clock da GPU sem plugin de uso (Linux):** uma GPU integrada sem plugin que leia o uso (HD Graphics 520) saía toda `-` no
   `get usage`, embora o kernel mostre o clock dela a qualquer usuário. Quando nenhum plugin informa o clock, ele vem do sysfs do
   dispositivo PCI (o `act_freq` da placa ou do GT, ou o nível de DPM marcado com `*`).

@@ -211,6 +211,18 @@ def test_the_usage_line_shows_double_dash_only_when_a_command_takes_it(con):
     assert '[-- command...]' not in c.help() and '[--no-headers]' in c.help()
 
 
+def test_an_unknown_option_names_what_the_command_takes():
+    """a command with no options of its own answered 'accepts: none', which reads as if not even -o worked; the hint names its options
+    and the ones every command takes"""
+    c = Console('prog', '1.0', 'x')
+    c.command('get', 'chips', 'list', options=())(lambda n, o, r: [])
+    c.command('get', 'runs', 'list', options=('log',))(lambda n, o, r: [])
+    for argv, hint in ((['get', 'chips', '--xyz'], 'prog get chips takes no options besides -o and --no-headers'),
+                       (['get', 'runs', '--xyz'], 'prog get runs accepts: --log, plus -o and --no-headers')):
+        try: c._execute(argv); pytest.fail('an unknown option must be an error')
+        except Error as e: assert (e.message, e.hint) == ('unknown option: --xyz', hint)
+
+
 def _completion_console():
     c = Console('prog', '1.0', 'x')
     c.command('get', 'chips', 'list', aliases=('chip',), options=('log',))(lambda n, o, r: [])
