@@ -236,16 +236,19 @@ def measuring_backends(kind):
 
 
 def plugin_measure_hints():
-    """{backend: what to install so that backend can measure} (MEASURE_HINT of each plugin that measures)"""
-    return {name: mod.MEASURE_HINT for name, mod in _backends.discover() if hasattr(mod, 'measure') and getattr(mod, 'MEASURE_HINT', None)}
+    """{backend: what to install so that backend can measure}: the plugin's measure_hint(device) when it has one (the hint depends
+    on the chip), else its MEASURE_HINT (one text for every chip)"""
+    return {name: getattr(mod, 'measure_hint', None) or mod.MEASURE_HINT for name, mod in _backends.discover()
+            if hasattr(mod, 'measure') and getattr(mod, 'MEASURE_HINT', None)}
 
 
 def _no_runtime_hint(d, hints, backends=None):
     """what to do when no runtime measures the chip: the device hint (what to install for it); else what the runtimes it already
-    lists need in order to measure (hints: {backend: MEASURE_HINT}); else the runtimes that measure its type. backends: only the
-    runtimes the run was asked to use (None = all)"""
+    lists need in order to measure (hints: {backend: text or function of the device}); else the runtimes that measure its type.
+    backends: only the runtimes the run was asked to use (None = all)"""
     if d.get('hint'): return d['hint']
-    listed = list(dict.fromkeys(hints[b['name']] for b in d.get('backends') or [] if b['name'] in hints and (not backends or b['name'] in backends)))
+    listed = list(dict.fromkeys(h(d) if callable(h) else h for h in (hints[b['name']] for b in d.get('backends') or []
+                                if b['name'] in hints and (not backends or b['name'] in backends))))
     if listed: return '; or '.join(listed)
     found = measuring_backends(d['type']); backend = found[0] if len(found) == 1 else '<backend>'
     return (f"install {' or '.join(found) or 'an AI runtime'} in a Python environment and point the library to it: "
@@ -349,8 +352,8 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
             measure_hints=None, backends=None, power_profile_fn=None, temperatures_fn=None):
     """measures each chip with every runtime of it that can measure and keeps the fully checked result (a partial one loses, even
     with a higher score; then, the highest score); joins the declared values and the score. backends: only these runtimes measure,
-    and a chip without any of them is left out (None = all); measure_hints: {backend: what to install} for a chip none of whose
-    runtimes could measure (None = the plugins' MEASURE_HINT); temperatures_fn: the sensors read while each chip is measured
+    and a chip without any of them is left out (None = all); measure_hints: {backend: what to install, a text or a function of the
+    device} for a chip none of whose runtimes could measure (None = plugin_measure_hints()); temperatures_fn: the sensors read while each chip is measured
     ([{'device', 'temperature_c'}]; None = usage.temperatures with this inventory)"""
     t0 = time.perf_counter()
     meters = meters if meters is not None else plugin_meters()
