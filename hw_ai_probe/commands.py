@@ -390,7 +390,7 @@ def register_config(con):
         if len(names) > 2:                                              # most often a path with a space, without quotes
             raise Error(f'set backend-python takes a backend and a python, got {len(names)} words: {" ".join(names)}',
                         'put quotes around a python path that has spaces: '
-                        f'{con.name} set backend-python <backend> "C:\\Program Files\\...\\python.exe"')
+                        f'{con.name} set backend-python <backend> "<python path with spaces>"')
         if len(names) != 2: raise Error('missing backend or python', f'usage: {con.name} set backend-python <backend> <python>  (backends: {with_module})')
         if names[0] not in modules: raise Error(f'unknown backend: {names[0]}', f'use one of: {with_module}')
         names = [names[0], _path(names[1])]
