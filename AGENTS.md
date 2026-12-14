@@ -20,7 +20,8 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
     decision with context and alternatives, write a short pointer (`ADR-0007`) instead of the story.
   - *ADRs* (`docs/adr/`) record each architectural decision: date, context, decision, alternatives, consequences,
     measured evidence and where it lives in the code. A new decision is a new ADR from `0000-modelo.md`, added to the index; an
-    accepted ADR is not rewritten: a change is a new ADR that supersedes it ("Substituído por ADR-NNNN").
+    accepted ADR is not rewritten: a change is a new ADR that supersedes it ("Substituído por ADR-NNNN"). The one edit allowed
+    in place is the name or path of a file that was renamed, so that "where it lives in the code" stays true.
   - *CHANGELOG.md* (Keep a Changelog format) lists what changed for whoever uses the library, per version:
     Added, Changed, Fixed, Removed. Add the entry under "Unreleased" in the same change. Keep the text concise, focused on the
     user of the library, with only the detail that matters to them: the symptom and what happens now, not the investigation.

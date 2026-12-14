@@ -1,11 +1,12 @@
-# Os testes da hw-ai-probe nos dois sistemas oficiais (Windows e Linux, no mesmo nível: ADR-0019) e no Python mínimo do pyproject e num recente.
-# As guardas rodam primeiro (o conftest ordena: guards, unit, integration). Sem GPU nos runners: a integração confere só o formato.
+# The hw-ai-probe tests on both official systems (Windows and Linux, on the same level: ADR-0019), on the minimum Python of
+# pyproject and on a recent one. The guards run first (conftest orders them: guards, unit, integration). The runners have no GPU:
+# the integration tests check the format only.
 name: tests
 
 on:
   push:
   pull_request:
-  workflow_call:   # a publicação (publish.yml) roda a suíte antes de publicar
+  workflow_call:   # publishing (publish.yml) runs the suite before it publishes
 
 jobs:
   tests:
@@ -27,8 +28,8 @@ jobs:
         env:
           PYTHONUTF8: '1'
 
-  # O pacote de verdade: construído, conferido e instalado num venv FORA da pasta do repositório (a suíte acima roda sobre os fontes
-  # e não vê um arquivo de dados ou um script que o pyproject esqueceu de empacotar).
+  # The real package: built, checked and installed in a venv OUTSIDE the repository folder (the suite above runs on the sources
+  # and does not see a data file or a script that pyproject forgot to package).
   package:
     strategy:
       fail-fast: false
@@ -51,7 +52,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/venv"
           if [ -d "$RUNNER_TEMP/venv/Scripts" ]; then BIN="$RUNNER_TEMP/venv/Scripts"; else BIN="$RUNNER_TEMP/venv/bin"; fi
           "$BIN/python" -m pip install dist/*.whl
-          mkdir "$RUNNER_TEMP/fora" && cd "$RUNNER_TEMP/fora"
+          mkdir "$RUNNER_TEMP/outside" && cd "$RUNNER_TEMP/outside"
           "$BIN/hw-ai-probe" version
           "$BIN/hw" version
           "$BIN/hw-ai-probe" api-resources -o json

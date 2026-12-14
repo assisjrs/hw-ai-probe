@@ -6,6 +6,9 @@ When something is not covered there, ask in the issue or the PR instead of guess
 **Tests.** From the repository root, `python -m pytest tests -q -p no:cacheprovider` runs everything, in this order: guards, unit
 and integration. All new code starts from a test that fails first (TDD); read the results before opening the PR.
 
+**Branches and pull requests.** One branch per change, created from the updated `main` and named in English by its kind
+(`fix/…`, `feat/…`, `docs/…`). `main` takes no direct commit: a change reaches it only through a PR with CI green.
+
 **Commits.** Messages that say technically what changed and why, written after reading the test results. One change per commit
 and no personal data or secrets in the files: before committing, review the diff and the message (there is no test for this;
 AGENTS.md lists what to look for).
