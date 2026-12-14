@@ -1,31 +1,35 @@
-# Licenças de terceiros
+# Third-party licenses
 
-A licença do hw-ai-probe é a MIT ([LICENSE](LICENSE)). O núcleo usa só a biblioteca padrão do Python: **nenhum código de terceiros
-é distribuído junto, incorporado ou ligado à lib.** Os itens abaixo são programas e bibliotecas que a lib **procura e chama em
-tempo de execução, se já estiverem instalados** na máquina (os plugins de backend e os coletores do sistema), e as ferramentas de
-desenvolvimento. Cada um segue a própria licença, que vale para quem o instala.
+hw-ai-probe is licensed under MIT ([LICENSE](LICENSE)). The core uses only the Python standard library: **no third-party code is
+distributed with, embedded in or linked to the library.** The items below are programs and libraries that the library **looks for
+and calls at run time, if they are already installed** on the machine (the backend plugins and the system collectors), and the
+development tools. Each one follows its own license, which applies to whoever installs it.
 
-## Usados em tempo de execução, se presentes (opcionais)
-| Item | Para quê | Como a lib usa | Licença |
+## Used at run time, when present (optional)
+| Item | What for | How the library uses it | License |
 |---|---|---|---|
-| OpenVINO (Intel) | backend `openvino`: dispositivos CPU, GPU e NPU | importa o módulo `openvino` neste Python ou noutro ambiente configurado | Apache-2.0 |
-| ONNX Runtime (+ DirectML) | backend `directml`: GPUs no Windows, e a medida de IA delas (`run benchmark ai`) | importa `onnxruntime` neste Python ou noutro ambiente; mede executando um script no Python que tem o DirectML | MIT |
-| ONNX (pacote `onnx`) | monta os modelos de teste da medida DirectML | importado pelo script de medida, no Python do DirectML | Apache-2.0 |
-| NumPy | instruções da CPU (FMA, F16C, AVX-512…) no Windows; dados e conferência das medidas OpenVINO, DirectML e Vulkan | importa `numpy`, se houver, só para ler o que ele detecta; importado pelos scripts de medida, no Python do runtime | BSD-3-Clause |
-| nvidia-smi (driver NVIDIA) | backend `cuda` e uso ao vivo da GPU NVIDIA | executa o programa que vem com o driver | proprietária (NVIDIA), parte do driver; não distribuída |
-| PyTorch (com CUDA) | a medida de IA das placas NVIDIA (`run benchmark ai`) | executa um script no Python que tem o `torch` (o da configuração ou achado na busca) | BSD-3-Clause |
-| CUDA driver API (`nvcuda.dll` / `libcuda.so.1`, driver NVIDIA) | os TOPS e a banda declarados das placas NVIDIA (`get capability`) | carrega a biblioteca que vem com o driver e lê atributos da placa | proprietária (NVIDIA), parte do driver; não distribuída |
-| vulkaninfo (Vulkan SDK / Khronos) | backend `vulkan` | executa o programa | Apache-2.0 |
-| wgpu (wgpu-py e wgpu-native) | a medida de banda das GPUs pelo Vulkan (`run benchmark ai`) | executa um script no Python que tem o `wgpu` | BSD-2-Clause (wgpu-py); MIT ou Apache-2.0 (wgpu-native) |
-| rocm-smi (AMD ROCm) | backend `rocm` | executa o programa | MIT |
-| Windows: PowerShell, `Get-CimInstance`, registro, DXGI, DXCore, contadores de desempenho (PDH), gerenciador de dispositivos (cfgmgr32) | inventário e uso no Windows | chama componentes do sistema operacional | componentes do Windows (Microsoft) |
-| Linux: `/proc`, `/sys`, `lspci` (pciutils) | inventário no Linux | lê arquivos do sistema; executa o `lspci`, se houver | `lspci`: GPL-2.0 (só executado, não ligado) |
-| macOS: `sysctl`, `system_profiler` | inventário no macOS e backend `metal` | executa programas do sistema | componentes do macOS (Apple) |
+| OpenVINO (Intel) | backend `openvino`: CPU, GPU and NPU devices | imports the `openvino` module in this Python or in another configured environment | Apache-2.0 |
+| ONNX Runtime (+ DirectML) | backend `directml`: GPUs on Windows, and their AI measurement (`run benchmark ai`) | imports `onnxruntime` in this Python or in another environment; measures by running a script in the Python that has DirectML | MIT |
+| ONNX (`onnx` package) | builds the test models of the DirectML measurement | imported by the measuring script, in the DirectML Python | Apache-2.0 |
+| NumPy | CPU instruction sets (FMA, F16C, AVX-512…) on Windows; data and checks of the OpenVINO, DirectML and Vulkan measurements | imports `numpy`, when present, only to read what it detects; imported by the measuring scripts, in the runtime's Python | BSD-3-Clause |
+| nvidia-smi (NVIDIA driver) | backend `cuda` and live usage of NVIDIA GPUs | runs the program that comes with the driver | proprietary (NVIDIA), part of the driver; not distributed |
+| PyTorch (with CUDA) | the AI measurement of NVIDIA cards (`run benchmark ai`) | runs a script in the Python that has `torch` (the configured one or one found by the search) | BSD-3-Clause |
+| CUDA driver API (`nvcuda.dll` / `libcuda.so.1`, NVIDIA driver) | the declared TOPS and bandwidth of NVIDIA cards (`get capability`) | loads the library that comes with the driver and reads the card's attributes | proprietary (NVIDIA), part of the driver; not distributed |
+| vulkaninfo (Vulkan SDK / Khronos) | backend `vulkan` | runs the program | Apache-2.0 |
+| wgpu (wgpu-py and wgpu-native) | the GPU bandwidth measurement through Vulkan (`run benchmark ai`) | runs a script in the Python that has `wgpu` | BSD-2-Clause (wgpu-py); MIT or Apache-2.0 (wgpu-native) |
+| rocm-smi (AMD ROCm) | backend `rocm` | runs the program | MIT |
+| Windows: PowerShell, `Get-CimInstance`, registry, DXGI, DXCore, performance counters (PDH), device manager (cfgmgr32), power management (powrprof), `taskkill` | inventory, usage and power on Windows; stopping a watched run | calls operating system components | Windows components (Microsoft) |
+| Linux: `/proc`, `/sys`, `lspci` (pciutils), `udevadm` (systemd) | inventory, usage and power on Linux; the memory modules (DMI table) | reads system files; runs `lspci` and `udevadm`, when present | `lspci`: GPL-2.0; `udevadm`: GPL-2.0-or-later (only run, not linked) |
+| macOS: `sysctl`, `system_profiler` | inventory on macOS and backend `metal` | runs system programs | macOS components (Apple) |
 
-## Desenvolvimento (não vão no pacote)
-| Item | Para quê | Licença |
+## Development (not shipped in the package)
+| Item | What for | License |
 |---|---|---|
-| pytest | rodar os testes | MIT |
-| setuptools | montar o pacote | MIT |
+| pytest | running the tests | MIT |
+| setuptools | building the package | MIT |
+| build | building the wheel and the sdist (CI and publishing) | MIT |
+| twine | checking the package before publishing | Apache-2.0 |
+| GitHub Actions: `actions/checkout`, `actions/setup-python`, `actions/upload-artifact`, `actions/download-artifact` | CI and publishing workflows | MIT |
+| `pypa/gh-action-pypi-publish` | publishing to PyPI and TestPyPI | BSD-3-Clause |
 
-Quem acrescenta um plugin, uma dependência ou uma ferramenta nova acrescenta a linha dela aqui.
+Whoever adds a plugin, a dependency or a new tool adds its line here.
