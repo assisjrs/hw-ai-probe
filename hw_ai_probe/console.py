@@ -212,7 +212,9 @@ class Console:
         if pos[0] == 'explain':
             if len(pos) < 2: raise Error('missing resource', f'usage: {self.name} explain <resource>  (see: {self.name} api-resources)')
             return self.explain(pos[1]), fmt, None, header
-        if pos[0] == 'completion': return self.completion(pos[1] if len(pos) > 1 else ''), 'table', None, header
+        if pos[0] == 'completion':
+            if len(pos) < 2: raise Error('missing shell', f'usage: {self.name} completion {"|".join(self.SHELLS)}')
+            return self.completion(pos[1]), 'table', None, header
         verb, resource, names = pos[0], (pos[1] if len(pos) > 1 else ''), pos[2:]
         if (verb, resource) not in self._cmds:
             raise Error(f'unknown command: {verb} {resource}'.rstrip(), f'list the commands with: {self.name} api-resources')

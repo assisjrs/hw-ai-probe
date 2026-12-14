@@ -175,6 +175,13 @@ def test_completion_powershell_and_bash(con2, capsys):
     assert exit_code == 2 and 'powershell' in err
 
 
+def test_completion_without_a_shell_says_the_shell_is_missing(con2, capsys):
+    """completion with no shell said 'unsupported shell: ' (an empty name), as if a shell had been given; like explain without a
+    resource, it is a missing argument"""
+    exit_code, _, err = _run_cmd(con2, capsys, 'completion')
+    assert exit_code == 2 and 'error: missing shell' in err and 'unsupported' not in err and 'completion powershell' in err
+
+
 def test_output_is_always_the_format(con, capsys):
     """--output is only the format (the file to write to is --file); a path after --output is a format error"""
     assert _run_cmd(con, capsys, 'get', 'chips', '--output', 'json')[1].lstrip().startswith('[')

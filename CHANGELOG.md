@@ -196,6 +196,8 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - **`set backend-python` com palavras a mais:** um caminho com espaço e sem aspas (`C:\Program Files\...`) chega ao comando em duas
   palavras, e o erro dizia `missing backend or python`, embora os dois estivessem lá. Palavras a mais têm o seu próprio erro, e a
   dica pede aspas no caminho.
+- **`completion` sem o shell:** dizia `unsupported shell: ` (um nome vazio); agora diz `missing shell`, como o `explain` sem
+  recurso.
 
 ### Testado neste hardware
 VM Linux x86-64 de nuvem: Xeon Family 6 Model 173 (4 vCPUs, AMX int8/bf16, AVX-512 com FP16, VNNI), 504 MB de L3 do
