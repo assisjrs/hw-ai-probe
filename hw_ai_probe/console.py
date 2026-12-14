@@ -10,7 +10,7 @@ exit code 2 (with -o json, {"error", "hint"} on the output). Unexpected failure 
 These always exist: api-resources (the verbs and resources), version and help.
 Everything that is output is in English, as in common command-line tools: commands, help, errors and JSON (the part other people
 and machines deal with)."""
-import json, sys
+import json, re, sys
 
 FORMATS = ('table', 'wide', 'json')
 
@@ -75,7 +75,9 @@ def _parse_argv(argv):
             name, value = a[2:].split('=', 1); op[name.replace('-', '_')] = value; k += 1; continue
         if a.startswith('--'):
             name = a[2:].replace('-', '_')
-            if k + 1 < len(argv) and not argv[k + 1].startswith('-'): op[name] = argv[k + 1]; k += 2
+            following = argv[k + 1] if k + 1 < len(argv) else None              # a negative number is a value, not an option
+            if following is not None and (not following.startswith('-') or re.fullmatch(r'-\d+(\.\d+)?', following)):
+                op[name] = following; k += 2
             else: op[name] = True; k += 1
             continue
         pos.append(a); k += 1

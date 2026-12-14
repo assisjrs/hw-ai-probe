@@ -105,7 +105,8 @@ AI_COLUMNS = {'devices': ('device', 'name', 'backend', 'int8_tops', 'fp16_tops',
 def _size(options):
     v = options.get('size_mb')
     if v is None: return None
-    if v is True or not str(v).isdigit() or int(v) < 1:
+    if v is True or v == '': raise Error('missing value for --size-mb', 'use a whole number of megabytes, e.g. --size-mb 128')
+    if not str(v).isdigit() or int(v) < 1:
         raise Error(f'invalid --size-mb: {v}', 'use a whole number of megabytes, e.g. --size-mb 128')
     return int(v)
 
@@ -221,6 +222,7 @@ def _backends(options, known):
 def _seconds(options, default):
     v = options.get('seconds')
     if v is None: return default
+    if v is True or v == '': raise Error('missing value for --seconds', 'use a positive number of seconds per test, e.g. --seconds 2')
     try: s = float(v)
     except (TypeError, ValueError): s = 0
     if v is True or s <= 0: raise Error(f'invalid --seconds: {v}', 'use a positive number of seconds per test, e.g. --seconds 2')

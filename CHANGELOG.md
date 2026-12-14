@@ -12,6 +12,9 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
   pedidos fica fora do resultado. Um nome errado é erro, com a lista dos runtimes que medem.
 
 ### Corrigido
+- **`--size-mb` e `--seconds` com valor errado:** `--size-mb -5` dizia `invalid --size-mb: True`, porque o `-5` era lido como outra
+  opção (e descartado), e a opção sem valor dizia o mesmo `True`. Um número negativo passa a ser lido como valor, e a mensagem mostra
+  o que foi digitado ou diz que o valor falta.
 - **Bloco do `run benchmark memory` conforme o cache da máquina:** um bloco que, com a cópia, ainda cabe perto do cache da CPU mede
   o cache e o custo de cada cópia, não a RAM (com L3 de 4 MB, 8 MB deram 7,4 GB/s contra 9–10 GB/s a partir de 32 MB), e saía sem
   aviso. O limite passa a ser 8× o maior cache da CPU de quem roda (64 MB se não for conhecido): abaixo dele o resultado traz uma

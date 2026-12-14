@@ -180,3 +180,22 @@ def test_a_file_that_cannot_be_written_names_the_path(capsys, tmp_path):
         exit_code, out, _ = run_cmd(capsys, *argv, '--file', str(target), '-o', 'json')
         e = json.loads(out)
         assert exit_code == 2 and e['error'].startswith('could not write ') and 'out.json' in e['error'] and '--file' in e['hint'], argv
+
+
+def test_a_bad_size_says_what_was_given(capsys):
+    """--size-mb -5 answered 'invalid --size-mb: True' (the -5 was read as another option and dropped) and --size-mb with no value
+    said the same 'True': the error shows what was typed, or that the value is missing"""
+    for argv, error in ((['--size-mb', '-5'], 'invalid --size-mb: -5'), (['--size-mb'], 'missing value for --size-mb'),
+                        (['--size-mb='], 'missing value for --size-mb'), (['--size-mb', '1.5'], 'invalid --size-mb: 1.5')):
+        exit_code, out, _ = run_cmd(capsys, 'run', 'benchmark', 'memory', *argv, '-o', 'json')
+        e = json.loads(out)
+        assert exit_code == 2 and e['error'] == error and '--size-mb 128' in e['hint'], argv
+
+
+def test_a_bad_seconds_says_what_was_given():
+    """the same 'True' came out of --seconds with no value; checked on the parsing function, without starting the AI benchmark"""
+    from hw_ai_probe import commands
+    from hw_ai_probe.console import Error
+    for value, error in ((True, 'missing value for --seconds'), ('', 'missing value for --seconds'), ('-1', 'invalid --seconds: -1')):
+        with pytest.raises(Error) as e: commands._seconds({'seconds': value}, 1)
+        assert e.value.message == error and '--seconds 2' in e.value.hint
