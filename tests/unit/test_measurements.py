@@ -36,17 +36,31 @@ def test_write_is_atomic_and_in_english(tmp_path):
     assert set(json.loads(path.read_text(encoding='utf-8'))) == {'schema', 'updated_at', 'tasks'}
 
 
-def test_dates_in_utc_format_with_z():
-    """every date in the YYYY-mm-ddTHH:MMZ format (UTC)"""
+def test_dates_in_utc_with_seconds_the_same_in_the_measurements_and_in_the_run_log():
+    """every date the library writes is ISO 8601 UTC with seconds (YYYY-mm-ddTHH:MM:SSZ). The measurements had minutes only
+    while the run log had seconds: two formats for the same kind of field (_at)"""
     import re
-    from hw_ai_probe import measurements
-    assert re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z', measurements.now())
-    assert measurements.now(0) == '1970-01-01T00:00Z'
-    assert measurements.from_local('2026-12-10 09:10', tz_offset_s=-3 * 3600) == '2026-12-10T12:10Z'      # the migration of the stored dates
+    from hw_ai_probe import measurements, sentinel
+    assert re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', measurements.now())
+    assert measurements.now(0) == sentinel._iso(0) == '1970-01-01T00:00:00Z'
+    assert measurements.from_local('2026-12-10 09:10', tz_offset_s=-3 * 3600) == '2026-12-10T12:10:00Z'   # the migration of the stored dates
+
+
+def test_a_measurements_file_written_with_minutes_stays_valid(tmp_path):
+    """the files written before the seconds have dates such as 2026-12-10T16:00Z: they still load and still pass the contract,
+    with no migration (a stricter time pattern would reject every stored file)"""
+    from hw_ai_probe import contract, measurements
+    old = {'schema': measurements.SCHEMA_ID, 'updated_at': '2026-12-10T16:00Z',
+           'tasks': {'task_a': {'gpu.0': {'value': 47.4, 'unit': 'x realtime', 'quality': 'ok', 'checked': True,
+                                          'measured_at': '2026-12-10T15:58Z', 'source': 'bench'}}}}
+    path = tmp_path / 'measurements.json'; path.write_text(json.dumps(old), encoding='utf-8')
+    d = measurements.load(str(path))
+    assert d['updated_at'] == '2026-12-10T16:00Z' and contract.validate(d, 'measurements file') == []
+    assert contract.validate(d['tasks']['task_a']['gpu.0'], 'measure') == []
 
 
 def test_from_local_tolerates_date_only_and_unknown_format():
     """capabilities.json has date-only values ('2026-12-03'); an unknown format stays as it is (it does not abort)"""
     from hw_ai_probe import measurements
-    assert measurements.from_local('2026-12-03', tz_offset_s=-3 * 3600) == '2026-12-03T03:00Z'
+    assert measurements.from_local('2026-12-03', tz_offset_s=-3 * 3600) == '2026-12-03T03:00:00Z'
     assert measurements.from_local('garbage', tz_offset_s=-3 * 3600) == 'garbage'
