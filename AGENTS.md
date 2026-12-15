@@ -37,11 +37,11 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   - *ADR numbering:* the next free number, never reused; `0000` is the template. *CHANGELOG scope:* what a user of the library
     notices (features, behaviour, output fields, fixes, removals); tests, CI and internal refactors stay out, and the hardware
     something was tested on goes to `docs/reference-machines/`, not to the CHANGELOG. *Release:* rename
-    "Unreleased" to `[X.Y.Z] - YYYY-MM-DD`, open a new empty "Unreleased", update the links at the end of the file, and
-    publish a GitHub Release whose tag is `vX.Y.Z` (a pre-release with `vX.Y.ZrcN` is a TestPyPI rehearsal) and whose notes are
-    that CHANGELOG section. The version comes from the tag: `.github/workflows/publish.yml` writes it into `VERSION` before
-    building, so nobody edits the number by hand. It publishes only when the repository variable `PUBLISH_PYPI` is `true` and
-    the suite passes.
+    "Unreleased" to `[X.Y.Z] - YYYY-MM-DD`, open a new empty "Unreleased", update the links at the end of the file, set
+    `VERSION` to the same number (so a clone answers the version it is at), and publish a GitHub Release whose tag is `vX.Y.Z`
+    (a pre-release with `vX.Y.ZrcN` is a TestPyPI rehearsal) and whose notes are that CHANGELOG section. The published number
+    comes from the tag: `.github/workflows/publish.yml` writes it into `VERSION` before building, whatever the file says. It
+    publishes only when the repository variable `PUBLISH_PYPI` is `true` and the suite passes.
   - `tests/guards/test_adrs.py` checks only what something else relies on (unique numbers, title, status, date, index,
     references); the sections follow `0000-modelo.md`. The content rules above (no conversation, no personal data) have no
     test: the agent checks them before each commit (see Privacy and safety).
