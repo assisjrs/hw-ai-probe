@@ -10,7 +10,8 @@ PF_WINDOWS = ((3, 'mmx'), (6, 'sse'), (10, 'sse2'), (13, 'sse3'), (36, 'ssse3'),
 FLAGS_LINUX = {'mmx': 'mmx', 'sse': 'sse', 'sse2': 'sse2', 'pni': 'sse3', 'ssse3': 'ssse3', 'sse4_1': 'sse4_1', 'sse4_2': 'sse4_2',
                'avx': 'avx', 'avx2': 'avx2', 'fma': 'fma', 'f16c': 'f16c', 'bmi2': 'bmi2', 'avx512f': 'avx512f',
                'avx512_vnni': 'avx512_vnni', 'avx512_bf16': 'avx512_bf16', 'avx512_fp16': 'avx512_fp16', 'avx_vnni': 'avx_vnni',
-               'amx_tile': 'amx_tile', 'amx_int8': 'amx_int8', 'amx_bf16': 'amx_bf16', 'asimd': 'neon', 'asimddp': 'dotprod', 'sve': 'sve'}
+               'amx_tile': 'amx_tile', 'amx_int8': 'amx_int8', 'amx_bf16': 'amx_bf16', 'asimd': 'neon', 'asimddp': 'dotprod', 'sve': 'sve',
+               'neon': 'neon'}          # NEON is 'asimd' on a 64-bit ARM kernel and 'neon' on a 32-bit one
 # NumPy (__cpu_features__) → canonical name. The keys below exist in NumPy 2.5; AVXVNNI, AMXTILE, AMXINT8 and AMXBF16 do NOT appear in it
 # today: they were mapped by inference (same name without underscore, like the others) and only count if a future version exposes them.
 FLAGS_NUMPY = {'MMX': 'mmx', 'SSE': 'sse', 'SSE2': 'sse2', 'SSE3': 'sse3', 'SSSE3': 'ssse3', 'SSE41': 'sse4_1', 'SSE42': 'sse4_2',
