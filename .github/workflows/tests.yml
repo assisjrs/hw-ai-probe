@@ -1,6 +1,7 @@
 # The hw-ai-probe tests on both official systems (Windows and Linux, on the same level: ADR-0019), on the minimum Python of
 # pyproject and on a recent one. The guards run first (conftest orders them: guards, unit, integration). The runners have no GPU:
-# the integration tests check the format only.
+# the integration tests check the format only. The systems without official support (ARM, macOS) run too, on one Python, only to
+# show what works there: a failure in one of them does not fail the workflow.
 name: tests
 
 on:
@@ -10,12 +11,18 @@ on:
 
 jobs:
   tests:
+    name: tests (${{ matrix.os }}, ${{ matrix.python }})
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
         python: ['3.10', '3.13']
+        include:   # without official support: no -latest label exists for the ARM ones; ubuntu-24.04 is what ubuntu-latest is
+          - {os: windows-11-arm, python: '3.13', unsupported: true}
+          - {os: ubuntu-24.04-arm, python: '3.13', unsupported: true}
+          - {os: macos-latest, python: '3.13', unsupported: true}
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.unsupported == true }}   # blocks neither a PR nor publishing (publish.yml needs this workflow)
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
