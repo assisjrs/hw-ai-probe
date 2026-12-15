@@ -171,6 +171,10 @@ output contract goes to version 2 (measurement conditions, LLM token ceilings pe
 - **`logs run --follow` of a lost run:** it waited forever. It now prints what there is and ends with an error (`run lost`,
   exit code 2). A run is `lost` only when neither the watcher nor the child is alive, and `--follow` reads only the events of
   the run it follows and prints its JSON in ASCII, like the rest of the console.
+- **Memory and runs on macOS (not officially supported):** the memory row of `get usage` came out empty, and a run was
+  recorded without `pid_started_at`, so `get health` could take another process with the same pid for the run's. The memory
+  comes from `sysctl` and `vm_stat` (what is available is the free, inactive and speculative pages), and the process data from
+  `ps`, to the second.
 
 **Console**
 - **`--output=<format>`** is accepted like `--output <format>`, as `--option=value` already was for the other options.

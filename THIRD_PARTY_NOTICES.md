@@ -20,7 +20,7 @@ development tools. Each one follows its own license, which applies to whoever in
 | rocm-smi (AMD ROCm) | backend `rocm` | runs the program | MIT |
 | Windows: PowerShell, `Get-CimInstance`, registry, kernel32, DXGI, DXCore, performance counters (PDH), device manager (cfgmgr32), power management (powrprof), `taskkill` | inventory, usage and power on Windows; stopping a watched run | calls operating system components | Windows components (Microsoft) |
 | Linux: `/proc`, `/sys`, `lspci` (pciutils), `udevadm` (systemd) | inventory, usage and power on Linux; the memory modules (DMI table) | reads system files; runs `lspci` and `udevadm`, when present | `lspci`: GPL-2.0; `udevadm`: GPL-2.0-or-later (only run, not linked) |
-| macOS: `sysctl`, `system_profiler` | inventory on macOS and backend `metal` | runs system programs | macOS components (Apple) |
+| macOS: `sysctl`, `system_profiler`, `vm_stat`, `ps` | inventory, memory usage and the processes of a run on macOS, and backend `metal` | runs system programs | macOS components (Apple) |
 
 ## Development (not shipped in the package)
 | Item | What for | License |

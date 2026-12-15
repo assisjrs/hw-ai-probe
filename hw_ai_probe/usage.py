@@ -8,7 +8,8 @@ the NPU is the adapter with a 'neural' engine. The ids follow the inventory rule
 integrated one counts as zero). The counters come through the PDH API with English names (PdhAddEnglishCounter: they work in any Windows
 language; Get-Counter failed on a Portuguese Windows); the CPU (usage, clock = frequency x % performance, temperature = the hottest
 ACPI thermal zone, when there is one); the GPUs' temperature and clock come from the plugins (matched by name). Linux: the CPU from
-/proc/stat, cpufreq and hwmon; each GPU/NPU of the inventory with the usage from the plugins. Per-process usage of a CUDA GPU: gpu_usage.read_now()."""
+/proc/stat, cpufreq and hwmon; each GPU/NPU of the inventory with the usage from the plugins. macOS: only the RAM (sysctl and vm_stat) and
+what the plugins read. Per-process usage of a CUDA GPU: gpu_usage.read_now()."""
 import ctypes, functools, os, platform, re, time
 
 from hw_ai_probe.inventory import common, dxcore as _dxcore, dxgi as _dxgi
@@ -21,6 +22,7 @@ COUNTERS = (r'\GPU Engine(*)\Utilization Percentage', r'\GPU Adapter Memory(*)\D
 COUNTERS_WINDOW_S = 0.5          # rate counters (usage, performance) need two samples with an interval between them
 STAT_WINDOW_S = 0.2                # Linux: two reads of /proc/stat
 KELVIN = 273.15
+VM_STAT_AVAILABLE = ('Pages free', 'Pages inactive', 'Pages speculative')   # macOS: what a new program can take without swapping
 CPU_SENSORS = ('coretemp', 'k10temp', 'zenpower', 'cpu_thermal', 'x86_pkg_temp', 'soc_thermal', 'cpu-thermal')
 NO_SENSORS = {'temperature_c': None, 'clock_mhz': None, 'pcie_generation': None, 'pcie_lane_count': None}   # + the current PCIe link
 PDH_MORE_DATA = 0x800007D2
@@ -195,12 +197,26 @@ class _MEMORYSTATUSEX(ctypes.Structure):
 
 
 def memory_available_mb():
-    """the memory free now for a new program, in MB (MemAvailable on Linux, available physical memory on Windows); None if unknown"""
+    """the memory free now for a new program, in MB (MemAvailable on Linux, available physical memory on Windows, the free,
+    inactive and speculative pages on macOS); None if unknown"""
     return _memory().get('memory_available_mb')
 
 
-def _memory():
-    """{'memory_mb', 'memory_available_mb'} of the system RAM (Windows: GlobalMemoryStatusEx; Linux: /proc/meminfo)"""
+def memory_from_vm_stat(total_bytes, vm_stat):
+    """{'memory_mb', 'memory_available_mb'} of a macOS, from the output of `sysctl -n hw.memsize` and of `vm_stat`. macOS has no
+    single number for what a new program can take: it is the sum of the pages in VM_STAT_AVAILABLE. None for what was not read"""
+    total = int(total_bytes) // MB if (total_bytes or '').strip().isdigit() else None
+    page = re.search(r'page size of (\d+) bytes', vm_stat or '')
+    pages = [int(m.group(1)) for name in VM_STAT_AVAILABLE for m in [re.search(rf'^{name}:\s+(\d+)\.?\s*$', vm_stat or '', re.M)] if m]
+    return {'memory_mb': total or None, 'memory_available_mb': sum(pages) * int(page.group(1)) // MB if page and pages else None}
+
+
+def _memory(system=None, run_cmd=None):
+    """{'memory_mb', 'memory_available_mb'} of the system RAM (Windows: GlobalMemoryStatusEx; Linux: /proc/meminfo; macOS: sysctl
+    and vm_stat). system: platform.system(), to say which system this is; run_cmd: the function that runs a command on macOS"""
+    if (system or platform.system()) == 'Darwin':                              # macOS has no /proc/meminfo
+        run_cmd = run_cmd or common._default_run_cmd
+        return memory_from_vm_stat(run_cmd(['sysctl', '-n', 'hw.memsize']), run_cmd(['vm_stat']))
     if os.name == 'nt':
         m = _MEMORYSTATUSEX(); m.dwLength = ctypes.sizeof(m)
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)): return {'memory_mb': round(m.ullTotalPhys / MB), 'memory_available_mb': round(m.ullAvailPhys / MB)}

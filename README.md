@@ -228,7 +228,7 @@ history = measurements.load("measurements.json")     # lê/registra histórico p
 - **Saída pronta para colar:** nomes de usuário e computador são omitidos e a pasta pessoal vira `~` em toda saída, incluindo erros (`common.sanitize`, [ADR-0012](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0012-saida-sem-dados-pessoais.md)).
 - **Execução segura:** sondas externas rodam com `python -I` e timeout; no Windows x64, a leitura de instruções `cpuid` usa página W^X (gravável ou executável, nunca ambas ao mesmo tempo — [ADR-0009](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0009-instrucoes-da-cpu.md)). Veja [SECURITY.md](https://github.com/assisjrs/hw-ai-probe/blob/main/SECURITY.md) para detalhes e relato de vulnerabilidades.
 
-**Suporte oficial ([ADR-0019](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0019-windows-e-linux-iguais.md)):** **Windows (x86-64)** e **Linux (x86-64)**, no mesmo nível (no Linux, CPU, GPU e NPU via `/proc` e `/sys`; nos dois, uso ao vivo de CPU, memória e GPUs com plugin). macOS, ARM e 32 bits não têm suporte oficial por enquanto (o macOS retorna inventário básico sem discos, áudio ou Neural Engine, sem garantias).
+**Suporte oficial ([ADR-0019](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0019-windows-e-linux-iguais.md)):** **Windows (x86-64)** e **Linux (x86-64)**, no mesmo nível (no Linux, CPU, GPU e NPU via `/proc` e `/sys`; nos dois, uso ao vivo de CPU, memória e GPUs com plugin). macOS, ARM e 32 bits não têm suporte oficial por enquanto (o macOS retorna inventário básico sem discos, áudio ou Neural Engine, mais o uso de memória e o vigia de execuções, sem garantias; em ARM o pacote é o mesmo, e a suíte de testes também roda em Windows ARM, Linux ARM e macOS).
 
 ---
 

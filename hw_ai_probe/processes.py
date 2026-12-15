@@ -1,14 +1,35 @@
 """Operating system processes.
-  parents_of() -> {pid: parent pid} of all processes (Windows: Toolhelp32, no PowerShell, ~5 ms; Linux: /proc)"""
-import os
+  parents_of() -> {pid: parent pid} of all processes (Windows: Toolhelp32, no PowerShell, ~5 ms; Linux: /proc; macOS: ps)"""
+import os, sys
+
+PS_TIMEOUT_S = 10                # macOS: ps answers in milliseconds; past this it is stuck and the table stays empty
 
 
-def parents_of():
-    """{pid: parent pid} of all processes (Windows: Toolhelp32, no PowerShell: ~5 ms)"""
+def from_ps(text):
+    """the output of `ps -A -o pid= -o ppid=` → {pid: parent pid}; a line that is not two numbers is left out"""
+    out = {}
+    for line in (text or '').splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[0].isdigit() and fields[1].isdigit(): out[int(fields[0])] = int(fields[1])
+    return out
+
+
+def _ps():
+    """the pid and the parent pid of every process, one per line and without headers (macOS); None if ps is missing or failed"""
+    import subprocess
+    try: r = subprocess.run(['ps', '-A', '-o', 'pid=', '-o', 'ppid='], capture_output=True, text=True, timeout=PS_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError): return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def parents_of(system=None, ps=None):
+    """{pid: parent pid} of all processes (Windows: Toolhelp32, no PowerShell: ~5 ms). system: sys.platform, to say which
+    system this is; ps: the function that gives the output of ps on macOS"""
+    if (system or sys.platform) == 'darwin': return from_ps((ps or _ps)())      # macOS has no /proc
     if os.name != 'nt':
         out = {}
         try: folders = os.listdir('/proc')
-        except OSError: return out                                              # no /proc (macOS): no process read
+        except OSError: return out                                              # no /proc: no process read
         for d in folders:
             if d.isdigit():
                 try:

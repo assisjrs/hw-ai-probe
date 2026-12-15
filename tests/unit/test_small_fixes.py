@@ -10,11 +10,11 @@ ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.absp
 
 
 def test_parents_without_proc_returns_empty_instead_of_breaking(monkeypatch):
-    """where there is no /proc (macOS) os.listdir raises FileNotFoundError; the defect was the exception reaching the caller"""
+    """where there is no /proc os.listdir raises FileNotFoundError; the defect was the exception reaching the caller"""
     def no_proc(_):
         raise FileNotFoundError('/proc')
     monkeypatch.setattr(processes, 'os', types.SimpleNamespace(name='posix', listdir=no_proc))
-    assert processes.parents_of() == {}
+    assert processes.parents_of(system='linux') == {}
 
 
 def test_power_opens_files_with_with_and_utf8():
