@@ -1,17 +1,20 @@
-# Como contribuir
+# How to contribute
 
-As regras para mudar o código (para pessoas e para agentes de IA) estão todas no [AGENTS.md](AGENTS.md); leia antes de começar.
-Quando algo não estiver lá, pergunte na issue ou no PR em vez de adivinhar.
+The rules for changing the code (for people and for AI agents) all live in [AGENTS.md](AGENTS.md); read it before you start.
+When something is not covered there, ask in the issue or the PR instead of guessing.
 
-**Testes.** Na raiz do repositório, `python -m pytest tests -q -p no:cacheprovider` roda tudo, nesta ordem: guardas, unidade e
-integração. Todo código novo nasce de um teste que falha primeiro (TDD); leia o resultado antes de abrir o PR.
+**Tests.** From the repository root, `python -m pytest tests -q -p no:cacheprovider` runs everything, in this order: guards, unit
+and integration. All new code starts from a test that fails first (TDD); read the results before opening the PR.
 
-**Commits.** Mensagens em português, dizendo tecnicamente o que mudou e por quê, depois de ler o resultado dos testes. Uma mudança
-por commit e nada de dados pessoais ou segredos nos arquivos: antes do commit, revise a diferença e a mensagem (não há teste para
-isso; o AGENTS.md lista o que procurar).
+**Branches and pull requests.** One branch per change, created from the updated `main` and named in English by its kind
+(`fix/…`, `feat/…`, `docs/…`). `main` takes no direct commit: a change reaches it only through a PR with CI green.
 
-**CHANGELOG.** O que quem usa a lib percebe (recurso, comportamento, campo de saída, correção, remoção) entra em "Não lançado"
-do [CHANGELOG.md](CHANGELOG.md), na mesma mudança. Testes, CI e refatorações internas ficam de fora.
+**Commits.** Messages that say technically what changed and why, written after reading the test results. One change per commit
+and no personal data or secrets in the files: before committing, review the diff and the message (there is no test for this;
+AGENTS.md lists what to look for).
 
-**ADR.** Uma decisão de arquitetura vira um ADR novo em `docs/adr/`, a partir de `0000-modelo.md`, com o índice atualizado; um ADR
-aceito não é reescrito, um novo o substitui. O código aponta para ele (`ADR-0007`) em vez de contar a história.
+**CHANGELOG.** What a user of the library notices (feature, behaviour, output field, fix, removal) goes under "Unreleased" in
+[CHANGELOG.md](CHANGELOG.md), in the same change. Tests, CI and internal refactors stay out.
+
+**ADR.** An architectural decision becomes a new ADR in `docs/adr/`, from `0000-modelo.md`, with the index updated; an accepted
+ADR is not rewritten, a new one supersedes it. The code points to it (`ADR-0007`) instead of telling the story.

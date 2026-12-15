@@ -14,8 +14,8 @@ def test_ci_runs_on_official_systems_and_minimum_python():
 
 
 def test_publishing_comes_from_a_github_release_after_the_tests():
-    """publishing to PyPI cannot be undone: only a published GitHub Release triggers it, only with the PUBLISH_PYPI variable on (off
-    until the repository is public), only after the suite passes, and with no stored password or token (Trusted Publishing)"""
+    """publishing to PyPI cannot be undone: only a published GitHub Release triggers it, only with the PUBLISH_PYPI variable on, only after the
+    suite passes, and with no stored password or token (Trusted Publishing)"""
     pub = open(os.path.join(ROOT, '.github', 'workflows', 'publish.yml'), encoding='utf-8').read()
     trigger = re.search(r'^on:\s*\n((?:[ \t]+.*\n)+)', pub, re.M).group(1)
     assert 'release:' in trigger and 'push' not in trigger and 'pull_request' not in trigger

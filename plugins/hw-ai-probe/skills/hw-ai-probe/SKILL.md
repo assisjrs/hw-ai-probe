@@ -11,69 +11,77 @@ description: Vendor-agnostic inventory and live usage of a machine's AI hardware
 - You need what is in use right now (memory, CPU, each GPU and NPU) before starting heavy work.
 - You need a quick, verified number for memory or disk speed.
 - You need how much AI each chip delivers: declared vs measured TOPS (int8, fp16), memory bandwidth, latency, and a score per chip
-  and for the machine (`get capability`, `run benchmark ai`).
+  and for the machine.
 - You are watching a long run and need to know if it is ok, failed, stalled or lost.
-Not for: choosing where to run a task or running AI models — that is the job of the program that uses the lib (a scheduler, for example).
+
+Not for: choosing where to run a task or running AI models. That is the job of the program that uses the library (a scheduler,
+for example).
+
+## Install and check
+1. If `hw-ai-probe` is not on `PATH` yet: `uv tool install hw-ai-probe` or `pipx install hw-ai-probe`; inside a virtual
+   environment, `pip install hw-ai-probe`. Never `pip install` into the system Python. It needs Python 3.10 or newer; Windows and
+   Linux on x86-64 are the supported systems (on any other, tell the user first).
+2. If the command is not found right after installing, call it by its full path: `~/.local/bin/hw-ai-probe` on Linux,
+   `$HOME\.local\bin\hw-ai-probe.exe` on Windows.
+3. Check with something light: `hw-ai-probe version`, then `hw-ai-probe get devices -o json`. Never use `run benchmark ai` as an
+   install test.
+
+## Ask the tool, not this file
+The tool documents itself, for the version that is installed. This file only says what the tool cannot say about itself.
+- `hw-ai-probe api-resources -o json`: every command, what it does and the options it takes.
+- `hw-ai-probe explain <resource> -o json`: the meaning of every field of `devices`, `capability`, `usage`, `benchmark`, `runs`,
+  `health`, `config` or `skill`. Run it before you interpret an output for the first time.
+- If the tool and this file ever differ, the tool wins.
 
 ## How to use it
-1. Install (if `hw-ai-probe` is not on `PATH` yet): `uv tool install hw-ai-probe` / `pipx install hw-ai-probe` / `pip install hw-ai-probe` (or directly from GitHub: `pip install "git+https://github.com/assisjrs/hw-ai-probe.git"`).
-2. Discover: `hw-ai-probe api-resources -o json` (every command of this version) and `hw-ai-probe explain <resource> -o json` (what each
-   field means). The tool documents itself; trust it over this file if they ever differ.
-3. Always add `-o json` and read the data; field names are stable.
-4. Typical calls:
-   - `hw-ai-probe get devices -o json` · `hw-ai-probe describe device gpu.0 -o json`
-   - `hw-ai-probe get usage -o json` (memory, cpu.0, each GPU/NPU: utilization, memory, temperature_c, clock_mhz; null = not reported)
-   - `hw-ai-probe run benchmark memory -o json` · `hw-ai-probe run benchmark disk --folder <folder> -o json` (a missing folder is created and kept)
-   - `hw-ai-probe get capability -o json` (declared AI capability per chip, fast) · `hw-ai-probe run benchmark ai -o json` (measured, ~1 min;
-     heavy on every chip, one at a time: avoid running it while other programs use the GPU; `run benchmark ai gpu.0 --backend cuda`
-     measures one chip with one runtime). The runtimes that measure: `cuda` (PyTorch), `openvino`, `directml` (ONNX Runtime with
-     DirectML: any GPU on Windows, including old ones the others no longer support; several minutes on a weak GPU), and `vulkan`
-     (wgpu: the memory bandwidth of any GPU with a Vulkan driver, no TOPS and so no score; `checked` covers what it measures, and
-     the row's `hint` says which runtime would give it TOPS and a score)
-   - `hw-ai-probe get health --log <runs.jsonl> -o json` · `hw-ai-probe logs run <name> --log <runs.jsonl>`
-   - `hw-ai-probe get config -o json` · `hw-ai-probe set python-search <folder>` (backends living in other Python environments)
-5. On error the exit code is 2 and the JSON is `{"error": "...", "hint": "..."}`: follow the hint.
-6. To install this skill for an agent tool without network access: `hw-ai-probe get skill --file <skills folder>/hw-ai-probe/SKILL.md`
-   (it writes only there); `hw-ai-probe get skill` prints it.
+Always add `-o json` and read the data; the field names are stable.
+- What the machine has: `hw-ai-probe get devices -o json` · `hw-ai-probe describe device gpu.0 -o json`
+- What is busy now: `hw-ai-probe get usage -o json`
+- What each chip promises (fast, nothing runs on the chips): `hw-ai-probe get capability -o json`
+- What each chip delivers (heavy): `hw-ai-probe run benchmark ai -o json` measures every chip, one at a time, with the AI runtimes
+  installed in some Python; `run benchmark ai gpu.0 --backend cuda` measures one chip with one runtime. A chip that no runtime
+  measures comes with `problem` and a `hint` that says what to install and how to point the library to it.
+- Memory and disk speed: `hw-ai-probe run benchmark memory -o json` · `hw-ai-probe run benchmark disk --folder <folder> -o json`
+- Runs being watched: `hw-ai-probe get runs --log <runs.jsonl> -o json` · `hw-ai-probe get health --log <runs.jsonl> -o json` ·
+  `hw-ai-probe logs run <name> --log <runs.jsonl>`
+- Runtimes that live in other Python environments: `hw-ai-probe get config -o json` · `hw-ai-probe set python-search <folder>` ·
+  `hw-ai-probe set backend-python <backend> <python>`
 
-## Reading the data correctly
-- Devices are by type (`cpu.0`, `gpu.0`, `npu.0`), never by brand; `gpu.0` has the most dedicated memory.
-- `identified: false`: the OS did not say what the device is; read `raw`. `memory_mb: null` means unknown, not zero.
-- PCIe link: `max_pcie_generation`/`max_pcie_lane_count` in the inventory (what the chip supports; the board may wire fewer),
-  `pcie_generation`/`pcie_lane_count` now in `get usage` (lower when idle; a card stuck at x1 or x4 under load loads models slowly
-  and suffers with offload).
-- `backends: []`: no AI runtime can use the device yet; `hint` says what to install. A GPU whose only backend is `vulkan` (it
-  measures the bandwidth only) has a `hint` too: the runtime that would give it TOPS and a score.
-- A benchmark with `checked: false` failed its own check: do not use its number.
-- AI capability: `declared_*` is what the chip promises (peak, dense); `int8_tops`, `fp16_tops`, `memory_bandwidth_gb_s` are measured
-  and checked (null = not measured or the check failed; see `check`, `problem`, `hint`). `score` per chip: 1000 = a chip with
-  10 TOPS, 100 GB/s and 8 GB for AI (the `reference` in the output); no ceiling. `machine.best_score` is what one job alone reaches,
-  `machine.total_score` the sum per memory domain (each dedicated card, plus the best of CPU, integrated GPU and NPU, which share the
-  RAM). `power_source` says ac or battery (on battery a laptop measures 30-60% less); `power_profile` the power plan or profile the
-  clocks followed (on Windows the plan only, not the Windows 11 power mode slider); each chip has `peak_temperature_c` and `peak_cpu_temperature_c` (a chip near its limit slows down). Compare chips
-  by the measured numbers, under the same power source and profile.
-- `llm_<N>b_int4_tok_s`: the ceiling of tokens/s for an N-billion-parameter LLM in int4 on that chip (the highest checked bandwidth of
-  that runtime — including `int4 LLM decode` when higher than `memory_bandwidth_gb_s` — ÷ weights; one user, whole model in that
-  chip memory with 1 GB left for context and runtime; real programs reach ~60–85%; null = does not fit, or no checked bandwidth).
-  N comes from 0.5, 1, 1.5, 3, 7, 14, 32, 70, 120, 235, 405, 671 (0.5 is written `0_5`: `llm_0_5b_int4_tok_s`), and each chip has only
-  its band of three: the largest sizes that fit its memory (the three smallest when fewer fit). A size missing from a chip is outside
-  its band, not an error.
-  `tests` lists every test of every runtime (shape, precision, throughput_tops = many requests at once, latency_ms = one
-  request alone, error_pct, checked): use it to see which shape and
-  which runtime suit a chip (a chip's tops are its best checked test; its runtime is the fully checked one with the best score; `fp16_runs_as` says whether
-  its fp16 really ran in fp16).
-- `warnings` in `scan devices` (or `warning: …` lines on stderr from `get devices`) mean a system source failed or came back empty
-  (common in sandboxes that block WMI): the picture is incomplete — do not conclude a device is absent; follow the hint.
-- Field names mean the same thing in every command: a measure ends with its unit (`memory_mb` is always a memory size), a count
-  ends with `_count`, a time ends with `_at` (ISO 8601 UTC with `Z`), `device` points to a device, `problem` + `hint` say what is
-  wrong and what to do. Every field, type and null rule is in `hw_ai_probe/contract.json`.
-- Nothing is written unless you pass `--file`, `--folder` or `--log`, or use `set backend-python` / `set python-search` (they write
-  the library configuration file, shown by `get config`).
+On an error the exit code is 2 and the JSON is `{"error": "...", "hint": "..."}`: follow the hint. Exit code 1 is an unexpected
+failure.
+
+Nothing is written unless you pass `--file`, `--folder` or `--log`, or use the two `set` commands (they write the library
+configuration, shown by `get config`).
+
+## Watching a run
+No command writes the run log: the program that runs writes it through the Python API, with the package installed in that
+program's environment (`from hw_ai_probe import sentinel`).
+- A command: `sentinel.watch_process("<runs.jsonl>", "<name>", ["python", "train.py"], expected_s=60, timeout_s=600)`
+- A Python block: `with sentinel.Run("<runs.jsonl>", "<name>", device="gpu.0", expected_s=30) as run: run.heartbeat("batch 1/4")`
+
+Then read it with `get runs`, `get health` and `logs run`.
+
+The same API keeps a file of measurements per task and device (`measurements.load`, `register`, `write`); it has no command
+either. Its format and its functions are in `python -c "import hw_ai_probe.measurements as m; help(m)"`.
+
+## Reading the data without mistakes
+- Devices go by type (`cpu.0`, `gpu.0`, `npu.0`), never by brand; `gpu.0` is the GPU with the most dedicated memory.
+- `null` means not reported or unknown, never zero.
+- `checked: false`: the measurement failed its own check. Do not use its number; `check` says why.
+- `problem` says what went wrong and `hint` what to do next; a device with `backends: []` has in `hint` what to install.
+- Warnings (`warnings` in `scan devices`; `warning: …` lines on stderr in `get devices` and `get usage`) mean a system source
+  failed or came back empty, which is common in a sandbox. The picture is incomplete: do not conclude that a device is absent
+  or idle.
+- Compare chips by the measured numbers, not the declared ones, and only under the same `power_source` and `power_profile`.
+- A name means the same thing in every command: a measure ends with its unit (`memory_mb`, `_gb_s`, `_tops`), a count with
+  `_count`, a time with `_at` (ISO 8601 UTC with `Z`), and `device` points to a device.
 
 ## Rules
-- Measure only; never decide placement here. Heavy benchmarks warm every chip, so run them when the GPU is otherwise idle.
+- Measure only; never decide placement here.
+- Ask the user before: installing anything (Python, uv, pipx, PyTorch, OpenVINO, ONNX Runtime with DirectML, `wgpu`), writing
+  the library configuration (the two `set` commands), editing the shell profile (Tab completion) and running `run benchmark ai`
+  (it heats every chip, one at a time: about 1 min on a current machine, several minutes on a weak GPU; run it with the GPU
+  otherwise idle).
 - Do not paste or store user, host or home-folder names; the output already hides them (`~`).
-
-## More
-The full guide for agents (every resource, data schemas, errors, limits) is Part 2 of `README.md` in this repository
-(Portuguese).
+- To install this skill for an agent tool, with no network: `hw-ai-probe get skill --file <skills folder>/hw-ai-probe/SKILL.md`
+  (it writes only there, and overwrites the file: ask first if it already exists).

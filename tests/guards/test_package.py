@@ -1,7 +1,8 @@
-"""The package: version in a single source, the two commands, the minimum Python, the third-party notices of each plugin and the
+"""The package: version in a single source, the two commands, the minimum Python, the third-party notices (each plugin, each module,
+program and library the code calls, each build and CI tool) and the
 pointers from AI tools to AGENTS.md. Only what can break from an innocent change elsewhere; the wording of the documents and the
 pyproject mirror are left to review (twine check and the CI package job verify the built package)."""
-import os, re
+import ast, os, re, sys
 
 from repo_files import repo_files
 
@@ -21,6 +22,94 @@ def test_every_plugin_appears_in_the_third_party_notices():
     assert len(plugins) >= 5, plugins
     missing = [p for p in plugins if f'backend `{p}`' not in notices]
     assert not missing, f'plugins with no line in THIRD_PARTY_NOTICES.md: {missing}'
+
+
+RUNS = {'run_cmd', 'run', 'Popen', 'check_output', 'call'}           # calls whose first argument is the command line
+LOADS = {'WinDLL', 'CDLL', 'OleDLL', 'LoadLibrary'}                  # ctypes calls whose first argument is a library
+
+
+def _literal(node, constants):
+    """the value of a literal argument, or of a module-level constant holding one; for a command line, only its first item has to be
+    literal (['taskkill', '/PID', str(pid)]). None for anything computed at run time"""
+    if isinstance(node, ast.Name): node = constants.get(node.id)
+    if isinstance(node, (ast.List, ast.Tuple)): return [_literal(node.elts[0], constants)] if node.elts else None
+    try: return ast.literal_eval(node) if node is not None else None
+    except ValueError: return None
+
+
+def _third_party_uses():
+    """what the package takes from outside, read from its source (nothing is run): {'module': {...}, 'program': {...},
+    'library': {...}}, each name with the files that use it. Modules: imports outside the standard library and the package.
+    Programs: the literal first item of a command line given to run_cmd/subprocess, or the literal name given to find(). Libraries:
+    the literal name given to a ctypes loader, or the attribute after ctypes.windll. A name built at run time is not seen"""
+    found = {'module': {}, 'program': {}, 'library': {}}
+    def add(kind, name, filepath): found[kind].setdefault(name, set()).add(os.path.relpath(filepath, ROOT).replace(os.sep, '/'))
+    for dirpath, _, paths in os.walk(os.path.join(ROOT, 'hw_ai_probe')):
+        for a in paths:
+            if not a.endswith('.py'): continue
+            filepath = os.path.join(dirpath, a); tree = ast.parse(open(filepath, encoding='utf-8').read())
+            constants = {t.id: n.value for n in tree.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import): modules = [x.name for x in node.names]
+                elif isinstance(node, ast.ImportFrom): modules = [node.module or ''] if not node.level else []
+                else: modules = []
+                for m in modules:
+                    top = m.split('.')[0]
+                    if top and top != 'hw_ai_probe' and top not in sys.stdlib_module_names: add('module', top, filepath)
+                if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Attribute) and node.value.attr == 'windll':
+                    add('library', node.attr, filepath)
+                if not isinstance(node, ast.Call) or not node.args: continue
+                name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, 'id', None)
+                value = _literal(node.args[0], constants)
+                if name in RUNS and isinstance(value, (list, tuple)) and value and isinstance(value[0], str): add('program', value[0], filepath)
+                elif name == 'find' and isinstance(value, str): add('program', value, filepath)
+                elif name in LOADS and isinstance(value, str): add('library', value, filepath)
+    return found
+
+
+def _missing_from_notices(names):
+    """the names with no mention in THIRD_PARTY_NOTICES.md (case ignored, as a whole word: `onnx` is not found inside onnxruntime)"""
+    notices = _text('THIRD_PARTY_NOTICES.md')
+    return sorted(n for n in names if not re.search(rf'(?<![\w.-]){re.escape(n)}(?![\w-])', notices, re.I))
+
+
+def test_every_third_party_module_program_and_library_appears_in_the_notices():
+    """the notices list everything the library calls from outside, but only a review kept them up to date: a system program, a DLL or a
+    runtime module added to a plugin went unlisted (udevadm, taskkill and powrprof did). The names come from the source, so the rule
+    grows with the code; the floor checks that the reading still finds what is known to be there"""
+    uses = _third_party_uses()
+    assert {'numpy', 'torch', 'openvino'} <= set(uses['module']), uses['module']
+    assert {'nvidia-smi', 'lspci', 'taskkill'} <= set(uses['program']), uses['program']
+    assert {'dxgi', 'pdh', 'nvcuda.dll'} <= set(uses['library']), uses['library']
+    missing = {f'{kind} {name} ({", ".join(sorted(files))})' for kind, names in uses.items() for name, files in names.items()
+               if _missing_from_notices([name])}
+    assert not missing, f'used by the code with no line in THIRD_PARTY_NOTICES.md: {sorted(missing)}'
+
+
+def _requirement_names(text):
+    """the package names of a list of requirements (`setuptools>=77` → setuptools)"""
+    return [re.match(r'[A-Za-z0-9_.-]+', r).group(0) for r in re.findall(r'"([^"]+)"', text)]
+
+
+def test_every_build_and_ci_tool_appears_in_the_notices():
+    """the packages the build needs (pyproject), the ones CI installs (pip install in the workflows) and the actions the workflows
+    use are development tools with a license of their own; a new one with no line in the notices is a forgotten license"""
+    pyproject = _text('pyproject.toml')
+    tools = set()
+    for key in ('requires', 'dependencies'):
+        for block in re.findall(rf'^{key}\s*=\s*\[(.*?)\]', pyproject, re.M | re.S): tools.update(_requirement_names(block))
+    folder = os.path.join(ROOT, '.github', 'workflows')
+    for a in sorted(os.listdir(folder)):
+        if not a.endswith(('.yml', '.yaml')): continue
+        for line in open(os.path.join(folder, a), encoding='utf-8'):
+            line = line.split('#')[0]
+            used = re.search(r'\buses:\s*([\w.-]+/[\w.-]+)@', line)
+            if used: tools.add(used.group(1))
+            installed = re.search(r'\bpip install\s+(.*)', line)
+            if installed: tools.update(t for t in installed.group(1).split() if re.fullmatch(r'[A-Za-z][\w.-]*', t))
+    assert {'setuptools', 'pytest', 'actions/checkout'} <= tools, tools
+    missing = _missing_from_notices(tools)
+    assert not missing, f'build or CI tools with no line in THIRD_PARTY_NOTICES.md: {missing}'
 
 
 def test_code_and_tests_run_on_the_minimum_python():

@@ -160,6 +160,16 @@ def test_get_usage_shows_temperature_and_clock(capsys, monkeypatch):
     main.console().run(['explain', 'usage', '-o', 'json']); assert 'temperature_c' in capsys.readouterr().out
 
 
+def test_explain_usage_does_not_say_memory_mb_is_the_one_of_get_devices():
+    """explain said memory_mb was "the same field as in get devices", but the value differs: get usage has what the system lets
+    programs use now (DXGI on Windows), get devices the physical size (8188 against 7956 MB on one card). It says so, how to get
+    the free memory, and that an integrated GPU or an NPU has none of its own"""
+    from hw_ai_probe import __main__ as main
+    text = main.console(collect=lambda: {}).explain('usage')['fields']['memory_mb']
+    assert 'the same field' not in text and 'get devices' in text
+    assert 'memory_used_mb' in text and 'null' in text
+
+
 # ---------------- edges of the reading ----------------
 class _FakePdh:
     """the buffer changes between sizing and reading (the GPU Engine instances are per process): the 1st reading returns PDH_MORE_DATA"""

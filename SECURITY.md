@@ -1,21 +1,21 @@
-# Segurança
+# Security
 
-## Como relatar uma vulnerabilidade
-Não abra uma issue pública. Use o relato privado do GitHub: na página do repositório
-(https://github.com/assisjrs/hw-ai-probe), aba **Security** → **Report a vulnerability** (os avisos de segurança do repositório).
-Descreva o que acontece, em que sistema e versão, e como reproduzir; a resposta vem pelo mesmo canal.
+## How to report a vulnerability
+Do not open a public issue. Use GitHub's private reporting: on the repository page
+(https://github.com/assisjrs/hw-ai-probe), **Security** tab → **Report a vulnerability** (the repository's security advisories).
+Describe what happens, on which system and version, and how to reproduce it; the answer comes through the same channel.
 
-## O que a lib faz e que importa para quem avalia a segurança
-- **Código de máquina fixo no Windows x64.** Para ler as instruções da CPU, ela roda um trecho de 24 bytes (o `cpuid`), escrito
-  numa página de memória que primeiro é gravável e depois vira executável, nunca as duas coisas ao mesmo tempo (W^X). Se o
-  sistema bloquear isso, a lib segue sem o dado, em silêncio (ADR-0009).
-- **Roda outros interpretadores Python.** Para sondar os runtimes de IA (OpenVINO, CUDA e outros), executa os Python que o próprio
-  usuário configurou, sempre com `-I` (sem o diretório atual nem variáveis de ambiente no caminho de importação) e com tempo
-  limite (ADR-0002). Ela nunca procura um Python que o usuário não indicou nem instala nada.
-- **Nunca usa a rede.** Nenhum módulo importa algo de rede, e uma guarda dos testes confere isso (ADR-0003).
-- **Desliga a telemetria dos runtimes que executa.** Alguns runtimes de IA têm telemetria própria (o OpenVINO tenta mandar um
-  evento de uso a um servidor de análise quando é importado). A lib usa o opt-out oficial de cada um: toda sonda e medida do
-  OpenVINO roda com `OPENVINO_TELEMETRY_OPTOUT=1`, sem trocar um valor que o ambiente já defina, e o script de medida do DirectML
-  chama `disable_telemetry_events()` do ONNX Runtime antes de cada sessão (ADR-0023).
-- **Só escreve onde mandam** (`--file`, `--folder`, `--log`) e a saída não leva nomes de pessoa, de computador nem a pasta pessoal
-  (ADR-0012).
+## What the library does that matters to whoever assesses its security
+- **Fixed machine code on Windows x64.** To read the CPU's instruction sets, it runs a 24-byte snippet (the `cpuid`), written
+  to a memory page that is first writable and then becomes executable, never both at the same time (W^X). If the system blocks
+  this, the library goes on without that datum, silently (ADR-0009).
+- **Runs other Python interpreters.** To probe the AI runtimes (OpenVINO, CUDA and others), it runs the Pythons the user has
+  configured, always with `-I` (neither the current directory nor environment variables on the import path) and with a time
+  limit (ADR-0002). It never looks for a Python the user did not point to, and it never installs anything.
+- **Never uses the network.** No module imports anything network-related, and a test guard checks this (ADR-0003).
+- **Turns off the telemetry of the runtimes it runs.** Some AI runtimes have their own telemetry (OpenVINO tries to send a usage
+  event to an analytics server when it is imported). The library uses each one's official opt-out: every OpenVINO probe and
+  measurement runs with `OPENVINO_TELEMETRY_OPTOUT=1`, without changing a value the environment already sets, and the DirectML
+  measurement script calls ONNX Runtime's `disable_telemetry_events()` before each session (ADR-0023).
+- **Writes only where it is told to** (`--file`, `--folder`, `--log`), and the output carries no person or computer names nor
+  the home folder (ADR-0012).

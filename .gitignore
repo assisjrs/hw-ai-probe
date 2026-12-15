@@ -1,4 +1,4 @@
-# Git do hw-ai-probe (10/12/2026): só texto (código, dados, documentos). Caches, ambientes e resultados de medida ficam de fora.
+# Git of hw-ai-probe: text only (code, data, documents). Caches, environments and measurement results stay out.
 *
 !*/
 !.gitignore

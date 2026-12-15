@@ -2,7 +2,7 @@
 (injectable in tests); nothing is written except where the caller says so (--file)."""
 import errno, json, os, re, sys, tempfile
 
-from hw_ai_probe import ai, benchmarks
+from hw_ai_probe import ai, benchmarks, sentinel
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import common
 
@@ -297,7 +297,9 @@ def _seconds(options, default):
 
 
 # ---------------- sentinel: runs, health and the auditable log ----------------
-RUN_FIELDS = {'run': 'the run name or id', 'status': 'ok, error, running, stalled or lost (in logs run, only the end event has it: ok)', 'task': 'what kind of job', 'device': 'where it ran',
+RUN_FIELDS = {'run': 'the run name or id', 'status': 'ok, error, running, stalled or lost (stalled: no heartbeat for more than heartbeat_max_s, or running for more than '
+                        f'{sentinel.SLOW_FACTOR:g} times expected_s; lost: its process is gone without an end event; in logs run, only the end '
+                        'event has it: ok)', 'task': 'what kind of job', 'device': 'where it ran',
                    'started_at': 'start time (ISO 8601 UTC)', 'elapsed_s': 'seconds so far, or in total (in logs run: since the start, at that event)', 'expected_s': 'seconds it was expected to take',
                    'error_class': 'out_of_memory, timeout, device_lost, device_error, missing_file, interrupted, nonzero_exit or unknown',
                    'problem': 'why it is stalled or lost, or the end of the error message (a command that exited non-zero: '
@@ -338,7 +340,9 @@ def register_usage(con, collect=None):
                  fields={'device': 'memory, cpu.0, or the generic id (gpu.0, npu.0…)', 'name': 'commercial name (system memory for the memory row)',
                          'utilization_pct': 'memory: % in use; cpu: % utility on Windows, busy share of /proc/stat on Linux; gpu/npu: the busiest engine',
                          'memory_used_mb': 'memory in use (dedicated, for a GPU)', 'shared_memory_used_mb': 'system memory the GPU/NPU is using',
-                         'memory_mb': 'memory size (dedicated, for a discrete GPU; the same field as in get devices)',
+                         'memory_mb': 'memory the programs can use: the system RAM in the memory row; the dedicated memory of a discrete GPU as the '
+                                      'system reports it now (on Windows it can be below memory_mb in get devices, which is the physical size); free '
+                                      'now = memory_mb - memory_used_mb; null for the CPU, an integrated GPU or an NPU (they use the system memory)',
                          'temperature_c': 'degrees Celsius now (cpu: the hottest ACPI thermal zone on Windows, which may be near the CPU rather '
                                           'than in it; the CPU sensor on Linux; gpu: its plugin); null when the system does not report it',
                          'pcie_generation': 'PCIe generation of the link now (drops when idle to save power; if it stays low '
@@ -416,8 +420,6 @@ def register_config(con):
 
 
 def register_sentinel(con):
-    from hw_ai_probe import sentinel
-
     @con.command('get', 'runs', 'the runs in a log and the state of each one: --log <file.jsonl>', aliases=('run',),
                  columns=('run', 'status', 'task', 'device', 'elapsed_s', 'problem'), fields=RUN_FIELDS, options=('log',))
     def _runs(names, options, rest):

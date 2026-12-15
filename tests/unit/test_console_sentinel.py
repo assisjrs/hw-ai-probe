@@ -102,6 +102,14 @@ def test_explain_runs_describes_each_field_of_the_runs():
     assert 'out_of_memory' in f['error_class'] and 'explain' not in f['error_class']
 
 
+def test_explain_runs_says_when_a_run_is_stalled_or_lost():
+    """status listed its values with no rule: a reader could not tell stalled from running without the README. It names the two
+    limits of stalled (heartbeat_max_s, and the factor of expected_s the sentinel uses) and what lost means"""
+    status = console(collect=lambda: {}).explain('runs')['fields']['status']
+    assert 'heartbeat_max_s' in status and f'{s.SLOW_FACTOR:g} times expected_s' in status
+    assert 'lost' in status and 'without an end event' in status
+
+
 @pytest.mark.parametrize('argv', [('get', 'runs'), ('get', 'health'), ('logs', 'run', 'job-1')])
 def test_a_log_that_does_not_exist_is_an_error(tmp_path, capsys, argv):
     """a wrong --log path answered 'healthy: True' with zero runs: it looked fine. It is an error that says what to check"""

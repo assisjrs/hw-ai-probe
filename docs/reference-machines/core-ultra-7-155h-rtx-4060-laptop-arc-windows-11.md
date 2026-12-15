@@ -47,7 +47,7 @@ Each runtime lives in its own Python environment; the library found them with `s
 | `run benchmark memory` (also `--size-mb 512 -o json`) | GB/s of a checked copy | as expected (below) |
 | `run benchmark disk --folder <new folder>` (also `--size-mb 1024 --file <f.json>`); without `--folder`; `memory --folder` | MB/s of a checked write and unbuffered read, the folder created; the two errors with hints | as expected; the test file is removed, the folder stays |
 | `run benchmark ai` | each chip measured by a runtime, or a row that says what to install | all four chips measured and checked in 404 s (below). Without any runtime: every chip unmeasured in 2 s, with `problem` and `hint`; before the fix, the hint of the Arc offered CUDA (see Problems) |
-| `run benchmark ai gpu.0 gpu.1 --backend directml` | both GPUs measured by DirectML only; a wrong result is rejected by the check | both measured and checked in 64 s, each with its own numbers (the RTX at 71 °C while measured: the adapter goes by its LUID, see CHANGELOG.md, "Não lançado"); on the Arc, the two fp16 matmuls gave wrong results and were rejected (below) |
+| `run benchmark ai gpu.0 gpu.1 --backend directml` | both GPUs measured by DirectML only; a wrong result is rejected by the check | both measured and checked in 64 s, each with its own numbers (the RTX at 71 °C while measured: the adapter goes by its LUID, see CHANGELOG.md, "Unreleased"); on the Arc, the two fp16 matmuls gave wrong results and were rejected (below) |
 | `run benchmark ai gpu.0 gpu.1 --backend vulkan` | the bandwidth of each GPU, checked; no TOPS and no score, but `checked: true` and the LLM ceilings | as expected, in 25 s (below) |
 | `run benchmark ai gpu.1` with OpenVINO, DirectML and Vulkan installed | every runtime measures; the chip keeps a runtime that measured compute | as expected: OpenVINO kept (score 783), the DirectML and Vulkan tests listed in `tests` |
 | `run benchmark ai` errors (`--backend bogus`, `gpu.9`, `--seconds abc`), `run benchmark bogus` | `error:` + `hint:`, exit code 2 | as expected |
@@ -154,7 +154,7 @@ Ceilings in tokens/s, int4, from each chip's best checked bandwidth (the higher 
 
 ## Problems found
 
-Fixed (see CHANGELOG.md, "Não lançado"):
+Fixed (see CHANGELOG.md, "Unreleased"):
 
 - `runs_as` of the NPU's matrix × vector rows was `f16`, where every other row says `fp16` or `fp32`: when OpenVINO does not
   report the execution precision (the NPU), the measurement fell back to the raw OpenVINO type name of the precision hint. It is now
