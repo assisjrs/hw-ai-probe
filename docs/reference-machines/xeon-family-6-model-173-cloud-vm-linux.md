@@ -61,7 +61,7 @@ The declared bandwidth and the AI memory were not recorded.
 
 ## Problems found
 
-Fixed (see CHANGELOG.md, "Unreleased"):
+Fixed (see CHANGELOG.md, 0.4.0):
 
 1. **The OpenVINO measurement ran out of memory.** With 504 MB of L3 the bandwidth matrix is 1024 MB, the measurement passed
    13 GB of RAM and the system killed it; the row of the chip said only "timeout or crash". Only the sizes that fit the free RAM

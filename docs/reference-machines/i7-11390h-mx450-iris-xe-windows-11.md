@@ -127,7 +127,7 @@ int8 and 19% of its fp16 catalogue figures (OpenVINO `DEVICE_GOPS`) and 34% of t
 
 ## Problems found
 
-Fixed (see CHANGELOG.md, "Unreleased"):
+Fixed (see CHANGELOG.md, 0.4.0):
 
 - The MX450 was declared at the Turing tensor-core rate (45.16 int8, 22.58 fp16 TOPS), four times the rate of its cores (11.29 and
   5.64), as a TU117 has no tensor cores: a compute capability 7.5 card with fewer than 30 SMs now counts its core rate.

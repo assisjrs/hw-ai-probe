@@ -6,6 +6,8 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
 This version measures more chips: GPUs through DirectML and through Vulkan, old NVIDIA cards and CPUs in virtual machines. The
 output contract goes to version 2 (measurement conditions, LLM token ceilings per chip). Several commands that used to answer
 "nothing" with exit code 0 now fail with exit code 2: see Changed.
@@ -316,6 +318,7 @@ by a contract.
 - **Output contract** with the same names and units in every command (ADR-0005).
 - **`<verb> <resource>` console** with `api-resources`, `explain`, `completion` and output as a table or JSON.
 
-[Unreleased]: https://github.com/assisjrs/hw-ai-probe/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/assisjrs/hw-ai-probe/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/assisjrs/hw-ai-probe/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/assisjrs/hw-ai-probe/releases/tag/v0.3.0
