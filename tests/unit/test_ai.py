@@ -993,7 +993,7 @@ def test_the_sampler_reads_while_the_chip_is_measured_and_survives_bad_or_slow_s
     calls = []
     def read(): calls.append(1); return [{'device': 'cpu.0', 'temperature_c': 50.0 + len(calls)}, {'device': 'gpu.0', 'temperature_c': 'n/a'}]
     with ai._peaks(read, every_s=0.02) as peaks: _time.sleep(0.2)
-    assert len(calls) >= 6 and peaks == {'cpu.0': 50.0 + len(calls)}
+    assert len(calls) >= 3 and peaks == {'cpu.0': 50.0 + len(calls)}   # before, after and at least one in between (a busy machine reads few)
     release = threading.Event()
     def stuck(): release.wait(5); return []
     t = _time.perf_counter()

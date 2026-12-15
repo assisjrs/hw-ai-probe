@@ -12,7 +12,7 @@ Events (in English, one per line): start, heartbeat, end (status ok), error (err
 Temperatures: Run(..., sensors=fn) and watch_process(..., sensors=fn), fn() → [{'device', 'temperature_c'}] (in the library:
 hw_ai_probe.usage.temperatures); read at the start, at the end and on the heartbeats spaced by sensors_every_s; the run state keeps the
 peak of each device (peak_temperatures). A sensor that fails never stops the run."""
-import collections, datetime, json, math, os, queue, re, subprocess, threading, time
+import collections, datetime, json, math, os, queue, re, subprocess, sys, threading, time
 
 from hw_ai_probe.contract import TIME_FORMAT
 
@@ -23,6 +23,8 @@ TIMEOUT_EXIT_CODE = 124       # the same code as coreutils timeout
 LINES_TO_CLASSIFY = 40      # the last output lines that explain the error
 MESSAGE_SIZE = 300
 SENSORS_EVERY_S = 10.0       # the temperatures go with a heartbeat at most this often (the start and the end always have them)
+PS_TIMEOUT_S = 10            # macOS: ps answers in milliseconds; past this it is stuck and the start time stays unknown
+MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')   # as ps writes them in the C locale
 
 CLASSES = (  # (class, patterns) — the first one that matches wins; order matters: "CUDA error: out of memory" is an out-of-memory
     ('interrupted', (r'KeyboardInterrupt',)),
@@ -197,9 +199,31 @@ def _kernel32():
     return k
 
 
-def process_start(pid):
-    """the time the process was born (seconds since 1970), so a reused pid is not mistaken for it; None if it cannot be known"""
+def lstart_to_epoch(text):
+    """the lstart of ps, asked in UTC and in the C locale ('Tue Dec 15 02:31:23 2026') → seconds since 1970; None if it is not that"""
     try:
+        _, month, day, clock, year = text.split()
+        hour, minute, second = (int(x) for x in clock.split(':'))
+        return datetime.datetime(int(year), MONTHS.index(month) + 1, int(day), hour, minute, second, tzinfo=datetime.timezone.utc).timestamp()
+    except (AttributeError, ValueError): return None
+
+
+def _lstart(pid):
+    """when the process started, as ps writes it (macOS). ps writes it in the time zone and language of its environment, so it is
+    asked in UTC and in the C locale: the same text on every machine. None if ps is missing, failed or the process is gone"""
+    try:
+        r = subprocess.run(['ps', '-p', str(int(pid)), '-o', 'lstart='], capture_output=True, text=True, timeout=PS_TIMEOUT_S,
+                           env={**os.environ, 'LC_ALL': 'C', 'TZ': 'UTC'})
+    except (OSError, ValueError, subprocess.SubprocessError): return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def process_start(pid, system=None, ps=None):
+    """the time the process was born (seconds since 1970), so a reused pid is not mistaken for it; None if it cannot be known.
+    Windows: GetProcessTimes; Linux: /proc; macOS: ps, to the second. system: sys.platform, to say which system this is; ps: the
+    function that gives the lstart of ps on macOS"""
+    try:
+        if (system or sys.platform) == 'darwin': return lstart_to_epoch((ps or _lstart)(pid))   # macOS has no /proc
         if os.name == 'nt':
             import ctypes
             k = _kernel32(); h = k.OpenProcess(0x1000, False, int(pid))          # PROCESS_QUERY_LIMITED_INFORMATION

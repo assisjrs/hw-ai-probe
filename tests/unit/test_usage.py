@@ -44,6 +44,34 @@ def test_ram_and_the_whole_reading(monkeypatch):
     assert [x['device'] for x in r] == ['memory', 'cpu.0', 'gpu.0', 'gpu.1', 'npu.0']
 
 
+VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               10000.
+Pages active:                            200000.
+Pages inactive:                           50000.
+Pages speculative:                         4000.
+Pages throttled:                              0.
+Pages wired down:                         90000.
+Pages purgeable:                           1000.
+"Translation faults":                 123456789.
+"""
+
+
+def test_on_macos_the_ram_comes_from_sysctl_and_vm_stat():
+    """macOS has no /proc/meminfo: the total is hw.memsize and what is available is the free, inactive and speculative pages of
+    vm_stat. The defect: the memory row of get usage came out null there"""
+    asked = []
+    def run(cmd):
+        asked.append(cmd); return '8589934592\n' if cmd[0] == 'sysctl' else VM_STAT
+    assert usage._memory(system='Darwin', run_cmd=run) == {'memory_mb': 8192, 'memory_available_mb': 1000}   # 64000 pages of 16 KiB
+    assert asked == [['sysctl', '-n', 'hw.memsize'], ['vm_stat']]
+
+
+def test_on_macos_a_command_that_does_not_answer_leaves_the_ram_unknown():
+    assert usage._memory(system='Darwin', run_cmd=lambda cmd: None) == {'memory_mb': None, 'memory_available_mb': None}
+    only_total = usage._memory(system='Darwin', run_cmd=lambda cmd: '8589934592' if cmd[0] == 'sysctl' else 'vm_stat: no statistics')
+    assert only_total == {'memory_mb': 8192, 'memory_available_mb': None}
+
+
 def test_without_counters_only_ram_and_also_off_windows(monkeypatch):
     monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 1000, 'memory_available_mb': 500})
     r = usage.read(counters=lambda: [], dxgi=lambda: DXGI, system='Windows', readings=lambda: [])      # the GPUs show up, with unknown usage

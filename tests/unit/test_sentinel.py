@@ -243,3 +243,26 @@ def test_health_does_not_break_on_temperatures_written_by_other_code(tmp_path):
     state = s.health(str(log))[0]
     assert state['peak_temperatures'] == [{'device': 'gpu.0', 'temperature_c': 70}]
     assert contract.validate([state], 'get runs') == []
+
+
+def test_on_macos_the_process_start_comes_from_ps():
+    """macOS has no /proc: ps says when the process started (lstart). The defect: the start and process events came out without
+    pid_started_at there, so a reused pid could be taken for the run's process"""
+    import datetime
+    utc = datetime.timezone.utc
+    assert s.process_start(77, system='darwin', ps=lambda pid: 'Tue Dec 15 02:31:23 2026\n') == datetime.datetime(2026, 12, 15, 2, 31, 23, tzinfo=utc).timestamp()
+    assert s.process_start(77, system='darwin', ps=lambda pid: 'Mon Dec  7 09:05:01 2026\n') == datetime.datetime(2026, 12, 7, 9, 5, 1, tzinfo=utc).timestamp()
+    for unknown in (None, '', 'ps: no such process', 'Seg Dez 15 02:31:23 2026'):
+        assert s.process_start(77, system='darwin', ps=lambda pid: unknown) is None
+
+
+def test_on_macos_ps_is_asked_in_utc_and_in_the_c_locale(monkeypatch):
+    """lstart is written in the time zone and language of the environment: asked in UTC and in the C locale it reads the same on
+    every machine. The defect it catches: a start time off by the time zone, or unreadable in another language"""
+    calls = []
+    def run(cmd, **kw):
+        calls.append((cmd, kw)); return subprocess.CompletedProcess(cmd, 0, 'Tue Dec 15 02:31:23 2026\n', '')
+    monkeypatch.setattr(s.subprocess, 'run', run)
+    assert s._lstart(77) == 'Tue Dec 15 02:31:23 2026\n'
+    cmd, kw = calls[0]
+    assert cmd == ['ps', '-p', '77', '-o', 'lstart='] and kw['env']['TZ'] == 'UTC' and kw['env']['LC_ALL'] == 'C' and kw['timeout']

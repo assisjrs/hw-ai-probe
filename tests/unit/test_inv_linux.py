@@ -130,6 +130,14 @@ def test_flag_map_and_precisions():
     assert instructions.from_flags('fpu pni avx2 asimd'.split()) == ['sse3', 'avx2', 'neon']
     assert instructions.cpu_precisions(['avx2']) == ['fp32', 'int8'] and instructions.cpu_precisions([]) == ['fp32']
     assert instructions.cpu_precisions(['amx_bf16', 'amx_int8']) == ['fp32', 'bf16', 'int8']
+
+
+def test_neon_on_a_32_bit_arm_linux():
+    """a 32-bit ARM kernel writes 'neon' in /proc/cpuinfo ('asimd' is the name on 64 bits). The defect: there NEON was left out of
+    the instructions, and int8 out of the precisions"""
+    flags = 'half thumb fastmult vfp edsp neon vfpv3 tls vfpv4 idiva idivt vfpd32 lpae evtstrm crc32'.split()
+    assert instructions.from_flags(flags) == ['neon'] and 'int8' in instructions.cpu_precisions(instructions.from_flags(flags))
+    assert instructions.from_flags(['neon', 'asimd']) == ['neon']                       # both names: listed once
     assert instructions.cpu_precisions(['avx512_fp16', 'avx2']) == ['fp32', 'fp16', 'int8']   # fp16 computed natively
 
 

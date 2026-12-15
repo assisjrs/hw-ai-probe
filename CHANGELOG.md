@@ -158,6 +158,8 @@ output contract goes to version 2 (measurement conditions, LLM token ceilings pe
 - **Declared RAM bandwidth on Linux without root:** the memory modules came only from `dmidecode`, which needs root. They now
   come from the DMI table that udev already makes readable to everyone.
 - **`precisions` lists `fp16`** on a CPU with `avx512_fp16`.
+- **NEON on a 32-bit ARM Linux (not officially supported):** the kernel writes `neon` there (`asimd` on 64 bits), and it was
+  left out of the CPU `instructions`, and `int8` out of its `precisions`.
 - **PCIe of a chip without a link (Linux):** an integrated GPU came out with `max_pcie_lane_count: 255`; a width that is not
   real is `null`.
 - **Description of `max_pcie_lane_count`:** it is the most the chip supports, not the width of the link; `explain` says so and
@@ -171,6 +173,10 @@ output contract goes to version 2 (measurement conditions, LLM token ceilings pe
 - **`logs run --follow` of a lost run:** it waited forever. It now prints what there is and ends with an error (`run lost`,
   exit code 2). A run is `lost` only when neither the watcher nor the child is alive, and `--follow` reads only the events of
   the run it follows and prints its JSON in ASCII, like the rest of the console.
+- **Memory and runs on macOS (not officially supported):** the memory row of `get usage` came out empty, and a run was
+  recorded without `pid_started_at`, so `get health` could take another process with the same pid for the run's. The memory
+  comes from `sysctl` and `vm_stat` (what is available is the free, inactive and speculative pages), and the process data from
+  `ps`, to the second.
 
 **Console**
 - **`--output=<format>`** is accepted like `--output <format>`, as `--option=value` already was for the other options.

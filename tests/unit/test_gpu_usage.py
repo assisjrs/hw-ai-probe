@@ -57,3 +57,11 @@ def test_the_reading_stores_nothing(nvidia_smi):
 def test_parents_has_this_process_and_its_parent():
     from hw_ai_probe import processes
     assert processes.parents_of()[os.getpid()] == os.getppid()
+
+
+def test_on_macos_the_parents_come_from_ps():
+    """macOS has no /proc: the table comes from ps (pid and parent pid, without headers). The defect: it came out empty there"""
+    from hw_ai_probe import processes
+    table = '    1     0\n  345     1\n 1292   345\nps: a line that is not two numbers\n'
+    assert processes.parents_of(system='darwin', ps=lambda: table) == {1: 0, 345: 1, 1292: 345}
+    assert processes.parents_of(system='darwin', ps=lambda: None) == {}                      # ps missing or failed
