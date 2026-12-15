@@ -66,6 +66,8 @@ output contract goes to version 2 (measurement conditions, LLM token ceilings pe
 - **`run benchmark disk --folder` creates the missing folder** (and the folders above it) and keeps it, as `--file` already did;
   it used to stop with `folder not found`. A path that cannot become a folder gives `could not create the folder`; a file given
   as a folder gives `not a folder`.
+- **Dates in the measurements file carry seconds:** `measured_at` and `updated_at` are written as `YYYY-mm-ddTHH:MM:SSZ`, like
+  the run log (they had minutes only). Files already written stay valid.
 - **Files written by `--file` end lines with LF on Windows too** (they used CRLF), like the measurements file.
 - **The agent skill (`get skill`) stands on its own:** it no longer points to the README, and it leaves the meaning of each
   field to `explain`. It now says how to install and check, what to ask the user before doing (installing anything, writing the

@@ -2,22 +2,22 @@
 device (cpu.0, gpu.0, npu.0…). Only what was MEASURED; what is decided (preferences, locks, limits) stays with
 whoever decides (the program that uses the library).
 No state: the caller says the file.
-  {"schema": "hw-ai-probe/measurements/v2", "updated_at": "2026-12-10T16:00Z",
-   "tasks": {"task-a": {"gpu.0": {"value": 47.4, "unit": "x realtime", "quality": "...", "checked": true, "measured_at": "...", "source": "..."}}}}
+  {"schema": "hw-ai-probe/measurements/v2", "updated_at": "2026-12-10T16:00:00Z",
+   "tasks": {"task_a": {"gpu.0": {"value": 47.4, "unit": "x realtime", "quality": "...", "checked": true, "measured_at": "...", "source": "..."}}}}
 checked: true = the result matched the reference; false = it ran with a wrong result or did not run; null = no automatic check yet."""
 import json, os, time
+
+from hw_ai_probe.contract import TIME_FORMAT
 
 SCHEMA_ID = 'hw-ai-probe/measurements/v2'      # v2 (updated_at, measured_at: a point in time ends with _at)
 FIELDS = ('value', 'unit', 'quality', 'checked', 'measured_at', 'source')
 TYPE_ORDER = ('cpu', 'gpu', 'npu')
 
 
-DATE_FORMAT = '%Y-%m-%dT%H:%MZ'      # every date in UTC, YYYY-mm-ddTHH:MMZ
-
 
 def now(t=None):
-    """the date of now (or of the instant t, in seconds since 1970) in the library format"""
-    return time.strftime(DATE_FORMAT, time.gmtime(time.time() if t is None else t))
+    """the date of now (or of the instant t, in seconds since 1970) in the library format (UTC, YYYY-mm-ddTHH:MM:SSZ)"""
+    return time.strftime(TIME_FORMAT, time.gmtime(time.time() if t is None else t))
 
 
 _date_now = now              # write() has a parameter called now (the date given by the caller)

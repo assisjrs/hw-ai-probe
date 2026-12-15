@@ -14,6 +14,8 @@ hw_ai_probe.usage.temperatures); read at the start, at the end and on the heartb
 peak of each device (peak_temperatures). A sensor that fails never stops the run."""
 import collections, datetime, json, math, os, queue, re, subprocess, threading, time
 
+from hw_ai_probe.contract import TIME_FORMAT
+
 SLOW_FACTOR = 3.0                 # more than 3× the expected time without finishing: stalled
 RECENT_HEARTBEAT_S = 60          # a sign of life newer than this holds back 'lost' (the process grandchildren still write)
 START_DIFFERENCE_S = 2.0          # a pid with a different birth time is another process (Windows reuses pids)
@@ -47,7 +49,7 @@ def _reading(x):
     return {'device': str(x['device']), 'temperature_c': t}
 
 
-def _iso(t): return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')   # ISO 8601 UTC with Z
+def _iso(t): return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime(TIME_FORMAT)   # the library format: ISO 8601 UTC with Z
 
 
 def _iso_or_none(t): return _iso(t) if t is not None else None

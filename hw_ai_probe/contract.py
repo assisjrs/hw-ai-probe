@@ -5,7 +5,8 @@ import datetime, functools, json, math, os, re
 FILE_PATH = os.path.join(os.path.dirname(__file__), 'contract.json')
 NAME = re.compile(r'^[a-z][a-z0-9]*(_[a-z0-9]+)*$')
 BASIC_TYPES = {'str': (str,), 'bool': (bool,), 'count': (int,), 'int': (int,), 'num': (int, float), 'time': (str,), 'raw': (dict,)}
-TIME_PATTERN = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$')       # ISO 8601 in UTC, with Z (minutes are enough in the measurements)
+TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'                                             # how every date is written: ISO 8601 in UTC, with seconds and Z
+TIME_PATTERN = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$')       # what is accepted when read: the measurements written before the seconds have none
 MEASURES = ('int', 'num')
 
 

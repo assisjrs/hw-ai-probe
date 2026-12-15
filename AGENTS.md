@@ -122,8 +122,9 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   read the outcome; do not chain a commit after tests blindly.
 - **Every benchmark self-checks.** A result always carries `checked` and `check` (e.g. the sha256 of what was copied or read
   back). There is no "unchecked" measurement: if a result cannot be verified automatically, design a check before shipping it.
-- **Dates in UTC, format `YYYY-mm-ddTHH:MMZ`** in every date the library writes (today, the measurements file: `measured_at`,
-  `updated_at`). The one documented exception is the run log (`event_at`, `started_at`): ISO 8601 UTC with seconds.
+- **Dates in UTC, ISO 8601 with seconds (`YYYY-mm-ddTHH:MM:SSZ`)** in every date the library writes (the measurements file
+  and the run log). The format is `TIME_FORMAT` in `contract.py`; a measurements file written before the seconds, with minutes
+  only, stays valid when read.
 - **Language.** The code is in English: module, function, class and variable names, comments, docstrings, and everything a
   user or a machine sees (commands, help, errors, hints, JSON keys and values, package metadata). The project is moving to
   English as its first language, gradually: new documents for people are written in English (`docs/reference-machines/`); the
