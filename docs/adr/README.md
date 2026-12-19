@@ -31,3 +31,4 @@ não é óbvia pela leitura.
 | [0022](0022-gpu-integrada-no-linux-pela-topologia-pci.md) | No Linux, a GPU integrada é reconhecida pela topologia PCI | Aceito |
 | [0023](0023-telemetria-dos-runtimes-desligada.md) | A telemetria própria dos runtimes de IA sai desligada | Aceito |
 | [0024](0024-banda-pelo-vulkan.md) | O Vulkan mede só a banda de memória das GPUs | Aceito |
+| [0025](0025-int4-conferido-pela-ram.md) | O teste int4 também se confere pela RAM que o modelo compilado ocupa | Aceito |

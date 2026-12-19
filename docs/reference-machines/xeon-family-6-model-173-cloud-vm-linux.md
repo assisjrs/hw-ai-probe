@@ -78,3 +78,7 @@ Fixed (see CHANGELOG.md, 0.4.0):
 Open:
 
 - Not validated again after 2026-12-13 (see the top of this file).
+- **The int4 test counted weights the runtime had unpacked.** Compiling the int4 model on this CPU took about 8× the int4 weights
+  in RAM (512 MB of weights: the process went from 0.6 to 4.7 GB) while the compiled model showed them in `i4`, so the
+  9.6 GB/s above is counted at half a byte per weight. Since ADR-0025 such a test is not counted; expected here on the next run:
+  `int4 LLM decode` not checked, with a note giving the RAM it took. Not run again on this machine yet.
