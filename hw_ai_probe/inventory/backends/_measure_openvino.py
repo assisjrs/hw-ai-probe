@@ -10,7 +10,7 @@ Bandwidth: matrix × vector (reads the whole matrix on each inference, like an L
 Also: the process time to the first checked result (startup_s), the compile time (compile_s) and the release time (release_s)."""
 import time
 T0 = time.perf_counter()
-import gc, json, math, sys
+import gc, json, math, os, sys
 
 import numpy as np
 import openvino as ov
@@ -22,6 +22,8 @@ FP16_ONLY = ('attn',)            # attention is measured in fp16 (int8 attention
 INT4_K = 16384                 # matrix × vector with int4 weights, like an LLM generating each token; the rows come from the size
 INT4_BLOCKS = 16               # the int4 weights and their NumPy reference are built in this many blocks of rows: the whole matrix in
                                # int8 or float32 never sits in RAM (it took ~20x the weights: 1024 MB of weights passed 13 GB)
+INT4_RAM_FACTOR = 2            # a compiled model that takes more RAM than this many times the int4 weights holds them unpacked (bf16
+                               # is 4x, fp32 8x), even when it shows them in i4: its bandwidth is not half a byte per weight (ADR-0025)
 # the bandwidth: several sizes the library picks above twice the cache, and the best counts (on the integrated GPU, the runtime
 # switches path with giant weights and the 'bandwidth' drops because of software — in one measurement, 128 MB → 45 GB/s and
 # 512 MB → 7 GB/s —, so a single size will not do)
@@ -86,6 +88,25 @@ def _int4_weights(cm):
         if 'runtimePrecision' in info and info['runtimePrecision'].astype(str).lower() in ('i4', 'u4'): return True
         constants += kind in ('const', 'constant')
     return False if constants else None
+
+
+def _rss_mb():
+    """the RAM this process holds now (resident set on Linux, working set on Windows), in MB; None where it cannot be read"""
+    try:
+        if sys.platform == 'win32':
+            import ctypes
+            from ctypes import wintypes
+            class Counters(ctypes.Structure):                               # PROCESS_MEMORY_COUNTERS
+                _fields_ = [('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD)] + [(name, ctypes.c_size_t) for name in (
+                    'PeakWorkingSetSize', 'WorkingSetSize', 'QuotaPeakPagedPoolUsage', 'QuotaPagedPoolUsage',
+                    'QuotaPeakNonPagedPoolUsage', 'QuotaNonPagedPoolUsage', 'PagefileUsage', 'PeakPagefileUsage')]
+            counters = Counters(); counters.cb = ctypes.sizeof(counters)
+            current = ctypes.windll.kernel32.GetCurrentProcess; current.restype = wintypes.HANDLE
+            read = ctypes.windll.psapi.GetProcessMemoryInfo
+            read.argtypes = (wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD); read.restype = wintypes.BOOL
+            return counters.WorkingSetSize // 2 ** 20 if read(current(), ctypes.byref(counters), counters.cb) else None
+        with open('/proc/self/statm') as f: return int(f.read().split()[1]) * os.sysconf('SC_PAGE_SIZE') // 2 ** 20
+    except Exception: return None                                           # noqa: BLE001 — another system: not known
 
 
 TIME_WINDOWS = 3                   # the time of each test in 3 windows; the median counts (ADR-0006)
@@ -324,10 +345,13 @@ def _int4(core, dev, rng, seconds, out, mb):
         packed, scale, ref = _int4_data(rng, n, k, vv)
         w = op.multiply(op.convert(op.constant(ov.Tensor(packed, [n, k], ov.Type.i4)), ov.Type.f16), op.constant(scale.astype(np.float16)))
         v = op.parameter([1, k], ov.Type.f32, name='v')
-        cm = core.compile_model(ov.Model([op.matmul(v, op.convert(w, ov.Type.f32), False, True)], [v]), dev,
-                                {'PERFORMANCE_HINT': 'LATENCY', 'INFERENCE_PRECISION_HINT': 'f16'})
-        weights = _int4_weights(cm)
+        model = ov.Model([op.matmul(v, op.convert(w, ov.Type.f32), False, True)], [v]); ram_before = _rss_mb()
+        cm = core.compile_model(model, dev, {'PERFORMANCE_HINT': 'LATENCY', 'INFERENCE_PRECISION_HINT': 'f16'})
+        ram_after = _rss_mb(); weights = _int4_weights(cm)
         if weights is False: out['check'].append(f'{label}: weights unpacked by the runtime (not counted)'); return
+        if weights and None not in (ram_before, ram_after) and ram_after - ram_before > INT4_RAM_FACTOR * mb:
+            out['check'].append(f'{label}: the compiled model took {ram_after - ram_before} MB of RAM for {mb} MB of int4 weights '
+                                '(weights unpacked by the runtime, not counted)'); return
         t['runs_as'] = 'int4' if weights else None                            # the weights precision; None: the runtime does not show it
         if weights is None: out['check'].append(f'{label}: this runtime does not show the weights format')
         r = cm.create_infer_request(); t0 = time.perf_counter(); y = r.infer({0: vv})[0]; first_s = time.perf_counter() - t0

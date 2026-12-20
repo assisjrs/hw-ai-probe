@@ -119,24 +119,57 @@ def test_the_int4_test_needs_little_more_ram_than_its_weights(mod, monkeypatch):
     assert peak <= 3 * mb, f'{peak:.1f} MB of RAM for {mb} MB of int4 weights'
 
 
+def _int4_runtime(monkeypatch, mod, factor=1):
+    """a runtime that computes the int4 product from what it was given (unpacks the int4, scales, multiplies), times 'factor':
+    1 is the right answer. Returns the core and what was built (the packed weights in 'tensors', the scales in 'scale')"""
+    np = pytest.importorskip('numpy'); built = {}
+    def runtime_answer(v):
+        p = built['tensors'][0]; low = (p & 0x0F).astype(np.int8); high = (p >> 4).astype(np.int8)
+        low[low > 7] -= 16; high[high > 7] -= 16
+        w = np.empty((p.shape[0], p.shape[1] * 2), dtype=np.float32); w[:, 0::2] = low; w[:, 1::2] = high
+        return factor * (v @ (w * built['scale']).T)
+    core, built['tensors'] = _fake_runtime(monkeypatch, mod, runtime_answer)
+    monkeypatch.setattr(mod.op, 'multiply', lambda a, b: built.setdefault('scale', b.astype(np.float32)) is not None and a)
+    return core, built
+
+
 def test_the_int4_reference_matches_the_packed_weights(mod, monkeypatch):
     """the reference built in blocks is the same product the runtime computes from the packed weights and the scales: a runtime
     that answers it exactly checks (and a wrong answer does not)"""
     np = pytest.importorskip('numpy')
     def int4_checked(factor):
-        built = {}
-        def runtime_answer(v):                                             # what the chip computes: unpack the int4, scale, multiply
-            p = built['tensors'][0]; low = (p & 0x0F).astype(np.int8); high = (p >> 4).astype(np.int8)
-            low[low > 7] -= 16; high[high > 7] -= 16
-            w = np.empty((p.shape[0], p.shape[1] * 2), dtype=np.float32); w[:, 0::2] = low; w[:, 1::2] = high
-            return factor * (v @ (w * built['scale']).T)
-        core, built['tensors'] = _fake_runtime(monkeypatch, mod, runtime_answer)
-        monkeypatch.setattr(mod.op, 'multiply', lambda a, b: built.setdefault('scale', b.astype(np.float32)) is not None and a)
+        core, _ = _int4_runtime(monkeypatch, mod, factor)
         out = {'tests': [], 'check': []}
         mod._int4(core, 'CPU', np.random.default_rng(0), 0.01, out, 1)
         return out['tests'][0]['checked']
     assert int4_checked(1) is True
     assert int4_checked(2) is False
+
+
+def test_int4_weights_the_runtime_unpacked_in_ram_are_not_counted(mod, monkeypatch):
+    """OpenVINO 2026.5 on a CPU with AMX showed the weights constant in i4, so the test counted half a byte per weight, but the
+    compiled model took ~8x the int4 weights in RAM (512 MB of weights: the process went from 0.6 to 4.7 GB): the weights it reads
+    are not int4. A compiled model that takes more than INT4_RAM_FACTOR times the weights does not count; near the size of the
+    weights (an i7-4500U: +270 MB for 256 MB) it does"""
+    np = pytest.importorskip('numpy')
+    def int4_test(growth_mb):
+        core, _ = _int4_runtime(monkeypatch, mod)
+        compiled = core.compile_model(); ram = {'mb': 600}                  # it answers right and shows the weights in i4
+        compiled.ops = [_Op(layerType='Const', runtimePrecision='i4'), _Op(layerType='FullyConnected', runtimePrecision='i4')]
+        core.compile_model = lambda *a, **k: ram.update(mb=ram['mb'] + growth_mb) or compiled
+        monkeypatch.setattr(mod, '_rss_mb', lambda: ram['mb'])
+        out = {'tests': [], 'check': []}
+        mod._int4(core, 'CPU', np.random.default_rng(0), 0.01, out, 1)    # 1 MB of int4 weights
+        return out['tests'][0], out['check']
+    test, notes = int4_test(8)
+    assert test['checked'] is False and test['bandwidth_gb_s'] is None
+    assert any('8 MB of RAM for 1 MB of int4 weights' in n for n in notes), notes
+    test, _ = int4_test(1)
+    assert test['checked'] is True and test['runs_as'] == 'int4'
+    monkeypatch.setattr(mod, '_rss_mb', lambda: None)                      # RAM not readable: the compiled model decides, as before
+    core, _ = _int4_runtime(monkeypatch, mod)
+    out = {'tests': [], 'check': []}; mod._int4(core, 'CPU', np.random.default_rng(0), 0.01, out, 1)
+    assert out['tests'][0]['checked'] is True
 
 
 def test_the_bandwidth_matrix_is_not_copied_on_the_host(mod, monkeypatch):

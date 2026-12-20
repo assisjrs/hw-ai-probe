@@ -6,6 +6,12 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+### Changed
+- **The OpenVINO int4 test no longer counts weights the runtime unpacked in RAM (ADR-0025):** on a CPU where the compiled model
+  showed the weights in int4 but took about 8× their size in RAM (a Xeon with AMX), the test came out `checked` with a bandwidth
+  counted at half a byte per weight, below what is really read. When the compiled model takes more than twice the int4 weights in
+  RAM, the test now comes out not counted, with a note giving both sizes. GPUs and NPUs are unchanged.
+
 ## [0.4.0] - 2026-12-15
 
 This version measures more chips: GPUs through DirectML and through Vulkan, old NVIDIA cards and CPUs in virtual machines. The
