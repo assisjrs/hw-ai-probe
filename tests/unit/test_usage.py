@@ -28,6 +28,12 @@ def test_each_adapter_with_its_busiest_engine_and_memory_in_use():
     assert a['0x00000000_0x000000c3']['neural'] is True and a['0x00000000_0x000000c3']['utilization_pct'] == 40.0
 
 
+def test_the_programs_on_one_engine_add_up():
+    """each program has a sample of its own: a card kept busy by two of them showed only the last one read"""
+    def on_the_3d_engine(pid, v): return {'c': 'utilization percentage', 'i': f'pid_{pid}_luid_0x00000000_0x000000a1_phys_0_eng_0_engtype_3d', 'v': v}
+    assert usage.adapters([on_the_3d_engine(10, 45.0), on_the_3d_engine(11, 30.0)])['0x00000000_0x000000a1']['utilization_pct'] == 75.0
+
+
 def test_devices_with_the_generic_id_and_the_dxgi_name():
     d = usage.devices(usage.adapters(SAMPLES), DXGI)
     n = {'temperature_c': None, 'clock_mhz': None, 'pcie_generation': None, 'pcie_lane_count': None}                       # the two new fields (no reading: null)

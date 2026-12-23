@@ -63,6 +63,12 @@ def test_a_clip_that_is_not_the_source_does_not_check(tmp_path):
     assert not r['checked'] and rows['gpu.0']['h264_encode_fps'] is None and 'SSIM 41.0%' in rows['gpu.0']['check']
 
 
+def test_a_ruined_clip_is_not_the_one_the_chips_read(tmp_path):
+    """without a software encoder, the clip to decode comes from the first chip that encodes it well: never from one that ruined it"""
+    r, rows = measure(FakeFfmpeg(tmp_path, encoders=['h264_nvenc'], ssim='0.41'), ['gpu.0'])
+    assert rows['gpu.0']['h264_decode_fps'] is None and 'no h264 clip to read' in rows['gpu.0']['check']
+
+
 def test_frames_that_differ_from_the_cpu_do_not_check(tmp_path):
     r, rows = measure(FakeFfmpeg(tmp_path, other_frames=('-hwaccel cuda',)), ['gpu.0'])
     assert not r['checked'] and rows['gpu.0']['h264_decode_fps'] is None and 'differ from what the CPU decodes' in rows['gpu.0']['check']

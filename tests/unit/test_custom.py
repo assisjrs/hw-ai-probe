@@ -160,6 +160,11 @@ def test_the_usage_of_every_device_is_kept_while_it_runs(run):
     assert r['result']['device_memory_mb'] == 800 and r['sample_count'] >= 2
 
 
+def test_a_memory_peak_between_two_readings_counts():
+    """the RAM is read every quarter of a second: a program that took it and gave it back in between looked smaller than it is"""
+    assert custom._process_memory([(100, 100), (90, 180)]) == 180 and custom._process_memory([(200, 120)]) == 200
+
+
 def test_a_sensor_that_fails_does_not_stop_the_benchmark(run):
     def broken(inv): raise OSError('no sensor')
     r = run("print('ok')", usage_fn=broken)
