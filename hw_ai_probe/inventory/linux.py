@@ -185,6 +185,13 @@ def _by_pci(ctx, dirs, kind, pci_class, lspci, vm=False):
     return out
 
 
+def render_node(ctx, d):
+    """the DRM render node of a card of the inventory (/dev/dri/renderD129), by its PCI address; None when the system gives none"""
+    slot = (d.get('raw') or {}).get('pci_slot')
+    nodes = [n for n in ctx.list_all(f'sys/bus/pci/devices/{slot}/drm') if re.fullmatch(r'renderD\d+', n)] if slot else []
+    return f'/dev/dri/{nodes[0]}' if nodes else None
+
+
 PCIE_LANE_COUNTS = (1, 2, 4, 8, 12, 16, 32)    # the widths a PCIe link can have; sysfs says 255 when there is no link
 
 

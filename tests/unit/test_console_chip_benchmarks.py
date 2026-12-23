@@ -26,10 +26,10 @@ def calls(monkeypatch):
 def test_the_options_reach_the_benchmark(capsys, calls, tmp_path):
     assert run_cmd(capsys, 'concurrency', 'gpu.0', '--copies', '2', '--memory-mb', '5000', '--seconds', '4', '--backend', 'cuda')[0] == 0
     assert run_cmd(capsys, 'vram')[0] == run_cmd(capsys, 'image', '--seconds', '1')[0] == 0
-    code, out, err = run_cmd(capsys, 'video', 'cpu.0', 'gpu.0', '--file', str(tmp_path / 'v.json'))
+    code, out, err = run_cmd(capsys, 'video', 'cpu.0', 'gpu.0', '--folder', str(tmp_path / 'clips'), '--file', str(tmp_path / 'v.json'))
     assert code == 0 and json.loads((tmp_path / 'v.json').read_text())['benchmark'] == 'video' and 'battery' in err
     assert calls == [('concurrency', ['gpu.0'], {'seconds': 4.0, 'copies': 2, 'memory_mb': 5000, 'backends': ['cuda']}),
-                     ('vram', None, {'backends': None}), ('image', None, {'seconds': 1.0, 'backends': None}), ('video', ['cpu.0', 'gpu.0'], {})]
+                     ('vram', None, {'backends': None}), ('image', None, {'seconds': 1.0, 'backends': None}), ('video', ['cpu.0', 'gpu.0'], {'folder': str(tmp_path / 'clips')})]
     assert 'COPY_COUNT' in out and 'long text' not in out                       # the table has the columns of this benchmark, not the AI ones
 
 
@@ -37,7 +37,7 @@ def test_the_options_reach_the_benchmark(capsys, calls, tmp_path):
     (('concurrency', '--copies', '0'), 'invalid --copies: 0'), (('concurrency', '--copies'), 'missing value for --copies'),
     (('concurrency', '--memory-mb', 'x'), 'invalid --memory-mb: x'), (('vram', '--seconds', '1'), '--seconds does not apply to run benchmark vram'),
     (('video', '--backend', 'cuda'), '--backend does not apply to run benchmark video'), (('image', 'gpu.9'), 'unknown device: gpu.9'),
-    (('image', '--backend', 'vulkan'), 'unknown backend: vulkan')])
+    (('image', '--backend', 'vulkan'), 'unknown backend: vulkan'), (('image', '--folder', 'x'), '--folder does not apply to run benchmark image')])
 def test_a_wrong_use_fails_before_measuring(capsys, calls, argv, error):
     code, out, _ = run_cmd(capsys, *argv, '-o', 'json')
     assert code == 2 and json.loads(out)['error'] == error and json.loads(out)['hint'] and calls == []

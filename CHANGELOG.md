@@ -15,8 +15,9 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
   does it without an error, many times slower) or the card refuses more (ADR-0027). It needs PyTorch with CUDA.
 - **`run benchmark image [device...]`:** 1080p frames per second of image effects without AI (blur, sharpen, glow, vignette), counting
   the way of the frame to the chip and back (ADR-0028).
-- **`run benchmark video [device...]`:** 1080p frames per second that each chip compresses and reads in H.264, HEVC and AV1, with the
-  ffmpeg installed on the machine (ADR-0029). The arguments for AMD GPUs are there, but were not tried on a card yet.
+- **`run benchmark video --folder <folder> [device...]`:** 1080p frames per second that each chip compresses and reads in H.264, HEVC and AV1, with the
+  ffmpeg installed on the machine (ADR-0029). The test clip (about 200 MB) is kept in `--folder` only during the measure. The
+  arguments for AMD GPUs are there, but were not tried on a card yet.
 - **Contract version 3:** the outputs of the four benchmarks above, and the unit `_fps`. No existing field changed.
 
 ### Changed

@@ -3,9 +3,9 @@
 decoded frame with what the CPU decodes (ADR-0029)."""
 import os, re, subprocess, tempfile
 
-from hw_ai_probe import chips
+from hw_ai_probe import benchmarks, chips
 from hw_ai_probe.console import Error
-from hw_ai_probe.inventory import common
+from hw_ai_probe.inventory import common, linux
 from hw_ai_probe.inventory.backends import _video
 
 CODECS = ('h264', 'hevc', 'av1')
@@ -18,6 +18,7 @@ SECONDS_PER_TEST = 3.0
 STEP_LIMIT_S = 180
 CLIP = ('-stream_loop', '-1', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', f'{WIDTH}x{HEIGHT}', '-r', str(RATE), '-i')
 EMPTY = {f'{c}_{way}_fps': None for c in CODECS for way in ('encode', 'decode')}
+NO_FOLDER = 'pass a folder for the test clip (about 200 MB, deleted at the end): hw-ai-probe run benchmark video --folder <folder>'
 NO_FFMPEG = 'install ffmpeg (https://ffmpeg.org/download.html) and put it in the PATH'
 
 
@@ -110,9 +111,17 @@ class Ffmpeg:
         return {'decode_fps': fps, 'problem': problem}
 
 
-def _measure_chip(d, system, encoders, tool):
-    engine = _video.engine(d, system)
+def _place(ctx, d, system):
+    """what tells ffmpeg which card this is: its render node (Linux) or its adapter number (Windows); None when the system gives none"""
+    if system == 'Linux': return linux.render_node(ctx, d)
+    index = (d.get('raw') or {}).get('dxgi_index')
+    return None if index is None else str(index)
+
+
+def _measure_chip(d, system, encoders, tool, place=None):
+    engine = _video.engine(d, system, place)
     if not engine: return {'problem': 'no video engine of this device that ffmpeg can use', 'hint': None}
+    if engine.get('problem'): return engine
     tests, row, notes, wrong = [], {}, [], False
     for codec in CODECS:
         c = engine['codecs'][codec]; env = engine.get('env')
@@ -135,15 +144,20 @@ def _measure_chip(d, system, encoders, tool):
                                 'hint': 'update the device driver and ffmpeg'})}
 
 
-def measure(inv, ctx, devices=None, seconds=SECONDS_PER_TEST, run=_run, **conditions):
-    """encodes and decodes with the video engine of each chip; an NPU, which has none, only shows up when asked for by name"""
+def measure(inv, ctx, devices=None, folder=None, seconds=SECONDS_PER_TEST, run=_run, **conditions):
+    """encodes and decodes with the video engine of each chip; an NPU, which has none, only shows up when asked for by name.
+    folder: where the test clip is kept during the measure, in a folder of its own that is removed at the end"""
+    shown = benchmarks.given_folder(folder, NO_FOLDER)
     exe = ctx.find('ffmpeg')
     if not exe: raise Error('run benchmark video needs ffmpeg, which was not found', NO_FFMPEG)
     listed = run([exe, '-hide_banner', '-encoders'])[1]; encoders = set(re.findall(r'^\s*V\S*\s+(\S+)', listed, re.M))
     system = (inv.get('os') or {}).get('system') or ctx.system
-    with tempfile.TemporaryDirectory(prefix='hw-ai-probe-video-') as folder:
-        tool = Ffmpeg(exe, folder, seconds, run); why = tool.make_source()
-        if why: raise Error(f'ffmpeg could not make the test clip: {common.sanitize(why)}', 'the clip takes about 200 MB in the temporary folder; free some space or update ffmpeg')
+    try: scratch = tempfile.TemporaryDirectory(prefix='hw-ai-probe-video-', dir=folder)
+    except OSError as e: raise Error(f'could not use the folder {shown}: {e.strerror or e}', 'choose a folder with free space and write permission') from None
+    with scratch as clips:
+        tool = Ffmpeg(exe, clips, seconds, run); why = tool.make_source()
+        if why: raise Error(f'ffmpeg could not make the test clip: {common.sanitize(why)}', f'the clip takes about 200 MB in {shown}; free some space or update ffmpeg')
         software = _video.engine({'type': 'cpu'}, system)['codecs']
         for codec in CODECS: tool.prepare(software[codec], codec, encoders)
-        return chips.run('video', inv, lambda d: _measure_chip(d, system, encoders, tool), EMPTY, devices, only=lambda d: d['type'] != 'npu' or bool(devices), **conditions)
+        return chips.run('video', inv, lambda d: _measure_chip(d, system, encoders, tool, _place(ctx, d, system)), EMPTY, devices,
+                         only=lambda d: d['type'] != 'npu' or bool(devices), **conditions)

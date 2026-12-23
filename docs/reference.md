@@ -68,14 +68,18 @@ with the chips idle.
 | `concurrency` | how many jobs fit together, and how is the chip divided? | PyTorch with CUDA, or OpenVINO | every copy against the CPU before, and against itself after the load |
 | `vram` | how much memory can a program really use? | PyTorch with CUDA | the sum of every block kept, at each step |
 | `image` | how fast are image effects without AI, with the frame going to the chip and back? | PyTorch with CUDA, or OpenVINO | each effect against the same math on the CPU |
-| `video` | how fast does the chip compress and read video? | ffmpeg in the `PATH` | SSIM of the encoded clip, MD5 of every decoded frame |
+| `video` | how fast does the chip compress and read video? | ffmpeg in the `PATH`, and `--folder` | SSIM of the encoded clip, MD5 of every decoded frame |
 
 - **`concurrency`:** `useful_copy_count` is the fewest copies that reach 90% of the best throughput; `max_copy_count` is the most that
   finished with every result right. `slowest_copy_tops` far from `fastest_copy_tops` means one program starves the other. To test two
   jobs of 3 GB: `--copies 2 --memory-mb 3000`. Its TOPS only compare one level with the other; the TOPS of the chip come from `ai`.
 - **`vram`:** `limited_by` says what ended it: `spill` (the system moved part to the RAM), `refused`, `size`, `time` or `wrong data`.
 - **`video`:** the engine is NVENC, Quick Sync, AMF or VA-API, by the vendor of the GPU, and the software encoders on the CPU. A codec
-  the chip does not have comes out `null`, with the reason in `check`.
+  the chip does not have comes out `null`, with the reason in `check`. `--folder` is required: the test clip (about 200 MB) is kept
+  there, in a folder of its own that is removed at the end. A GPU is measured on its own render node (Linux) or adapter (Windows), so two
+  cards of one vendor do not get each other's numbers; a card the system does not place comes out with `problem`.
+- **`concurrency --memory-mb`:** on a CPU with OpenVINO the memory is counted by what the process holds; on the other chips, by the
+  size of the matrices kept. `copy_memory_mb` says what one copy really took.
 
 ## Where the data comes from
 

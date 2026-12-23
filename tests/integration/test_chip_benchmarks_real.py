@@ -9,10 +9,11 @@ from hw_ai_probe.inventory import common
 
 
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='no ffmpeg on this machine')
-def test_video_on_the_cpu(monkeypatch):
+def test_video_on_the_cpu(monkeypatch, tmp_path):
     monkeypatch.setattr(video, 'CODECS', ('h264',))                            # one codec: the slow ones add nothing to the check
     inv = {'os': {}, 'devices': [common.new_device('cpu', id='cpu.0', name='CPU')]}
-    r = video.measure(inv, common.Ctx(), seconds=0.1); row = r['devices'][0]
+    r = video.measure(inv, common.Ctx(), folder=str(tmp_path), seconds=0.1); row = r['devices'][0]
     assert contract.validate(r, 'run benchmark video') == []
     if not r['tests'][0]['ssim_pct']: pytest.skip(f"this ffmpeg has no H.264 encoder: {row['check']}")
     assert r['checked'] and row['h264_encode_fps'] > 0 and row['h264_decode_fps'] > 0, row['check']
+    assert not list(tmp_path.iterdir())                                        # the clip is gone

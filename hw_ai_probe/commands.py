@@ -55,7 +55,7 @@ MEASURE_FIELDS = {'benchmark': 'ai, concurrency, disk, image, memory, video or v
 BENCHMARKS = ('ai', 'concurrency', 'disk', 'image', 'memory', 'video', 'vram')
 BENCHMARK_OPTIONS = {'ai': ('seconds', 'file', 'backend'), 'concurrency': ('copies', 'memory_mb', 'seconds', 'backend', 'file'),
                      'disk': ('folder', 'size_mb', 'file'), 'image': ('seconds', 'backend', 'file'), 'memory': ('size_mb', 'file'),
-                     'video': ('seconds', 'file'), 'vram': ('backend', 'file')}   # each one's own
+                     'video': ('folder', 'seconds', 'file'), 'vram': ('backend', 'file')}   # each one's own
 WITHOUT_DEVICE = ('disk', 'memory')          # they measure the machine; every other benchmark takes the ids of the chips to measure
 OPTIONS_OF_ALL_BENCHMARKS = {o for opts in BENCHMARK_OPTIONS.values() for o in opts}
 CAPABILITY_FIELDS = {
@@ -174,6 +174,11 @@ def _whole(options, name, what):
     return int(v)
 
 
+def _folder(options):
+    """the folder of --folder as the program uses it, or None without one (_path(None) is '<cwd>/None')"""
+    folder = options.get('folder'); return None if folder in (None, True, '') else _path(folder)
+
+
 def _size(options): return _whole(options, 'size_mb', 'a whole number of megabytes, e.g. --size-mb 128')
 
 
@@ -221,6 +226,7 @@ def register(con, collect):
         job = {'concurrency': 'load', 'image': 'image', 'vram': 'vram'}.get(name)
         extra = {'backends': _backends(options, sorted(chips.job_plugins(job)))} if job else {}
         extra.update({k: v for k, v in (('seconds', seconds), ('copies', copies), ('memory_mb', memory_mb)) if v is not None})
+        if name == 'video': extra['folder'] = _folder(options)
         inv = collect(); ids = [d['id'] for d in find(names, inv)] if names else None
         r = {'concurrency': concurrency, 'image': image, 'video': video, 'vram': vram}[name].measure(inv, common.Ctx(), ids, **extra)
         return _finish(r, target)
@@ -244,8 +250,8 @@ def register(con, collect):
     @con.command('run', 'benchmark', 'quick benchmark: memory [--size-mb N] | disk --folder <folder> [--size-mb N] | '
                  'concurrency [device...] [--copies N] [--memory-mb N kept by each] [--seconds N per level] [--backend <runtime>] (how many jobs '
                  'fit together on a chip and how it is divided) | vram [device...] [--backend <runtime>] (the memory a card really gives) | '
-                 'image [device...] [--seconds N per effect] [--backend <runtime>] (effects without AI) | video [device...] [--seconds N per '
-                 'test] (H.264, HEVC and AV1 with ffmpeg) | ai [device...] '
+                 'image [device...] [--seconds N per effect] [--backend <runtime>] (effects without AI) | video --folder <folder> [device...] [--seconds N '
+                 'per test] (H.264, HEVC and AV1 with ffmpeg, whose test clip of about 200 MB stays in the folder only during the measure) | ai [device...] '
                  '[--backend <runtime[,runtime]>: measure with those only] [--seconds N per test] (TOPS, bandwidth and the AI score of each '
                  'chip and the machine; heavy: it warms every chip, so run it when the GPU is idle); --file <f.json> writes the result; '
                  'always self-checked', columns=BENCHMARK_COLUMNS, fields={**CHIP_FIELDS, **AI_FIELDS, **MEASURE_FIELDS}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)),
@@ -264,8 +270,7 @@ def register(con, collect):
         size_mb = _size(options); target = _file(options)
         if names[0] == 'memory': r = benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
         else:
-            folder = options.get('folder'); folder = None if folder in (None, True, '') else _path(folder)   # _path(None) is '<cwd>/None'
-            r = benchmarks.disk(folder, **({'size_mb': size_mb} if size_mb else {}))
+            r = benchmarks.disk(_folder(options), **({'size_mb': size_mb} if size_mb else {}))
         if target: _write_json(target, r)
         return r
 

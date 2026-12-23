@@ -45,7 +45,7 @@ Always add `-o json` and read the data; the field names are stable.
   measures comes with `problem` and a `hint` that says what to install and how to point the library to it.
 - How many jobs fit together on a chip (heavy): `hw-ai-probe run benchmark concurrency gpu.0 -o json`; with `--copies 2 --memory-mb
   3000`, whether two jobs of 3 GB do. The memory a card really gives: `run benchmark vram`. Work without AI: `run benchmark image` and
-  `run benchmark video` (needs ffmpeg). `explain benchmark` says what each field means.
+  `run benchmark video --folder <folder>` (needs ffmpeg; about 200 MB in the folder, only while it measures). `explain benchmark` says what each field means.
 - Memory and disk speed: `hw-ai-probe run benchmark memory -o json` · `hw-ai-probe run benchmark disk --folder <folder> -o json`
 - Runs being watched: `hw-ai-probe get runs --log <runs.jsonl> -o json` · `hw-ai-probe get health --log <runs.jsonl> -o json` ·
   `hw-ai-probe logs run <name> --log <runs.jsonl>`
