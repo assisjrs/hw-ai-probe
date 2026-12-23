@@ -37,7 +37,7 @@ MEASURE_FIELDS = {'benchmark': 'ai, custom, disk or memory', 'device': 'what was
                  'power_source': 'ai and custom: ac (plugged in), battery (the measurements can be 30-60% lower) or null (unknown)',
                  'check': 'what was checked and the errors found (or why it failed)', 'folder': 'disk only: the folder used (the user folder shown as ~)',
                  'note': 'caveats about the measure (memory: a block too small to measure the RAM on this machine; disk: a read through '
-                         'the system cache, or a folder held in memory)',
+                         'the system cache, or a folder held in memory; custom: a time reported by the program that does not count)',
                  # inside result: memory
                  'copy_gb_s': 'memory: copy speed (read + write of a block)', 'read_write_gb_s': 'memory: read and write speed',
                  'block_mb': 'memory: size of the block copied', 'repetition_count': 'memory: how many times the block was copied',
@@ -122,6 +122,8 @@ CUSTOM_FIELDS = {
     'exit_code': f'custom: the exit code of the program ({sentinel.TIMEOUT_EXIT_CODE}: stopped at the time limit; 128 + N: ended by signal N)',
     'error_class': 'custom: out_of_memory, timeout, device_lost, device_error, missing_file, interrupted or nonzero_exit; null when it ended well',
     'run_s': 'custom: seconds from the start of the program to its end, with everything it loads (elapsed_s also has the comparison and the readings)',
+    'reported_work_s': 'custom: seconds of the work alone, without loading the model, as the program itself wrote them in the file named by '
+                       f'{custom.WORK_TIME_VARIABLE}; the library only checks that they fit in run_s; null when the program wrote none (or see note)',
     'process_memory_mb': 'custom: the most RAM the program and its children used together, read every '
                          f'{custom.MEMORY_EVERY_S:g} s (memory they share counts once for each; null on macOS)',
     'device_memory_mb': 'custom: how much more memory of the chosen chip (its own plus the shared) was in use at the peak than before the '

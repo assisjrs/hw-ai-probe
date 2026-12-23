@@ -71,7 +71,9 @@ A chip with no backend that measures keeps only its declared capability (`get ca
   single process had (`VmHWM`, the peak working set) when that is more. It is `null` on macOS.
 - **`device_memory_mb`:** the memory of the chosen chip, its own plus the shared, at the highest reading minus before the start. It
   needs a chip whose usage is read (see *Live usage* below), and it counts the other programs on that chip.
-- **The time:** `run_s` includes loading the model. The readings of `usage` are taken in this process, about once a second.
+- **The time:** `run_s` includes loading the model. For the work alone, the program writes its seconds (`12.5`) in the file named by the
+  variable `HW_AI_PROBE_WORK_TIME_FILE`, and they come back as `reported_work_s`. The library cannot check them, only that they are above 0 and
+  fit in `run_s`; otherwise the field is `null` and `note` says why. The readings of `usage` are taken in this process, about once a second.
 - **Limits:** a program with status `error` is a result (exit code 0 of the command); a wrong option, a missing file or a program that
   does not exist is an error (exit code 2). A program that leaves a child behind holding its output runs until that child ends or the
   time limit. Ending the command itself (Ctrl+C, `SIGTERM`) ends the program too, except on Windows when the command is killed.

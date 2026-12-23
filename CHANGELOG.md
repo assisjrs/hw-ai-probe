@@ -11,7 +11,8 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
   that runs a real AI model, and says whether it worked, whether its answer matched, how long it took, the RAM and the chip memory it
   used and the usage of every device meanwhile. The answer is compared as `text`, `words` or `exact`, with a minimum similarity
   (`--min-similarity-pct`), or by a program of yours (`--checker`) when it is an image or a voice. The program learns the chosen chip
-  by the name each runtime gives it (`{cuda}`, `{openvino}`, or the `HW_AI_PROBE_DEVICE…` variables). In Python: `custom.measure`
+  by the name each runtime gives it (`{cuda}`, `{openvino}`, or the `HW_AI_PROBE_DEVICE…` variables), and may report the time of
+  the work without the loading (`HW_AI_PROBE_WORK_TIME_FILE`, `reported_work_s`). In Python: `custom.measure`
   (ADR-0030).
 - **`usage.sample(inventory)`:** the reading of `usage.read()` with an inventory already collected, without waking up a card that is asleep.
 - **Contract version 3:** the output of `run benchmark custom`. No existing field changed.

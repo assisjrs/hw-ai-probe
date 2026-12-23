@@ -119,7 +119,7 @@ hw run benchmark custom gpu.1 --input audio.wav --expected texto.txt --compare w
 - **Entrada e resposta:** a entrada vai no fim do comando, ou onde estiver `{input}`. A resposta é o que o programa imprime; se ele grava um arquivo, use `--answer <arquivo>` e `{answer}` no comando.
 - **Como conferir:** `--compare text` (padrão, só ignora o espaçamento), `words` (ignora maiúsculas e pontuação, bom para transcrição) ou `exact` (bytes iguais), com `--min-similarity-pct` para dizer quanto basta (100 se você não disser). Para imagem ou voz, `--checker "python comparar.py"` roda um programa seu, que recebe a resposta e a esperada e imprime a semelhança, de 0 a 100, na última linha.
 - **O chip:** quem o usa é o programa. Ele recebe o nome do chip em cada runtime, em `{cuda}`, `{openvino}`, `{device}`… ou nas variáveis `HW_AI_PROBE_DEVICE` e `HW_AI_PROBE_DEVICE_<BACKEND>`. Se a linha do chip em `usage` ficou parada, o programa rodou em outro lugar.
-- **O resultado:** `status` (rodou ou falhou, com `error_class` e `problem`), `checked` (a resposta bateu), `run_s`, `process_memory_mb`, `device_memory_mb` e o uso de cada dispositivo durante a execução. Passado o `--timeout-s` (600 s se você não disser), o programa é encerrado.
+- **O resultado:** `status` (rodou ou falhou, com `error_class` e `problem`), `checked` (a resposta bateu), `run_s` (com o tempo de carregar o modelo), `reported_work_s` (só o trabalho, se o programa gravar os segundos no arquivo indicado em `HW_AI_PROBE_WORK_TIME_FILE`), `process_memory_mb`, `device_memory_mb` e o uso de cada dispositivo durante a execução. Passado o `--timeout-s` (600 s se você não disser), o programa é encerrado.
 
 ### Autocompletar no terminal (Tab, opcional)
 

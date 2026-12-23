@@ -364,6 +364,7 @@
    "hint": "str?",
    "result": {
     "run_s": "num",
+    "reported_work_s": "num?",
     "process_memory_mb": "int?",
     "device_memory_mb": "int?",
     "similarity_pct": "num?"
@@ -372,6 +373,7 @@
    "min_similarity_pct": "num?",
    "checked": "bool",
    "check": "str",
+   "note": "str*",
    "usage": [
     "usage_peak"
    ],

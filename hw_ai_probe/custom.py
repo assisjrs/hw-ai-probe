@@ -7,8 +7,9 @@ caller, and so does the chip, which the program is told and is responsible for u
 What the command may have in its arguments, replaced before it runs: {input} (without it, the input goes at the end), {answer} (the file
 where the program writes its answer; without one, the answer is what it prints on stdout), {device} (gpu.1) and the name of a
 backend, {cuda} or {openvino}: the name of the chip in that runtime (0, GPU.1). The program also gets HW_AI_PROBE_DEVICE and
-HW_AI_PROBE_DEVICE_<BACKEND> in its environment. A wrong call raises Error before anything runs; a program that fails is a result."""
-import contextlib, math, os, re, subprocess, threading, time
+HW_AI_PROBE_DEVICE_<BACKEND> in its environment, and HW_AI_PROBE_WORK_TIME_FILE: a file where it may write, in seconds, how long the work
+took without the loading. A wrong call raises Error before anything runs; a program that fails is a result."""
+import contextlib, math, os, re, subprocess, tempfile, threading, time
 
 from hw_ai_probe import compare as _compare, power, processes, sentinel
 from hw_ai_probe.console import Error
@@ -22,6 +23,7 @@ USAGE_EVERY_S = 1.0             # the usage of the devices is read this often (o
 SENSOR_WAIT_S = 5.0             # past this, a stuck reading is left behind when the program ends
 END_WAIT_S = 5.0                # after the tree is ended, how long to wait for the rest of its output
 DEVICE_VARIABLE = 'HW_AI_PROBE_DEVICE'
+WORK_TIME_VARIABLE = 'HW_AI_PROBE_WORK_TIME_FILE'
 PEAKS = {'peak_utilization_pct': 'utilization_pct', 'peak_memory_used_mb': 'memory_used_mb', 'peak_shared_memory_used_mb': 'shared_memory_used_mb',
          'peak_temperature_c': 'temperature_c', 'peak_clock_mhz': 'clock_mhz', 'pcie_generation': 'pcie_generation', 'pcie_lane_count': 'pcie_lane_count'}
 BEFORE = {'memory_used_before_mb': 'memory_used_mb', 'shared_memory_used_before_mb': 'shared_memory_used_mb'}
@@ -169,6 +171,20 @@ def _failure(done, timeout_s):
     return {'status': 'error', 'exit_code': code, 'error_class': klass, 'problem': problem, 'hint': HINTS.get(klass, OTHER_HINT)}
 
 
+def _reported_work(path, run_s):
+    """(the seconds of work the program wrote in the file, None) or (None, why they do not count); (None, None) when it wrote no file. The
+    library cannot check that number, only that it fits in the time the program ran"""
+    try:
+        with open(path, encoding='utf-8-sig', errors='replace') as f: text = f.read().strip()
+    except FileNotFoundError: return None, None
+    except OSError as e: return None, f'the time written in {WORK_TIME_VARIABLE} could not be read: {e.strerror or e}'
+    try: value = float(text)
+    except ValueError: value = math.nan
+    if 0 < value <= run_s: return round(value, 6), None
+    return None, (f'the time written in {WORK_TIME_VARIABLE} does not count: {text[:_compare.EXCERPT_SIZE]!r} is not a number of seconds above 0 '
+                  f'and up to the {run_s:.3f} s the program ran')
+
+
 # ---------------- the answer ----------------
 def _signature(path):
     """what changes when the file is written. The change time tells even a copy that keeps the date of its source; on Windows that field
@@ -282,7 +298,10 @@ def measure(inventory, command, expected, device=None, input=None, answer=None, 
     def watch(pid, since):
         with _sampled(read, usage_every_s) as u, _sampled(lambda: processes.tree_memory_mb(pid, since), MEMORY_EVERY_S) as m: yield
         readings.extend(u); memory.extend(m)
-    done = _run(command, timeout_s, cwd, env, watch)
+    with tempfile.TemporaryDirectory(prefix='hw-ai-probe-', ignore_cleanup_errors=True) as scratch:
+        work_file = os.path.join(scratch, 'work_s')
+        done = _run(command, timeout_s, cwd, {**env, WORK_TIME_VARIABLE: work_file}, watch)
+        reported, note = _reported_work(work_file, done['run_s'])
 
     end, similarity = _failure(done, timeout_s), None
     if end['status'] != 'ok': checked, check = False, 'not compared: the program failed'
@@ -302,9 +321,10 @@ def measure(inventory, command, expected, device=None, input=None, answer=None, 
     profile = power.profile()
     return common.sanitize({
         'benchmark': 'custom', 'device': device, 'name': chip.get('name') if chip else None, **end,
-        'result': {'run_s': round(done['run_s'], 3), 'process_memory_mb': _process_memory(memory), 'device_memory_mb': _device_memory(before, readings, device),
+        'result': {'run_s': round(done['run_s'], 3), 'reported_work_s': reported,
+                   'process_memory_mb': _process_memory(memory), 'device_memory_mb': _device_memory(before, readings, device),
                    'similarity_pct': _shown(similarity) if similarity is not None and method != 'exact' else None},
-        'compare': method, 'min_similarity_pct': minimum, 'checked': checked, 'check': check,
+        'compare': method, 'min_similarity_pct': minimum, 'checked': checked, 'check': check, **({'note': note} if note else {}),
         'usage': _summary(before, readings), 'sample_count': len(readings), 'power_source': power.source(),
         'power_profile': profile[0] if profile else None, 'power_profile_source': profile[1] if profile else None,
         'elapsed_s': round(time.perf_counter() - t0, 3)})

@@ -233,3 +233,27 @@ def test_an_answer_copied_with_the_same_date_was_written(run, tmp_path):
     source = tmp_path / 'made.txt'; source.write_text('ok')
     code = f"import shutil, sys; shutil.copy2({str(source)!r}, sys.argv[1])"
     for _ in range(2): assert run(code, args=['{answer}'], answer=str(tmp_path / 'a.txt'))['checked'] is True
+
+
+def report(value): return f"import os, time; time.sleep(.2); open(os.environ['HW_AI_PROBE_WORK_TIME_FILE'], 'w').write({value!r}); print('ok')"
+
+
+def test_the_program_may_report_the_time_of_the_work_alone(run):
+    """run_s has the loading of the model, which weighs little in a long job: only the program knows when the work began"""
+    r = run(report('0.125\n'))
+    assert r['result']['reported_work_s'] == .125 and r['checked'] is True and 'note' not in r
+    r = run("print('ok')")
+    assert r['result']['reported_work_s'] is None and 'note' not in r
+
+
+@pytest.mark.parametrize('value', ['fast', '-1', '0', 'nan', '9999', ''])
+def test_a_reported_time_that_cannot_be_true_does_not_count_and_says_so(run, value):
+    """milliseconds written as seconds would rank a chip a thousand times slower"""
+    r = run(report(value))
+    assert r['result']['reported_work_s'] is None and 'HW_AI_PROBE_WORK_TIME_FILE' in r['note'] and r['checked'] is True
+
+
+def test_nothing_is_left_of_the_reported_time(run, tmp_path, monkeypatch):
+    import tempfile
+    scratch = tmp_path / 'scratch'; scratch.mkdir(); monkeypatch.setattr(tempfile, 'tempdir', str(scratch))
+    assert run(report('0.1'))['result']['reported_work_s'] == .1 and list(scratch.iterdir()) == []
