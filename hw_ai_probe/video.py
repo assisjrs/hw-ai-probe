@@ -112,14 +112,12 @@ class Ffmpeg:
 
 
 def _place(ctx, d, system):
-    """what tells ffmpeg which card this is: its render node (Linux) or its adapter number (Windows); None when the system gives none"""
-    if system == 'Linux': return linux.render_node(ctx, d)
-    index = (d.get('raw') or {}).get('dxgi_index')
-    return None if index is None else str(index)
+    """what tells ffmpeg which card this is, where the system gives it: the render node of the card on Linux; None elsewhere"""
+    return linux.render_node(ctx, d) if system == 'Linux' else None
 
 
-def _measure_chip(d, system, encoders, tool, place=None):
-    engine = _video.engine(d, system, place)
+def _measure_chip(d, system, encoders, tool, place=None, devices=()):
+    engine = _video.engine(d, system, place, devices)
     if not engine: return {'problem': 'no video engine of this device that ffmpeg can use', 'hint': None}
     if engine.get('problem'): return engine
     tests, row, notes, wrong = [], {}, [], False
@@ -159,5 +157,5 @@ def measure(inv, ctx, devices=None, folder=None, seconds=SECONDS_PER_TEST, run=_
         if why: raise Error(f'ffmpeg could not make the test clip: {common.sanitize(why)}', f'the clip takes about 200 MB in {shown}; free some space or update ffmpeg')
         software = _video.engine({'type': 'cpu'}, system)['codecs']
         for codec in CODECS: tool.prepare(software[codec], codec, encoders)
-        return chips.run('video', inv, lambda d: _measure_chip(d, system, encoders, tool, _place(ctx, d, system)), EMPTY, devices,
+        return chips.run('video', inv, lambda d: _measure_chip(d, system, encoders, tool, _place(ctx, d, system), inv.get('devices') or ()), EMPTY, devices,
                          only=lambda d: d['type'] != 'npu' or bool(devices), **conditions)

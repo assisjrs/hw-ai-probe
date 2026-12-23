@@ -20,9 +20,12 @@ todas e costuma já estar instalado em quem trabalha com vídeo.
 - O quadro lido tem de sair da memória do chip: assim um decodificador que caiu para a CPU falha, em vez de passar pelo chip.
 - Um codec que o chip não tem fica `null`, com a razão no `check`, sem reprovar a medida (a regra da ADR-0017).
 - O tempo é o que o próprio ffmpeg conta (`-benchmark`), sem a abertura do programa.
-- Onde o motor pegaria a primeira placa que encontra (Quick Sync e VA-API), o ffmpeg recebe a placa do inventário: o nó de renderização
-  do endereço PCI no Linux, o número do adaptador no Windows. Sem essa informação a placa sai com `problem`, em vez de receber os
-  números de outra.
+- Onde o motor pegaria a primeira placa que encontra (Quick Sync e VA-API), o ffmpeg recebe no Linux o nó de renderização do endereço
+  PCI da placa; sem ele, a placa sai com `problem`, em vez de receber os números de outra. No Windows o número do adaptador não serve:
+  ele muda com a ordem em que o processo carregou os drivers (a mesma placa foi 1 num processo e 0 em outro), e o motor não abria. Lá
+  o Quick Sync abre sozinho a única placa do seu fabricante; com duas, as duas saem com `problem`.
+- O quadro vai da RAM direto para o codificador. Enviar o quadro para o chip num passo separado (`hwupload`) falhou numa placa que
+  codifica sem ele (Windows 11, driver 32.0.101.9150, ffmpeg 9.1).
 - As marcas ficam em `backends/_video.py`, junto dos plugins (ADR-0004).
 
 ## Alternativas

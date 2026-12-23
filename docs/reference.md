@@ -74,12 +74,15 @@ with the chips idle.
   finished with every result right. `slowest_copy_tops` far from `fastest_copy_tops` means one program starves the other. To test two
   jobs of 3 GB: `--copies 2 --memory-mb 3000`. Its TOPS only compare one level with the other; the TOPS of the chip come from `ai`.
 - **`vram`:** `limited_by` says what ended it: `spill` (the system moved part to the RAM), `refused`, `size`, `time` or `wrong data`.
+- **`image`:** with OpenVINO, an effect that does not compile within 60 s on a chip is left out, with the reason in `check`; the others
+  are still measured, and the chip comes out not `checked`.
 - **`video`:** the engine is NVENC, Quick Sync, AMF or VA-API, by the vendor of the GPU, and the software encoders on the CPU. A codec
   the chip does not have comes out `null`, with the reason in `check`. `--folder` is required: the test clip (about 200 MB) is kept
-  there, in a folder of its own that is removed at the end. A GPU is measured on its own render node (Linux) or adapter (Windows), so two
-  cards of one vendor do not get each other's numbers; a card the system does not place comes out with `problem`.
-- **`concurrency --memory-mb`:** on a CPU with OpenVINO the memory is counted by what the process holds; on the other chips, by the
-  size of the matrices kept. `copy_memory_mb` says what one copy really took.
+  there, in a folder of its own that is removed at the end. On Linux a GPU is measured on its own render node, so two cards of one
+  vendor do not get each other's numbers. On Windows, two cards that share a video engine come out with `problem`: ffmpeg cannot be told
+  which one to open.
+- **`concurrency --memory-mb`:** it is the memory one copy really takes, with what its runtime keeps, as `copy_memory_mb` reads it (the
+  memory of the card, or the RAM on a chip that shares it). Where nothing reads the memory of the chip, the size of the matrices counts.
 
 ## The benchmark of your own program
 

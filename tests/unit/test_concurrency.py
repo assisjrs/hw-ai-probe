@@ -8,24 +8,34 @@ GOOD = {'throughput_tops': 1.0, 'latency_ms': 10.0, 'longest_run_ms': 20.0, 'che
 
 
 class FakeJob:
-    """a copy that answers ready and then its result; 'plan' says what the copies of each level do: {copies: (answers of ready, of the end)}"""
-    plan, opened, closed = {}, [], 0
+    """a copy that answers ready and then its result; 'plan' says what the copies of each level do: {copies: (answers of ready, of the end)}.
+    It keeps 'pieces' pieces (the last argument of its command, and what it is told to add); 'process_mb' is the RAM its process shows"""
+    plan, opened, closed, alive, added, process_mb, PIECE_MB = {}, [], 0, [], [], None, 16
 
-    def __init__(self, cmd): self.n = len(FakeJob.opened); FakeJob.opened.append(cmd); self.started = False
+    def __init__(self, cmd):
+        self.n = len(FakeJob.opened); FakeJob.opened.append(cmd); self.started = False; self.pieces = int(cmd[-1]); FakeJob.alive.append(self)
     def answer(self, deadline):
         level, k = self._level()
-        return FakeJob.plan.get(level, lambda k, started: GOOD if started else {'ready': True})(k, self.started)
+        a = FakeJob.plan.get(level, lambda k, started: GOOD if started else {'ready': True})(k, self.started)
+        return {**a, 'pieces': self.pieces, 'piece_mb': FakeJob.PIECE_MB} if a.get('ready') else a
     def _level(self):
         n, level = self.n, 1
         while n >= level: n -= level; level += 1
         return level, n
+    def add(self, count): self.pieces += count; FakeJob.added.append(count)
+    def memory_mb(self): return FakeJob.process_mb
     def start(self): self.started = True
-    def close(self): FakeJob.closed += 1
+    def close(self): FakeJob.closed += 1; FakeJob.alive.remove(self)
 
 
-def measure(plan=None, **kw):
-    FakeJob.plan, FakeJob.opened, FakeJob.closed = plan or {}, [], 0
-    r = concurrency.measure(INV, None, ['gpu.0'], plugins=plugin(), job=FakeJob, **{'available_mb': lambda: 30000, **QUIET, **kw})
+def free_ram(base_mb=100, piece_mb=50, total=30000):
+    """the free RAM of a machine where each copy alive takes base_mb and piece_mb for each piece it keeps"""
+    return lambda: total - sum(base_mb + piece_mb * j.pieces for j in FakeJob.alive)
+
+
+def measure(plan=None, device='gpu.0', process_mb=None, **kw):
+    FakeJob.plan, FakeJob.opened, FakeJob.closed, FakeJob.alive, FakeJob.added, FakeJob.process_mb = plan or {}, [], 0, [], [], process_mb
+    r = concurrency.measure(INV, None, [device], plugins=plugin(), job=FakeJob, **{'available_mb': lambda: 30000, **QUIET, **kw})
     assert contract.validate(r, 'run benchmark concurrency') == []
     assert FakeJob.closed == len(FakeJob.opened)                          # no copy is left running, whatever happened
     return r, r['devices'][0]
@@ -66,8 +76,43 @@ def test_it_stops_before_the_copies_take_the_free_ram():
 
 
 def test_the_options_reach_the_job():
-    measure(copies=1, seconds=1.5, memory_mb=2000)
-    assert FakeJob.opened == [['run', '0', '1.5', '2000']]
+    measure(copies=1, seconds=1.5)
+    assert FakeJob.opened == [['run', '0', '1.5', '1']] and FakeJob.added == []      # without --memory-mb: the matrices of the job alone
+
+
+# ---------------- the memory each copy keeps ----------------
+def test_each_copy_keeps_the_memory_asked_for_whatever_the_runtime_keeps_of_it():
+    """a runtime keeps each matrix about three times (50 MB for 16 MB of numbers): counted by the size of the numbers, 500 MB asked for
+    took 1552 MB on an integrated GPU and 1939 MB on an NPU"""
+    r, row = measure(device='gpu.1', copies=2, memory_mb=500, available_mb=free_ram(base_mb=100, piece_mb=50))
+    assert 500 <= row['copy_memory_mb'] < 550, row
+    assert [c[-1] for c in FakeJob.opened] == ['1', '8', '8']                 # the first copy finds how many pieces; the others start with them
+    assert sum(FakeJob.added) == 7 and len(FakeJob.added) <= 4                # asked for in a few steps, not one piece at a time
+    assert [t['memory_used_mb'] for t in r['tests']] == [500, 1000] and r['checked']
+
+
+def test_a_chip_whose_memory_is_not_read_counts_the_size_of_the_pieces():
+    r, row = measure(device='gpu.0', copies=2, memory_mb=100)                  # gpu.0: a card nothing here reads
+    assert [c[-1] for c in FakeJob.opened] == ['1', '7', '7'] and row['copy_memory_mb'] is None and r['checked']
+
+
+def test_a_reading_that_does_not_grow_never_asks_for_more_than_the_size_of_the_pieces():
+    """a piece takes at least its own size: past memory_mb / piece size the reading is wrong, and going on would fill the machine"""
+    r, row = measure(device='gpu.1', copies=1, memory_mb=100, available_mb=lambda: 30000)
+    assert FakeJob.alive == [] and sum(FakeJob.added) == 6 and r['checked']
+
+
+def test_a_copy_that_cannot_keep_the_memory_is_the_limit():
+    r, row = measure({1: lambda k, s: {'problem': 'out of memory'} if FakeJob.added else {'ready': True}}, device='gpu.1', memory_mb=500,
+                     available_mb=free_ram())
+    assert not r['checked'] and 'out of memory' in row['problem']
+
+
+def test_the_memory_of_a_copy_is_at_least_what_its_process_holds():
+    """the free RAM of the system moves with everything else that runs: one copy on a CPU came out with 0 MB"""
+    readings = iter([10000, 10000, 10050] + [10000] * 20)                      # the free RAM went up while the copy got ready
+    r, row = measure(device='cpu.0', copies=1, process_mb=230.4, available_mb=lambda: next(readings))
+    assert row['copy_memory_mb'] == 230 and r['tests'][0]['memory_used_mb'] == 230
 
 
 def test_a_chip_without_a_runtime_says_what_to_do():

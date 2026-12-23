@@ -1,9 +1,9 @@
 """Runs in the Python that has OpenVINO: one copy of the job of run benchmark concurrency (ADR-0026).
-  python -I _load_openvino.py <device> <seconds> <memory MB to keep in use>
-Prints {"ready": true} when it is set up, waits for a line on the input, runs matrix multiplications for the given seconds (one
-request at a time, going around every model it keeps, so all the memory stays in use) and prints the throughput and the check.
-The memory to keep is counted by what the process holds where the chip is the CPU: there the runtime keeps each matrix more than
-once (about 50 MB for a model of 16 MB, OpenVINO 2026.5), and counting the size of the numbers would keep three times what was asked."""
+  python -I _load_openvino.py <device> <seconds> <pieces to keep>
+Says {"ready": true, "pieces", "piece_mb"} when it is set up and obeys the lines of _load_steps.py: more pieces to keep, then the start.
+It runs matrix multiplications for the given seconds (one request at a time, going around every model it keeps, so all the memory
+stays in use) and prints the throughput and the check. A piece is one model; how much memory it really takes depends on the chip (the
+CPU keeps about 50 MB for its 16 MB of numbers, OpenVINO 2026.5), so who opened the copy reads it and says how many to keep."""
 import importlib.util, json, os, sys, time
 
 import numpy as np
@@ -12,8 +12,7 @@ from openvino import opset13 as op
 
 N = 2048
 OPS = 2 * N ** 3
-MODEL_MB = 2 * N * N * 2 // 2 ** 20           # its two matrices, in fp16
-RAM_DEVICE = 'CPU'               # its models live in the RAM of this process, where what they take can be read
+MODEL_MB = 2 * N * N * 2 // 2 ** 20           # the numbers of one piece: its two matrices, in fp16
 TOLERANCE = 0.02                 # against NumPy
 SAME_TOLERANCE = 1e-3            # the same model on the same chip, before and after the load
 INPUT = {0: np.array([0.0], dtype=np.float32)}
@@ -31,25 +30,21 @@ def _model(core, dev, seed):
     return request, (A @ W).max(axis=1)
 
 
-def _own_memory():
-    """the module beside this script that counts what a job keeps (-I leaves the folder of the script out of the import path)"""
-    spec = importlib.util.spec_from_file_location('_hw_ai_probe_own_memory', os.path.join(os.path.dirname(os.path.abspath(__file__)), '_own_memory.py'))
+def _steps():
+    """the module beside this script with the lines a copy obeys (-I leaves the folder of the script out of the import path)"""
+    spec = importlib.util.spec_from_file_location('_hw_ai_probe_load_steps', os.path.join(os.path.dirname(os.path.abspath(__file__)), '_load_steps.py'))
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module); return module
 
 
-def main(dev, seconds, memory_mb):
-    core = ov.Core(); requests, before, wrong = [], [], []; own = _own_memory(); start = own.mb() if dev == RAM_DEVICE else None
-    def add():
-        r, ref = _model(core, dev, len(requests)); y = np.array(r.infer(INPUT)[0]); wrong.append(_error(y, ref))
-        requests.append(r); before.append(y)
-    def held_mb(count):
-        if not wrong[-1] <= TOLERANCE: return memory_mb                   # a wrong result ends it here
-        now = own.mb() if start is not None else None
-        return count * MODEL_MB if now is None else now - start
-    own.fill(memory_mb, add, held_mb)
-    if not wrong[-1] <= TOLERANCE: return {'problem': f'the result differs from the CPU (relative error {wrong[-1]:.4f})'}
-    print(json.dumps({'ready': True}), flush=True)
-    if not sys.stdin.readline(): return {'problem': 'it was not started'}
+def main(dev, seconds, pieces):
+    core = ov.Core(); requests, before = [], []
+    def add(count):
+        for _ in range(count):
+            r, ref = _model(core, dev, len(requests)); y = np.array(r.infer(INPUT)[0]); error = _error(y, ref)
+            if not error <= TOLERANCE: raise ValueError(f'the result differs from the CPU (relative error {error:.4f})')
+            requests.append(r); before.append(y)
+    add(max(1, pieces))
+    if not _steps().wait_for_start(add, lambda: len(requests), MODEL_MB): return {'problem': 'it was not started'}
     times, t0 = [], time.perf_counter()
     while not times or time.perf_counter() - t0 < seconds:
         t = time.perf_counter(); requests[len(times) % len(requests)].infer(INPUT); times.append(time.perf_counter() - t)

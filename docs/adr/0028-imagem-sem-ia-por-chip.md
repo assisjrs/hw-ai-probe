@@ -14,6 +14,8 @@ trazer de volta pode custar mais que a conta, e o chip mais forte em TOPS pode p
   volta para a RAM em bytes, dentro do tempo. A linha do chip é a da sequência.
 - Cada resultado é comparado com a mesma conta na CPU; uma diferença média acima de 1% da escala reprova o efeito.
 - Os mesmos efeitos e parâmetros valem em todos os runtimes (um guard confere).
+- Um efeito que não compila em 60 s fica de fora, com a razão no `check`, e os outros são medidos: numa NPU o desfoque não terminava
+  de compilar, e a medida inteira ficava sem resposta.
 
 ## Alternativas
 - Medir só a conta, com o quadro já no chip: repetiria o que o `run benchmark ai` já mede.

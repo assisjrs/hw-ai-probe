@@ -14,9 +14,12 @@ mesmo tempo: se cabem, se o total cresce, se o chip se divide por igual e quanto
   como programas separados fariam. Todas se preparam, avisam que estão prontas e só então começam juntas.
 - O trabalho é uma multiplicação de matrizes em fp16, uma execução por vez. Com `--memory-mb`, cada cópia mantém várias matrizes no chip
   e passa por todas elas: a memória fica em uso, e não só reservada. É assim que se responde se dois trabalhos de 5 GB cabem juntos.
-- Na CPU com OpenVINO, a memória pedida é contada pelo que o processo ocupa de fato: o runtime guarda cada matriz mais de uma vez
-  (cerca de 50 MB para um modelo de 16 MB, OpenVINO 2026.5), e contar pelo tamanho dos números ocupava o triplo do pedido. Nos outros
-  chips a conta é pelo tamanho das matrizes; `copy_memory_mb` mostra o que uma cópia tomou.
+- A memória pedida é a que a cópia ocupa de fato, lida por quem a abriu (a memória da placa, ou a RAM num chip que a compartilha). A
+  primeira cópia recebe mais matrizes até a leitura chegar ao pedido, e as cópias seguintes já começam com a mesma quantidade. Contar pelo
+  tamanho dos números não serve: o runtime guarda cada matriz mais de uma vez, e 500 MB pedidos ocupavam 1324 MB numa CPU, 1552 MB numa
+  GPU integrada e 1939 MB numa NPU (OpenVINO 2026.5). Onde nada lê a memória, vale o tamanho das matrizes.
+- Num chip que usa a RAM, a memória de uma cópia é pelo menos a que o processo dela ocupa: a RAM livre do sistema se mexe com tudo o
+  mais que roda, e uma cópia já saiu com 0 MB.
 - Cada cópia confere o resultado contra a CPU antes de começar e confere de novo todas as matrizes no fim. Uma cópia que falha, erra ou
   não termina é o limite do chip, e a medida para ali.
 - A saída dá o maior número de cópias que passou (`max_copy_count`), o menor que já chega a 90% da melhor vazão (`useful_copy_count`),
@@ -35,5 +38,5 @@ mesmo tempo: se cabem, se o total cresce, se o chip se divide por igual e quanto
 
 ## No código
 - `hw_ai_probe/concurrency.py`, `hw_ai_probe/chips.py` (`Job`), `JOBS['load']` dos plugins (`_load_cuda.py`, `_load_openvino.py`),
-  `hw_ai_probe/inventory/backends/_own_memory.py`
-- `tests/unit/test_concurrency.py`, `tests/unit/test_own_memory.py`, `tests/integration/test_load_job_real.py`
+  `hw_ai_probe/inventory/backends/_load_steps.py`
+- `tests/unit/test_concurrency.py`, `tests/unit/test_load_steps.py`, `tests/integration/test_load_job_real.py`

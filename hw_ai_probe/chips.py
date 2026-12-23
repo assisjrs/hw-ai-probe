@@ -3,7 +3,7 @@ which runtime, the process of the job, and the conditions of the measure. It mea
 measured, in the inventory order (ADR-0001)."""
 import json, os, queue, subprocess, threading, time
 
-from hw_ai_probe import ai, power
+from hw_ai_probe import ai, power, processes
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import backends as _backends, common
 
@@ -59,7 +59,8 @@ def run_job(ctx, cmd, timeout_s, what):
 
 class Job:
     """a job that waits for its start: it answers {"ready": true} when it is set up, starts at the line written to it and answers
-    again at the end. Only the process opened here is ever stopped"""
+    again at the end; before the start it may be told to keep more (the lines are those of backends/_load_steps.py). Only the
+    process opened here is ever stopped"""
     def __init__(self, cmd):
         self.process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                                         encoding='utf-8', errors='replace', env={**common.quiet_env(), **os.environ})
@@ -78,9 +79,19 @@ class Job:
             v = last_json(line)
             if v: return v
 
-    def start(self):
-        try: self.process.stdin.write('go\n'); self.process.stdin.flush()
+    def _tell(self, line):
+        try: self.process.stdin.write(line + '\n'); self.process.stdin.flush()
         except OSError: pass                                              # it already ended: answer() says so
+
+    def start(self): self._tell('go')
+
+    def add(self, count):
+        """asks the job to keep 'count' more pieces; it answers ready again, with how many it keeps"""
+        self._tell(f'add {count}')
+
+    def memory_mb(self):
+        """the RAM its process holds now, in MB; None when it cannot be read"""
+        held = processes.memory_mb(self.process.pid); return held[0] if held else None
 
     def close(self):
         """ends the process, if it still runs, and waits for it: the next measure finds the chip memory free"""

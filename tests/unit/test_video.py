@@ -70,7 +70,7 @@ def test_frames_that_differ_from_the_cpu_do_not_check(tmp_path):
 
 def test_every_hardware_decoder_takes_the_frame_from_the_chip():
     """ffmpeg decodes on the CPU in silence when the chip cannot: hwdownload fails on a frame that is not on the chip"""
-    for engine in (_video._nvenc({}), _video._qsv('1'), _video._vaapi('/dev/dri/renderD129')):
+    for engine in (_video._nvenc({}), _video._qsv(None), _video._qsv('/dev/dri/renderD129'), _video._vaapi('/dev/dri/renderD129')):
         for c in engine['codecs'].values(): assert c['filter'].startswith('hwdownload') and '-hwaccel_output_format' in c['decode']
 
 
@@ -129,11 +129,28 @@ def test_two_cards_of_one_vendor_on_linux_are_each_measured_on_its_own_node(tmp_
         assert _device_args(fake, 'h264_qsv', '-init_hw_device') == {f'qsv=chip,child_device=/dev/dri/{node}'}
 
 
-def test_two_cards_of_one_vendor_on_windows_are_each_measured_on_its_own_adapter(tmp_path):
+def test_the_only_card_of_its_engine_on_windows_is_opened_without_an_adapter_number(tmp_path):
+    """the adapter number changes with the order the process loaded the drivers: number 1 of the inventory was number 0 for ffmpeg, and
+    the engine did not open (MFX session: -9). Alone, the engine finds its card"""
+    fake = FakeFfmpeg(tmp_path); r, rows = measure(fake, ['gpu.1'])          # INV: one card of this engine, beside one of another
+    assert rows['gpu.1']['backend'] == 'qsv' and rows['gpu.1']['checked']
+    assert not any(a.startswith(('-init_hw_device', 'qsv=')) or 'child_device' in a for c, _ in fake.calls for a in c)
+
+
+def test_two_cards_of_one_engine_on_windows_are_not_measured_one_as_the_other(tmp_path):
     inv = {'os': {'system': 'Windows'}, 'devices': [_intel(0, dxgi_index=2), _intel(1, dxgi_index=0)]}
-    for device, adapter in (('gpu.0', '2'), ('gpu.1', '0')):
-        fake = FakeFfmpeg(tmp_path); measure(fake, [device], inv)
-        assert _device_args(fake, 'hevc_qsv', '-init_hw_device') == {f'qsv=chip,child_device={adapter}'}
+    fake = FakeFfmpeg(tmp_path); r, rows = measure(fake, None, inv)
+    assert all(rows[d]['backend'] is None and 'which card' in rows[d]['problem'] and 'two' in rows[d]['hint'] for d in ('gpu.0', 'gpu.1'))
+    assert not any('qsv' in a for c, _ in fake.calls for a in c)
+
+
+def test_the_frame_goes_to_the_encoder_from_the_ram(tmp_path):
+    """sending the frame to the chip in a step of its own (hwupload) failed on the card that encodes without it (Could not create the texture)"""
+    for system, inv, nodes in (('Windows', INV, None), ('Linux', {'os': {'system': 'Linux'}, 'devices': [_intel(0, pci_slot='0000:00:02.0')]},
+                                                         {'sys/bus/pci/devices/0000:00:02.0/drm': ['renderD128']})):
+        fake = FakeFfmpeg(tmp_path); measure(fake, None, inv, nodes)
+        encodes = [c for c, _ in fake.calls if 'h264_qsv' in c and '-b:v' in c]
+        assert encodes and not any('hwupload' in a for c in encodes for a in c), system
 
 
 def test_vaapi_uses_the_node_of_the_card(tmp_path):
@@ -144,7 +161,7 @@ def test_vaapi_uses_the_node_of_the_card(tmp_path):
 
 
 def test_a_card_the_system_does_not_place_is_not_measured_as_another(tmp_path):
-    """no PCI address or no render node: ffmpeg would take the first card it finds"""
+    """Linux, no PCI address or no render node: ffmpeg would take the first card it finds"""
     inv = {'os': {'system': 'Linux'}, 'devices': [_intel(0)]}
     fake = FakeFfmpeg(tmp_path); r, rows = measure(fake, None, inv)
     assert rows['gpu.0']['backend'] is None and 'which card' in rows['gpu.0']['problem'] and rows['gpu.0']['hint']

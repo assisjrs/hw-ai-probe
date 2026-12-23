@@ -1,7 +1,7 @@
 """Runs in the Python that has OpenVINO: the job of run benchmark image (ADR-0028).
   python -I _image_openvino.py <device> <seconds per test> <time limit s>  →  the last line is a JSON
 Each effect takes a 1080p frame of bytes from the RAM and gives bytes back in the RAM; the result is compared with the same math in NumPy."""
-import json, math, sys, time
+import json, math, os, sys, threading, time
 
 import numpy as np
 import openvino as ov
@@ -13,6 +13,7 @@ SHARPEN_AMOUNT, GLOW_AMOUNT = 0.8, 0.35
 TINT = (1.05, 1.0, 0.92)
 TOLERANCE = 0.01                 # mean difference, as a share of the full range
 TIME_WINDOWS = 3                 # the median of 3 windows (ADR-0006)
+COMPILE_LIMIT_S = 60              # an effect that is not compiled by then is left out (an NPU did not finish the blur; the glow took 27 s)
 
 
 def _kernel(sigma, radius):
@@ -111,13 +112,28 @@ def _frame():
     return (y + x + np.random.default_rng(0).random((HEIGHT, WIDTH, 3)) * 35).astype(np.uint8)[None]
 
 
+def _within(seconds, work):
+    """(True, what work() gave) when it ends within 'seconds'; (False, None) when it goes on, in a thread that nothing waits for"""
+    box = {}
+    def run():
+        try: box['value'] = work()
+        except Exception as e: box['error'] = e                            # noqa: BLE001 — raised again below, in the caller
+    thread = threading.Thread(target=run, daemon=True); thread.start(); thread.join(seconds)
+    if thread.is_alive(): return False, None
+    if 'error' in box: raise box['error']
+    return True, box['value']
+
+
 def main(dev, seconds, limit_s):
     t0 = time.perf_counter(); core = ov.Core(); frame = _frame(); tests, notes = [], []
     for name, effect in EFFECTS:
         if time.perf_counter() - t0 > limit_s: notes.append(f'{name}: left out (the measure reached its time limit)'); continue
         t = {'test': name, 'image_fps': None, 'latency_ms': None, 'error_pct': None, 'checked': False}; tests.append(t)
         try:
-            r = core.compile_model(_model(effect), dev, {'PERFORMANCE_HINT': 'LATENCY'}).create_infer_request()
+            wait = min(COMPILE_LIMIT_S, max(0.0, limit_s - (time.perf_counter() - t0)))
+            compiled, model = _within(wait, lambda: core.compile_model(_model(effect), dev, {'PERFORMANCE_HINT': 'LATENCY'}))
+            if not compiled: notes.append(f'{name}: left out (it did not compile in {wait:.0f} s on this chip)'); continue
+            r = model.create_infer_request()
             y = np.array(r.infer({0: frame})[0]); error = float(np.abs(y.astype(np.int16) - _reference(effect, frame)).mean()) / 255
             t['error_pct'] = round(error * 100, 3) if math.isfinite(error) else None
             if not error <= TOLERANCE: notes.append(f'{name}: differs from NumPy by {error:.4f}'); continue
@@ -135,3 +151,4 @@ def main(dev, seconds, limit_s):
 if __name__ == '__main__':
     try: print(json.dumps(main(sys.argv[1], float(sys.argv[2]), float(sys.argv[3]))))
     except Exception as e: print(json.dumps({'problem': f'the image measurement failed: {str(e).splitlines()[0][:200] if str(e) else type(e).__name__}'}))  # noqa: BLE001
+    sys.stdout.flush(); os._exit(0)                                        # a compilation left running must not hold the answer

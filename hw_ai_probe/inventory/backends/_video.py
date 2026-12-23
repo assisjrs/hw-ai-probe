@@ -5,7 +5,8 @@ from hw_ai_probe.inventory.backends.openvino import _is_intel
 
 AMD_PCI_VENDOR = '1002'
 QSV_DEVICE = 'chip'                    # the name the ffmpeg command gives the device it opens
-QSV_EXTRA_FRAMES = 64                  # frames kept ready on the chip for the encoder (the value of the ffmpeg examples)
+SEVERAL = {'problem': 'the system does not say which card of ffmpeg this device is', 'hint': 'two cards here share this video engine and '
+           'ffmpeg opens the first: disable the other one in the system to measure this one'}
 UNPLACED = {'problem': 'the system does not say which card of ffmpeg this device is', 'hint': 'update the driver of the device, then: scan devices'}
 TO_RAM = 'hwdownload,format=nv12,'     # the frame comes from the chip: a decoder that fell back to the CPU fails here instead of passing for the chip
 
@@ -35,12 +36,14 @@ def _nvenc(d):
 
 
 def _qsv(place):
-    device = ['-init_hw_device', f'qsv={QSV_DEVICE},child_device={place}']   # the render node (Linux) or the adapter number (Windows)
+    """place: the render node of the card (Linux); None opens the card the engine finds by itself (the only one of its vendor).
+    The frame goes to the encoder from the RAM: uploading it in a step of its own (hwupload) failed on a card that encodes without it
+    (Windows 11, driver 32.0.101.9150, ffmpeg 9.1: Could not create the texture)"""
+    device = ['-init_hw_device', f'qsv={QSV_DEVICE},child_device={place}'] if place else []
     return {'backend': 'qsv', 'codecs': {codec: {
-        'encoder': f'{codec}_qsv', 'encode': [*device, '-filter_hw_device', QSV_DEVICE, '-vf', f'format=nv12,hwupload=extra_hw_frames={QSV_EXTRA_FRAMES}',
-                                              '-c:v', f'{codec}_qsv', '-preset', 'medium'],
-        'decode': [*device, '-hwaccel', 'qsv', '-hwaccel_device', QSV_DEVICE, '-hwaccel_output_format', 'qsv', '-c:v', f'{codec}_qsv'], 'filter': TO_RAM}
-        for codec in ('h264', 'hevc', 'av1')}}
+        'encoder': f'{codec}_qsv', 'encode': [*device, '-vf', 'format=nv12', '-c:v', f'{codec}_qsv', '-preset', 'medium'],
+        'decode': [*device, '-hwaccel', 'qsv', *(['-hwaccel_device', QSV_DEVICE] if place else []), '-hwaccel_output_format', 'qsv', '-c:v', f'{codec}_qsv'],
+        'filter': TO_RAM} for codec in ('h264', 'hevc', 'av1')}}
 
 
 def _amf(d):
@@ -55,14 +58,18 @@ def _vaapi(place):
         for codec in ('h264', 'hevc', 'av1')}}
 
 
-def engine(d, system, place=None):
+def engine(d, system, place=None, devices=()):
     """{'backend', 'codecs': {codec: {'encoder', 'encode', 'decode' (None: not measured), 'filter'}}, 'env'} of the chip, or None.
-    place: what tells ffmpeg which card this is, where the engine takes the first one otherwise (the render node on Linux, the adapter
-    number on Windows); without it such an engine is {'problem', 'hint'}: another card would be measured in its name"""
+    place: the render node of the card (Linux), for the engines that take the first card they find otherwise; devices: the devices
+    of the machine. Where the card cannot be told apart from another of the same engine, the answer is {'problem', 'hint'}: another
+    card would be measured in its name. On Windows the adapter number is not used: it changes with the order in which the process
+    loaded the drivers (the same card was 1 in one process and 0 in another)"""
     if d['type'] == 'cpu': return _software(d)
     if d['type'] != 'gpu': return None
     if _is_nvidia(d): return _nvenc(d)
-    if _is_intel(d): return _qsv(place) if place else dict(UNPLACED)
+    if _is_intel(d):
+        if system != 'Windows': return _qsv(place) if place else dict(UNPLACED)
+        return dict(SEVERAL) if any(x is not d and x.get('type') == 'gpu' and _is_intel(x) for x in devices) else _qsv(None)
     if _is_amd(d):
         if system == 'Windows': return _amf(d)
         return _vaapi(place) if place else dict(UNPLACED)
