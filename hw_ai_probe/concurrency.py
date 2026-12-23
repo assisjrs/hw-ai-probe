@@ -40,6 +40,20 @@ def at_least_the_processes(mb, jobs):
     return max(mb or 0, round(sum(held))) if held else mb
 
 
+def _fall(before, now):
+    """how much a free amount went down between two readings; None when one is not known"""
+    return max(0, before - now) if None not in (before, now) else None
+
+
+def _too_much(n, took, free):
+    """why n copies do not start, or None: what one copy took of the RAM and of the commit, n times, is past what is free (ADR-0014, ADR-0033).
+    Each has its own count: a runtime reserves much more than it uses"""
+    for what, one, left in zip(('RAM', 'commit (memory the system promises to programs)'), took, free):
+        if one and left is not None and n * one + ai.MEMORY_HEADROOM_MB > left:
+            return f'stopped before {n} copies: they need about {n * one} MB of {what} and {left} MB are free'
+    return None
+
+
 def _fill(job, ready, memory_mb, taken, deadline):
     """asks the first copy for more pieces until it keeps memory_mb, as taken() reads it; returns its last answer (a problem when it
     could not keep them). Each step at most doubles the pieces and reads again: what a piece takes is not the same from the first
@@ -60,12 +74,12 @@ def _fill(job, ready, memory_mb, taken, deadline):
     return ready
 
 
-def _level(cmd, copies, seconds, memory, available_mb, job=chips.Job, memory_mb=0, pieces=None):
-    """'copies' jobs together: (the test row, the MB of RAM they took when all were ready, the pieces each one keeps). pieces: how
+def _level(cmd, copies, seconds, memory, available_mb, commit_mb, job=chips.Job, memory_mb=0, pieces=None):
+    """'copies' jobs together: (the test row, the MB of RAM and of commit they took when all were ready, the pieces each one keeps). pieces: how
     many each copy starts with; None for the first copy, which finds how many keep memory_mb"""
     row = {'copy_count': copies, 'throughput_tops': None, 'slowest_copy_tops': None, 'fastest_copy_tops': None, 'latency_ms': None,
            'longest_run_ms': None, 'memory_used_mb': None, 'checked': False, 'problem': None}
-    before, ram_before = memory.used(), available_mb(); jobs, ram = [], None
+    before, ram_before, commit_before = memory.used(), available_mb(), commit_mb(); jobs, took = [], (None, None)
     try:
         for _ in range(copies): jobs.append(job([*cmd, str(pieces or 1)]))
         deadline = time.perf_counter() + SETUP_LIMIT_S
@@ -74,20 +88,20 @@ def _level(cmd, copies, seconds, memory, available_mb, job=chips.Job, memory_mb=
             ready[0] = _fill(jobs[0], ready[0], memory_mb, lambda: memory.taken(before, jobs), deadline)
         failed = [a for a in ready if not a.get('ready')]
         if failed:
-            row['problem'] = f"{len(failed)} of {copies} did not start: {failed[0].get('problem') or 'no answer'}"; return row, ram, pieces
-        pieces = ready[0]['pieces']; row['memory_used_mb'] = memory.taken(before, jobs); ram_now = available_mb()
-        ram = at_least_the_processes(max(0, ram_before - ram_now) if None not in (ram_before, ram_now) else None, jobs)
+            row['problem'] = f"{len(failed)} of {copies} did not start: {failed[0].get('problem') or 'no answer'}"; return row, took, pieces
+        pieces = ready[0]['pieces']; row['memory_used_mb'] = memory.taken(before, jobs); ram_now, commit_now = available_mb(), commit_mb()
+        took = at_least_the_processes(_fall(ram_before, ram_now), jobs), _fall(commit_before, commit_now)
         for j in jobs: j.start()
         deadline = time.perf_counter() + seconds + FINISH_LIMIT_S
         done = [j.answer(deadline) for j in jobs]
     finally:
         for j in jobs: j.close()
     failed = [a for a in done if not a.get('checked')]
-    if failed: row['problem'] = f"{len(failed)} of {copies} failed: {failed[0].get('problem') or 'no answer'}"; return row, ram, pieces
+    if failed: row['problem'] = f"{len(failed)} of {copies} failed: {failed[0].get('problem') or 'no answer'}"; return row, took, pieces
     tops = [a['throughput_tops'] for a in done]
     row.update(throughput_tops=round(sum(tops), 3), slowest_copy_tops=min(tops), fastest_copy_tops=max(tops), checked=True,
                latency_ms=sorted(a['latency_ms'] for a in done)[copies // 2], longest_run_ms=max(a['longest_run_ms'] for a in done))
-    return row, ram, pieces
+    return row, took, pieces
 
 
 def _summary(tests, copies, stopped):
@@ -104,25 +118,24 @@ def _summary(tests, copies, stopped):
             'check': f'every copy matched its reference at the start and at the end; {end}'}
 
 
-def _measure_chip(ctx, d, plugins, backends, copies, seconds, memory_mb, job, available_mb):
+def _measure_chip(ctx, d, plugins, backends, copies, seconds, memory_mb, job, available_mb, commit_mb):
     def run(cmd, backend, target):
-        memory, tests, stopped, copy_ram, pieces = _Memory(d, backend, target, available_mb), [], None, None, None
+        memory, tests, stopped, took, pieces = _Memory(d, backend, target, available_mb), [], None, (None, None), None
         for n in range(1, copies + 1):
-            free = available_mb()
-            if copy_ram and free is not None and n * copy_ram + ai.MEMORY_HEADROOM_MB > free:      # ADR-0014: never past the free RAM
-                stopped = f'stopped before {n} copies: they need about {n * copy_ram} MB of RAM and {free} MB are free'; break
-            row, ram, pieces = _level(cmd, n, seconds, memory, available_mb, job, memory_mb, pieces); tests.append(row)
-            if n == 1: copy_ram = ram
+            stopped = _too_much(n, took, (available_mb(), commit_mb()))
+            if stopped: break
+            row, together, pieces = _level(cmd, n, seconds, memory, available_mb, commit_mb, job, memory_mb, pieces); tests.append(row)
+            if n == 1: took = together
             if row['problem']: break                                       # past the limit: more copies add nothing
         return {**_summary(tests, copies, stopped), 'tests': tests}
     return chips.on_a_runtime(ctx, d, 'load', plugins, backends, [str(seconds)], run)
 
 
 def measure(inv, ctx, devices=None, copies=DEFAULT_COPIES, seconds=SECONDS_PER_LEVEL, memory_mb=0, backends=None, plugins=None,
-            job=chips.Job, available_mb=usage.memory_available_mb, **conditions):
+            job=chips.Job, available_mb=usage.memory_available_mb, commit_mb=lambda: usage.system_memory()['commit_available_mb'], **conditions):
     """1 to 'copies' jobs together on each chip, 'seconds' per level; memory_mb: what each copy keeps in use on the chip, with what
     its runtime takes (0: the matrices of the job alone), to answer whether that many jobs of that size fit together"""
     plugins = plugins if plugins is not None else chips.job_plugins('load')
     chips.check_backends(inv, devices, plugins, backends)
-    return chips.run('concurrency', inv, lambda d: _measure_chip(ctx, d, plugins, backends, copies, seconds, memory_mb, job, available_mb),
+    return chips.run('concurrency', inv, lambda d: _measure_chip(ctx, d, plugins, backends, copies, seconds, memory_mb, job, available_mb, commit_mb),
                      EMPTY, devices, **conditions)

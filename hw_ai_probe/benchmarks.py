@@ -52,7 +52,7 @@ def _copy_in_threads(destination, origin, threads, move=ctypes.memmove):
 
 def _available_mb():
     from hw_ai_probe import usage
-    return usage.memory_available_mb()
+    return usage.free_for_programs_mb()
 
 
 def _cache_mb(): return common.largest_cache_mb()

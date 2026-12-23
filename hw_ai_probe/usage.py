@@ -1,7 +1,7 @@
 """The current usage of each accelerator and of RAM. Stateless and dependency-free.
 
-  read() -> [{'device', 'name', 'utilization_pct', 'memory_used_mb', 'shared_memory_used_mb', 'memory_mb', 'temperature_c', 'clock_mhz'}]: RAM first
-          ('memory'), the CPU ('cpu.0'), then each GPU and NPU with the generic id (gpu.0..., npu.0...); whatever the system does not say is null
+  read() -> [{'device', 'name', 'utilization_pct', 'memory_used_mb', 'shared_memory_used_mb', 'memory_mb', 'temperature_c', 'clock_mhz',
+          'commit_available_mb', 'commit_limit_mb'…}]: RAM first ('memory', the only row with the commit numbers), the CPU ('cpu.0'), then each GPU and NPU with the generic id (gpu.0..., npu.0...); whatever the system does not say is null
 Windows: the GPU performance counters (the same ones Task Manager uses; they cover the integrated GPU and the NPU), matched to
 DXGI by LUID (the name and the dedicated memory); an adapter's usage is that of its busiest engine (the sum of the processes on each engine);
 the NPU is the adapter with a 'neural' engine. The ids follow the inventory rule (within the type, most dedicated memory first; the
@@ -10,7 +10,7 @@ language; Get-Counter failed on a Portuguese Windows); the CPU (usage, clock = f
 ACPI thermal zone, when there is one); the GPUs' temperature and clock come from the plugins (matched by name), and so does the
 usage when it is higher: the counters may have no engine for CUDA. Linux: the CPU from
 /proc/stat, cpufreq and hwmon; each GPU/NPU of the inventory with the usage from the plugins. macOS: only the RAM (sysctl and vm_stat) and
-what the plugins read. Per-process usage of a CUDA GPU: gpu_usage.read_now()."""
+what the plugins read. system_memory() is the RAM and the commit alone, free_for_programs_mb() what still fits. Per-process usage of a CUDA GPU: gpu_usage.read_now()."""
 import ctypes, functools, os, platform, re, time
 
 from hw_ai_probe.inventory import common, dxcore as _dxcore, dxgi as _dxgi
@@ -26,6 +26,9 @@ KELVIN = 273.15
 VM_STAT_AVAILABLE = ('Pages free', 'Pages inactive', 'Pages speculative')   # macOS: what a new program can take without swapping
 CPU_SENSORS = ('coretemp', 'k10temp', 'zenpower', 'cpu_thermal', 'x86_pkg_temp', 'soc_thermal', 'cpu-thermal')
 NO_SENSORS = {'temperature_c': None, 'clock_mhz': None, 'pcie_generation': None, 'pcie_lane_count': None}   # + the current PCIe link
+NO_COMMIT = {'commit_available_mb': None, 'commit_limit_mb': None}           # every row but the memory one, and a system without this limit
+NO_MEMORY = {'memory_mb': None, 'memory_available_mb': None, **NO_COMMIT}
+STRICT_OVERCOMMIT = '2'          # Linux, vm.overcommit_memory: the only mode where the kernel refuses to promise past CommitLimit
 PDH_MORE_DATA = 0x800007D2
 PDH_FMT_DOUBLE = 0x200
 PDH_ATTEMPTS = 3                 # the per-process instances change between sizing the buffer and reading
@@ -147,7 +150,7 @@ def _cpu_name():
 def _cpu_row(c):
     return {'device': 'cpu.0', 'name': (_cpu_name() or '').strip() or None, 'utilization_pct': c.get('utilization_pct'), 'memory_used_mb': None,
             'shared_memory_used_mb': None, 'memory_mb': None, 'temperature_c': c.get('temperature_c'), 'clock_mhz': c.get('clock_mhz'),
-            'pcie_generation': None, 'pcie_lane_count': None}
+            'pcie_generation': None, 'pcie_lane_count': None, **NO_COMMIT}
 _LUID = re.compile(r'luid_(0x[0-9a-f]+_0x[0-9a-f]+)', re.I)
 _ENGINE = re.compile(r'(phys_\d+_eng_\d+)_engtype_(\w*)', re.I)
 
@@ -186,7 +189,7 @@ def devices(adapt, dxgi_adapters, dxcore=None):
     npus = sorted(l for l, x in adapt.items() if x['neural'] and l not in by_luid and l not in software)
     def row(dev, name, x, total):
         return {'device': dev, 'name': name, 'utilization_pct': x['utilization_pct'], 'memory_used_mb': x['memory_used_mb'],
-                'shared_memory_used_mb': x['shared_memory_used_mb'], 'memory_mb': total, **NO_SENSORS}
+                'shared_memory_used_mb': x['shared_memory_used_mb'], 'memory_mb': total, **NO_SENSORS, **NO_COMMIT}
     out = [row(f'gpu.{n}', a['name'], adapt.get(a['luid'].lower(), EMPTY), a.get('dedicated_mb') if dedicated(a) else None) for n, a in enumerate(gpus)]
     return out + [row(f'npu.{n}', (core.get(l) or {}).get('name'), adapt[l], None) for n, l in enumerate(npus)]
 
@@ -198,34 +201,60 @@ class _MEMORYSTATUSEX(ctypes.Structure):
 
 
 def memory_available_mb():
-    """the memory free now for a new program, in MB (MemAvailable on Linux, available physical memory on Windows, the free,
-    inactive and speculative pages on macOS); None if unknown"""
+    """the RAM free now, in MB (MemAvailable on Linux, available physical memory on Windows, the free, inactive and speculative pages
+    on macOS); None if unknown. It is not what a new program can take: see free_for_programs_mb"""
     return _memory().get('memory_available_mb')
 
 
+def system_memory():
+    """{'memory_mb', 'memory_available_mb', 'commit_limit_mb', 'commit_available_mb'} of the system now, in one reading, in MB. The
+    commit is what the system promised to the programs, used or not: past its limit (RAM + page file) a program gets no more memory,
+    whatever RAM is free. null where the system has no such limit (macOS, and Linux unless vm.overcommit_memory is 2) (ADR-0033)"""
+    return _memory()
+
+
+def free_for_programs_mb(memory=None):
+    """how much a new program can take now without going past the free RAM or the free commit, in MB: the smaller of the two that are
+    known, None if none is. memory: a system_memory() already read"""
+    memory = _memory() if memory is None else memory
+    return min((v for v in (memory.get('memory_available_mb'), memory.get('commit_available_mb')) if v is not None), default=None)
+
+
 def memory_from_vm_stat(total_bytes, vm_stat):
-    """{'memory_mb', 'memory_available_mb'} of a macOS, from the output of `sysctl -n hw.memsize` and of `vm_stat`. macOS has no
+    """the system_memory() of a macOS, from the output of `sysctl -n hw.memsize` and of `vm_stat`. macOS has no
     single number for what a new program can take: it is the sum of the pages in VM_STAT_AVAILABLE. None for what was not read"""
     total = int(total_bytes) // MB if (total_bytes or '').strip().isdigit() else None
     page = re.search(r'page size of (\d+) bytes', vm_stat or '')
     pages = [int(m.group(1)) for name in VM_STAT_AVAILABLE for m in [re.search(rf'^{name}:\s+(\d+)\.?\s*$', vm_stat or '', re.M)] if m]
-    return {'memory_mb': total or None, 'memory_available_mb': sum(pages) * int(page.group(1)) // MB if page and pages else None}
+    return {'memory_mb': total or None, 'memory_available_mb': sum(pages) * int(page.group(1)) // MB if page and pages else None, **NO_COMMIT}
+
+
+def memory_from_status(status):
+    """the system_memory() of a Windows, from a filled MEMORYSTATUSEX: its 'page file' fields are the commit (RAM + page file)"""
+    return {'memory_mb': round(status.ullTotalPhys / MB), 'memory_available_mb': round(status.ullAvailPhys / MB),
+            'commit_limit_mb': round(status.ullTotalPageFile / MB), 'commit_available_mb': round(status.ullAvailPageFile / MB)}
+
+
+def memory_from_meminfo(meminfo, overcommit):
+    """the system_memory() of a Linux, from the text of /proc/meminfo and of /proc/sys/vm/overcommit_memory (None: not read)"""
+    kb = {m.group(1): int(m.group(2)) for m in re.finditer(r'^(\w+):\s+(\d+)', meminfo or '', re.M)}
+    out = {'memory_mb': kb.get('MemTotal', 0) // 1024 or None, 'memory_available_mb': kb.get('MemAvailable', 0) // 1024 or None, **NO_COMMIT}
+    if (overcommit or '').strip() == STRICT_OVERCOMMIT and 'CommitLimit' in kb and 'Committed_AS' in kb:
+        out.update(commit_limit_mb=kb['CommitLimit'] // 1024, commit_available_mb=max(0, kb['CommitLimit'] - kb['Committed_AS']) // 1024)
+    return out
 
 
 def _memory(system=None, run_cmd=None):
-    """{'memory_mb', 'memory_available_mb'} of the system RAM (Windows: GlobalMemoryStatusEx; Linux: /proc/meminfo; macOS: sysctl
+    """system_memory(), read from the system (Windows: GlobalMemoryStatusEx; Linux: /proc/meminfo; macOS: sysctl
     and vm_stat). system: platform.system(), to say which system this is; run_cmd: the function that runs a command on macOS"""
     if (system or platform.system()) == 'Darwin':                              # macOS has no /proc/meminfo
         run_cmd = run_cmd or common._default_run_cmd
         return memory_from_vm_stat(run_cmd(['sysctl', '-n', 'hw.memsize']), run_cmd(['vm_stat']))
     if os.name == 'nt':
         m = _MEMORYSTATUSEX(); m.dwLength = ctypes.sizeof(m)
-        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)): return {'memory_mb': round(m.ullTotalPhys / MB), 'memory_available_mb': round(m.ullAvailPhys / MB)}
-        return {'memory_mb': None, 'memory_available_mb': None}
-    try:
-        with open('/proc/meminfo', encoding='utf-8') as f: kv = {l.split(':')[0]: int(l.split()[1]) for l in f if len(l.split()) >= 2}
-    except (OSError, ValueError): return {'memory_mb': None, 'memory_available_mb': None}
-    return {'memory_mb': kv.get('MemTotal', 0) // 1024 or None, 'memory_available_mb': kv.get('MemAvailable', 0) // 1024 or None}
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)): return memory_from_status(m)
+        return dict(NO_MEMORY)
+    return memory_from_meminfo(_read_from_system('proc/meminfo'), _read_from_system('proc/sys/vm/overcommit_memory'))
 
 
 def _kernel_gpu_clock_mhz(read_sys, list_sys, slot):
@@ -254,7 +283,7 @@ def _by_plugins(inventory, readings, read_sys=None, list_sys=None):
         l = next((by[(b['name'], b.get('index'))] for b in d.get('backends') or [] if (b['name'], b.get('index')) in by), {})
         out.append({'device': d['id'], 'name': d['name'], 'utilization_pct': l.get('utilization_pct'), 'memory_used_mb': l.get('memory_used_mb'),
                     'shared_memory_used_mb': None, 'memory_mb': l.get('memory_mb'), 'temperature_c': l.get('temperature_c'), 'clock_mhz': l.get('clock_mhz'),
-                    'pcie_generation': None, 'pcie_lane_count': None})
+                    'pcie_generation': None, 'pcie_lane_count': None, **NO_COMMIT})
         slot = (d.get('raw') or {}).get('pci_slot')
         if slot:
             from hw_ai_probe.inventory import linux as _linux
@@ -360,7 +389,8 @@ def read(dxgi=None, system=None, dxcore=None, inventory=None, readings=None, cou
     m = _memory(); total, free = m.get('memory_mb'), m.get('memory_available_mb')
     used = total - free if total is not None and free is not None else None
     out = [{'device': 'memory', 'name': 'system memory', 'utilization_pct': round(used / total * 100, 1) if used is not None and total else None,
-            'memory_used_mb': used, 'shared_memory_used_mb': None, 'memory_mb': total, **NO_SENSORS}]
+            'memory_used_mb': used, 'shared_memory_used_mb': None, 'memory_mb': total, **NO_SENSORS,
+            **{k: m.get(k) for k in NO_COMMIT}}]
     device_readings = (readings or gpu_usage.read_devices)()
     if system != 'Windows':
         c = (cpu or (linux_cpu if system == 'Linux' else (lambda: {})))()

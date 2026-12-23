@@ -9,7 +9,7 @@ from hw_ai_probe import benchmarks, contract, inventory, sentinel, usage
 
 # the fingerprint of each contract version: changed a field without bumping the version (and migrating the stored files)? it breaks here
 FINGERPRINTS = {1: '9c65a682b967394b', 2: '6eba5a7b27d072f9',   # 2: temperatures and power profile (ADR-0018), the LLM size band (ADR-0021)
-                3: 'd881e40e54665b52'}   # 3: the concurrency, vram, image and video benchmarks (ADR-0026 to ADR-0029), the benchmark of a given program (ADR-0030), the screen (ADR-0031)
+                3: '2db6124e71fc433f'}   # 3: the concurrency, vram, image and video benchmarks (ADR-0026 to ADR-0029), the benchmark of a given program (ADR-0030), the screen (ADR-0031), the commit and the processes (ADR-0033)
 
 CHIP_BENCHMARKS = tuple(f'run benchmark {b}' for b in ('concurrency', 'image', 'video', 'vram'))
 
@@ -86,7 +86,7 @@ def test_the_python_api_for_gpu_usage(monkeypatch):
 def test_explain_fields_exist_in_the_contract():
     from hw_ai_probe import __main__ as main
     con = main.console()
-    for resource, output in (('devices', 'get devices'), ('usage', 'get usage'), ('capability', 'get capability'),
+    for resource, output in (('devices', 'get devices'), ('usage', 'get usage'), ('processes', 'get processes'), ('capability', 'get capability'),
                            ('benchmark', 'run benchmark memory'), ('runs', 'get runs'), ('health', 'get health'),
                            ('config', 'get config'), ('skill', 'get skill')):
         combined = {'benchmark': ('run benchmark disk', 'run benchmark ai', 'run benchmark custom', *CHIP_BENCHMARKS), 'runs': ('logs run',),
@@ -101,7 +101,7 @@ def test_every_output_field_has_an_explain_entry():
     audio…): every contract field of an output has its own line in explain"""
     from hw_ai_probe import __main__ as main
     con = main.console()
-    for resource, outputs in (('devices', ('get devices', 'inventory', 'scan devices --file')), ('usage', ('get usage',)),
+    for resource, outputs in (('devices', ('get devices', 'inventory', 'scan devices --file')), ('usage', ('get usage',)), ('processes', ('get processes',)),
                             ('capability', ('get capability',)), ('runs', ('get runs', 'logs run')), ('health', ('get health',)), ('config', ('get config',)), ('skill', ('get skill',)),
                             ('benchmark', ('run benchmark memory', 'run benchmark disk', 'run benchmark ai', 'run benchmark custom', *CHIP_BENCHMARKS))):
         missing = set().union(*(contract.fields(s) for s in outputs)) - set(con.explain(resource)['fields'])

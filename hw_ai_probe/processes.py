@@ -1,11 +1,15 @@
 """Operating system processes.
   parents_of() -> {pid: parent pid} of all processes (Windows: Toolhelp32, no PowerShell, ~5 ms; Linux: /proc; macOS: ps)
-  memory_mb(pid) -> (RAM in use now, the most it had) of one process; tree_memory_mb(pid) -> the same for it and all its descendants"""
-import os, sys
+  memory_mb(pid) -> (RAM in use now, the most it had) of one process; tree_memory_mb(pid) -> the same for it and all its descendants
+  read() -> the memory of every process, the biggest first (Windows: one table of the system, ~5 ms, without opening any process; Linux: /proc)"""
+import ctypes, os, sys
 
 MB = 1048576
 BIRTH_TOLERANCE_S = 2.0          # the birth time of a process comes rounded, to the second on some systems
 
+SYSTEM_PROCESSES = 5             # SystemProcessInformation, the table of NtQuerySystemInformation
+TABLE_TOO_SMALL = 0xC0000004     # STATUS_INFO_LENGTH_MISMATCH: the size it asks for comes back
+TABLE_SPARE, TABLE_ATTEMPTS = 65536, 5       # processes start between asking for the size and reading
 PS_TIMEOUT_S = 10                # macOS: ps answers in milliseconds; past this it is stuck and the table stays empty
 
 
@@ -40,7 +44,6 @@ def parents_of(system=None, ps=None):
                     with open(f'/proc/{d}/stat') as f: out[int(d)] = int(f.read().rsplit(')', 1)[1].split()[1])
                 except (OSError, IndexError, ValueError): pass
         return out
-    import ctypes
     from ctypes import wintypes
     class PE(ctypes.Structure):
         _fields_ = [('dwSize', wintypes.DWORD), ('cntUsage', wintypes.DWORD), ('th32ProcessID', wintypes.DWORD),
@@ -59,7 +62,6 @@ def parents_of(system=None, ps=None):
 
 
 def _memory_windows(pid):
-    import ctypes
     from ctypes import wintypes
     class Counters(ctypes.Structure):
         _fields_ = [('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD)] + [(n, ctypes.c_size_t) for n in (
@@ -82,11 +84,73 @@ def memory_mb(pid):
     """(RAM in use now, the most it has had) of a process, in MB, counting the pages it shares with others (Windows: the working set;
     Linux: VmRSS and VmHWM); None when the process is gone, cannot be read, or on macOS"""
     if os.name == 'nt': return _memory_windows(pid)
+    status = _proc_status('/proc', int(pid)); return status and status[1:]
+
+
+def _proc_status(root, pid):
+    """(name, RAM in MB, the most it has had) of a process of Linux; None when it is gone, ended and not collected yet by its parent, or
+    a thread of the kernel (no memory of its own)"""
     try:
-        with open(f'/proc/{int(pid)}/status', encoding='utf-8', errors='replace') as f:
-            kb = {l.split(':')[0]: int(l.split()[1]) for l in f if l.startswith(('VmRSS:', 'VmHWM:'))}
-        return kb['VmRSS'] / 1024, kb['VmHWM'] / 1024
-    except (OSError, ValueError, IndexError, KeyError): return None             # KeyError: ended, not collected yet by its parent
+        with open(os.path.join(root, str(pid), 'status'), encoding='utf-8', errors='replace') as f: fields = dict(l.split(':', 1) for l in f if ':' in l)
+        return fields['Name'].strip(), int(fields['VmRSS'].split()[0]) / 1024, int(fields['VmHWM'].split()[0]) / 1024
+    except (OSError, ValueError, IndexError, KeyError): return None
+
+
+def _row(name, pid, commit, peak_commit, ram, peak_ram):
+    """a row of read(), from MB; None stays None"""
+    def whole(mb): return None if mb is None else round(mb)
+    return {'name': name or None, 'pid': pid, 'commit_used_mb': whole(commit), 'peak_commit_used_mb': whole(peak_commit),
+            'memory_used_mb': whole(ram), 'peak_memory_used_mb': whole(peak_ram)}
+
+
+class _WindowsProcess(ctypes.Structure):
+    """SYSTEM_PROCESS_INFORMATION up to the memory fields, with sizes that do not depend on the system that reads it"""
+    _fields_ = [('next_offset', ctypes.c_uint32), ('thread_count', ctypes.c_uint32), ('times', ctypes.c_uint64 * 6),
+                ('name_bytes', ctypes.c_uint16), ('name_capacity', ctypes.c_uint16), ('name', ctypes.c_void_p), ('priority', ctypes.c_int32),
+                ('pid', ctypes.c_size_t), ('parent_pid', ctypes.c_size_t), ('handle_count', ctypes.c_uint32), ('session', ctypes.c_uint32),
+                ('key', ctypes.c_size_t), ('peak_virtual', ctypes.c_size_t), ('virtual', ctypes.c_size_t), ('page_faults', ctypes.c_uint32),
+                ('peak_working_set', ctypes.c_size_t), ('working_set', ctypes.c_size_t), ('pools', ctypes.c_size_t * 4),
+                ('commit', ctypes.c_size_t), ('peak_commit', ctypes.c_size_t)]
+
+
+def from_windows_table(buffer):
+    """the rows of read() from the table of NtQuerySystemInformation; pid 0 is left out (the idle time, not a program)"""
+    out, offset = [], 0
+    while True:
+        p = _WindowsProcess.from_buffer(buffer, offset)
+        name = ctypes.string_at(p.name, p.name_bytes).decode('utf-16-le', 'replace') if p.name else None
+        if p.pid: out.append(_row(name, p.pid, p.commit / MB, p.peak_commit / MB, p.working_set / MB, p.peak_working_set / MB))
+        if not p.next_offset: return out
+        offset += p.next_offset
+
+
+def _windows_rows():
+    query = ctypes.WinDLL('ntdll').NtQuerySystemInformation
+    query.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]; query.restype = ctypes.c_uint32
+    needed = ctypes.c_uint32(0)
+    for _ in range(TABLE_ATTEMPTS):
+        buffer = ctypes.create_string_buffer(needed.value + TABLE_SPARE)
+        status = query(SYSTEM_PROCESSES, buffer, len(buffer), ctypes.byref(needed))
+        if status == 0: return from_windows_table(buffer)
+        if status != TABLE_TOO_SMALL: break
+    return []
+
+
+def from_proc(root='/proc'):
+    """the rows of read() on Linux. The kernel does not say how much commit each process holds: null"""
+    try: pids = [int(d) for d in os.listdir(root) if d.isdigit()]
+    except OSError: return []
+    found = ((pid, _proc_status(root, pid)) for pid in pids)
+    return [_row(s[0], pid, None, None, *s[1:]) for pid, s in found if s]
+
+
+def read(rows=None):
+    """[{'name', 'pid', 'commit_used_mb', 'peak_commit_used_mb', 'memory_used_mb', 'peak_memory_used_mb'}] of every process, the one that
+    holds the most commit first (the most RAM where the commit is unknown, as on Linux); [] on macOS. name: only the name of the
+    executable, never its folder or its arguments, which carry personal data (ADR-0033). rows: a reading already made"""
+    from hw_ai_probe.inventory.common import sanitize
+    if rows is None: rows = _windows_rows() if os.name == 'nt' else from_proc()
+    return sanitize(sorted(rows, key=lambda r: (-(r['commit_used_mb'] or 0), -(r['memory_used_mb'] or 0))))
 
 
 def _born(pid):

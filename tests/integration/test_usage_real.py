@@ -1,5 +1,5 @@
 """the tests of test_usage.py that read the real machine (the result varies by machine; only the shape and the check)."""
-import json, types
+import json, os, types
 
 from hw_ai_probe import usage
 
@@ -23,6 +23,8 @@ DXGI = [{'index': 0, 'name': 'Fake iGPU', 'luid': '0x00000000_0x000000b2', 'dedi
 def test_real_ram_only_checks_the_shape():
     m = usage._memory()
     assert m['memory_mb'] > 0 and 0 <= m['memory_available_mb'] <= m['memory_mb']
+    if m['commit_limit_mb'] is None: assert os.name != 'nt' and m['commit_available_mb'] is None
+    else: assert 0 <= m['commit_available_mb'] <= m['commit_limit_mb']
 
 
 def test_real_counters_through_pdh_on_windows():

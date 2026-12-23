@@ -32,7 +32,7 @@ for example).
 ## Ask the tool, not this file
 The tool documents itself, for the version that is installed. This file only says what the tool cannot say about itself.
 - `hw-ai-probe api-resources -o json`: every command, what it does and the options it takes.
-- `hw-ai-probe explain <resource> -o json`: the meaning of every field of `devices`, `capability`, `usage`, `benchmark`, `runs`,
+- `hw-ai-probe explain <resource> -o json`: the meaning of every field of `devices`, `capability`, `usage`, `processes`, `benchmark`, `runs`,
   `health`, `config` or `skill`. Run it before you interpret an output for the first time.
 - If the tool and this file ever differ, the tool wins.
 
@@ -40,6 +40,9 @@ The tool documents itself, for the version that is installed. This file only say
 Always add `-o json` and read the data; the field names are stable.
 - What the machine has: `hw-ai-probe get devices -o json` · `hw-ai-probe describe device gpu.0 -o json`
 - What is busy now: `hw-ai-probe get usage -o json`
+- Whether a program fits in memory: in the `memory` row, the smaller of `memory_mb - memory_used_mb` and `commit_available_mb` (when not
+  null). On Windows the second can end with much RAM free. Who holds it: `hw-ai-probe get processes -o json` (it shows the names of the
+  programs the user runs: do not send them elsewhere)
 - What each chip promises (fast, nothing runs on the chips): `hw-ai-probe get capability -o json`
 - What each chip delivers (heavy): `hw-ai-probe run benchmark ai -o json` measures every chip, one at a time, with the AI runtimes
   installed in some Python; `run benchmark ai gpu.0 --backend cuda` measures one chip with one runtime. A chip that no runtime

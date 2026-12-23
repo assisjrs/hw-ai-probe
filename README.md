@@ -31,6 +31,7 @@ Inventário unificado de **CPU, GPUs, NPUs, memória e discos**, uso ao vivo, ex
 | Meu notebook entrega o que promete no papel? | `hw get capability` vs `hw run benchmark ai` | Compara TOPS declarados e banda teórica contra o que realmente rodou e conferiu em cada chip e em cada runtime |
 | Este modelo de verdade roda neste chip e responde certo? | `hw run benchmark custom gpu.0 --input <arquivo> --expected <arquivo> -- <programa>` | Roda o seu programa, confere a resposta e diz o tempo, a RAM e a memória do chip usadas, ou por que falhou |
 | O hardware está livre, aquecendo ou gargalado no PCIe? | `hw get usage` | Uso atual de RAM, CPU, GPU e NPU, VRAM dedicada/compartilhada, temperatura, clock e geração/linhas PCIe agora |
+| Por que um programa não abre com RAM livre, e quem segura a memória? | `hw get usage` e `hw get processes` | Quanto o sistema ainda pode prometer aos programas (`commit_available_mb`) e os processos que mais seguram memória, com o pico de cada um |
 | Dois trabalhos pesados cabem juntos no mesmo chip? | `hw run benchmark concurrency gpu.0 --copies 2 --memory-mb 3000` | Roda as cópias em processos próprios, confere cada resultado antes e depois e mostra a vazão somada e a espera |
 | Quanto da memória da placa dá para usar? | `hw run benchmark vram` | Enche a placa e lê tudo a cada passo, até a leitura cair (transbordo para a RAM) ou a placa recusar |
 | Qual chip comprime vídeo mais rápido? | `hw run benchmark video --folder <pasta>` | Mede H.264, HEVC e AV1 em cada chip com o ffmpeg, com SSIM e MD5 dos quadros |
@@ -101,6 +102,7 @@ hw scan devices --file inventario.json            # grava o inventário completo
 # Degrau 2 — instantâneo, sem aquecer os chips
 hw get capability                                 # TOPS e banda declarados (o que cada chip promete)
 hw get usage                                      # uso atual de RAM, CPU, GPUs e NPU, temp, clock e PCIe
+hw get processes                                  # os programas que mais seguram memória agora
 
 # Degrau 3 — carga real (~1 min na tomada para IA; segundos para RAM/disco)
 hw run benchmark ai                               # TOPS medidos, banda, LLM tok/s e score (evite com GPU em uso)
@@ -228,6 +230,7 @@ from hw_ai_probe.inventory import collect
 
 inv = collect()                                      # dicionário completo (schema hw-ai-probe/inventory/v3)
 now = usage.read()                                   # leitura atual de memória, CPU, GPUs e NPU
+fits = usage.free_for_programs_mb()                  # MB que um programa novo ainda consegue (o menor entre RAM e commit livres)
 ram = benchmarks.memory(size_mb=64)                  # cópia em RAM validada por sha256
 # disk = benchmarks.disk("/caminho/da/pasta")        # leitura sem cache (unbuffered) + sha256
 

@@ -37,7 +37,7 @@ def free_ram(base_mb=100, piece_mb=50, total=30000):
 
 def measure(plan=None, device='gpu.0', process_mb=None, **kw):
     FakeJob.plan, FakeJob.opened, FakeJob.closed, FakeJob.alive, FakeJob.added, FakeJob.process_mb = plan or {}, [], 0, [], [], process_mb
-    r = concurrency.measure(INV, None, [device], plugins=plugin(), job=FakeJob, **{'available_mb': lambda: 30000, **QUIET, **kw})
+    r = concurrency.measure(INV, None, [device], plugins=plugin(), job=FakeJob, **{'available_mb': lambda: 30000, 'commit_mb': lambda: None, **QUIET, **kw})
     assert contract.validate(r, 'run benchmark concurrency') == []
     assert FakeJob.closed == len(FakeJob.opened)                          # no copy is left running, whatever happened
     return r, r['devices'][0]
@@ -75,6 +75,14 @@ def test_it_stops_before_the_copies_take_the_free_ram():
     readings = iter([10000, 10000, 4000, 10000] + [10000] * 20)              # one copy takes 6000 MB
     r, row = measure(available_mb=lambda: next(readings))
     assert row['max_copy_count'] == 1 and len(r['tests']) == 1 and 'stopped before 2 copies' in row['check'], row['check']
+
+
+def test_it_stops_before_the_copies_take_what_the_system_can_still_promise():
+    """a runtime reserves much more than it uses: with RAM to spare, the next copy would fail, or make another program fail"""
+    readings = iter([20000, 20000, 9000, 9000])                              # one copy takes 11000 MB of commit and 100 MB of RAM
+    r, row = measure(device='gpu.1', available_mb=free_ram(base_mb=100), commit_mb=lambda: next(readings))
+    assert row['max_copy_count'] == 1 and len(r['tests']) == 1 and 'stopped before 2 copies' in row['check'] and 'commit' in row['check'], row['check']
+    assert row['copy_memory_mb'] < 200                                         # the memory of a copy is still the RAM it takes
 
 
 def test_the_options_reach_the_job():
@@ -142,7 +150,7 @@ def test_the_runtime_asked_for_is_the_one_that_measures():
     """a card with two runtimes and --backend with the second: measured by the first, the numbers would carry the wrong name"""
     card = {**INV['devices'][1], 'backends': [{'name': 'fake', 'index': 0}, {'name': 'other', 'index': 0}]}
     r = concurrency.measure({**INV, 'devices': [card]}, None, copies=1, backends=['other'], plugins={**plugin(), 'other': plugin()['fake']}, job=FakeJob,
-                            available_mb=lambda: 30000, **QUIET)
+                            available_mb=lambda: 30000, commit_mb=lambda: None, **QUIET)
     assert [d['backend'] for d in r['devices']] == ['other']
 
 

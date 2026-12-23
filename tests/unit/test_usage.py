@@ -36,7 +36,7 @@ def test_the_programs_on_one_engine_add_up():
 
 def test_devices_with_the_generic_id_and_the_dxgi_name():
     d = usage.devices(usage.adapters(SAMPLES), DXGI)
-    n = {'temperature_c': None, 'clock_mhz': None, 'pcie_generation': None, 'pcie_lane_count': None}                       # the two new fields (no reading: null)
+    n = {'temperature_c': None, 'clock_mhz': None, 'pcie_generation': None, 'pcie_lane_count': None, 'commit_available_mb': None, 'commit_limit_mb': None}   # no reading: null
     assert d == [{'device': 'gpu.0', 'name': 'Fake Discrete 8G', 'utilization_pct': 70.0, 'memory_used_mb': 2048, 'shared_memory_used_mb': 100, 'memory_mb': 7956, **n},
                  {'device': 'gpu.1', 'name': 'Fake iGPU', 'utilization_pct': 2.0, 'memory_used_mb': 0, 'shared_memory_used_mb': 1378, 'memory_mb': None, **n},
                  {'device': 'npu.0', 'name': None, 'utilization_pct': 40.0, 'memory_used_mb': 0, 'shared_memory_used_mb': 50, 'memory_mb': None, **n}]
@@ -46,10 +46,11 @@ def test_ram_and_the_whole_reading(monkeypatch):
     monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 32000, 'memory_available_mb': 12000})
     r = usage.read(counters=lambda: SAMPLES, dxgi=lambda: DXGI, system='Windows', readings=lambda: [])
     assert r[0] == {'device': 'memory', 'name': 'system memory', 'utilization_pct': 62.5, 'memory_used_mb': 20000, 'shared_memory_used_mb': None, 'memory_mb': 32000,
-                    'temperature_c': None, 'clock_mhz': None, 'pcie_generation': None, 'pcie_lane_count': None}
+                    'temperature_c': None, 'clock_mhz': None, 'pcie_generation': None, 'pcie_lane_count': None, 'commit_available_mb': None, 'commit_limit_mb': None}
     assert [x['device'] for x in r] == ['memory', 'cpu.0', 'gpu.0', 'gpu.1', 'npu.0']
 
 
+NO_COMMIT = {'commit_limit_mb': None, 'commit_available_mb': None}              # macOS has no such limit
 VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
 Pages free:                               10000.
 Pages active:                            200000.
@@ -68,14 +69,14 @@ def test_on_macos_the_ram_comes_from_sysctl_and_vm_stat():
     asked = []
     def run(cmd):
         asked.append(cmd); return '8589934592\n' if cmd[0] == 'sysctl' else VM_STAT
-    assert usage._memory(system='Darwin', run_cmd=run) == {'memory_mb': 8192, 'memory_available_mb': 1000}   # 64000 pages of 16 KiB
+    assert usage._memory(system='Darwin', run_cmd=run) == {'memory_mb': 8192, 'memory_available_mb': 1000, **NO_COMMIT}   # 64000 pages of 16 KiB
     assert asked == [['sysctl', '-n', 'hw.memsize'], ['vm_stat']]
 
 
 def test_on_macos_a_command_that_does_not_answer_leaves_the_ram_unknown():
-    assert usage._memory(system='Darwin', run_cmd=lambda cmd: None) == {'memory_mb': None, 'memory_available_mb': None}
+    assert usage._memory(system='Darwin', run_cmd=lambda cmd: None) == {'memory_mb': None, 'memory_available_mb': None, **NO_COMMIT}
     only_total = usage._memory(system='Darwin', run_cmd=lambda cmd: '8589934592' if cmd[0] == 'sysctl' else 'vm_stat: no statistics')
-    assert only_total == {'memory_mb': 8192, 'memory_available_mb': None}
+    assert only_total == {'memory_mb': 8192, 'memory_available_mb': None, **NO_COMMIT}
 
 
 def test_without_counters_only_ram_and_also_off_windows(monkeypatch):
