@@ -2,7 +2,7 @@
 (injectable in tests); nothing is written except where the caller says so (--file)."""
 import contextlib, errno, json, os, re, shlex, signal, sys, tempfile, threading
 
-from hw_ai_probe import ai, benchmarks, compare, custom, sentinel
+from hw_ai_probe import ai, benchmarks, chips, compare, concurrency, custom, image, sentinel, video, vram
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import common
 
@@ -32,9 +32,9 @@ DEVICE_FIELDS = {
     'bus': 'in disks: how it is connected (nvme, sata, usb, mmc, virtio…; unknown if the system does not say)',
     'audio': 'scan devices: each sound device {name, vendor}',
     'file': 'scan devices --file: the file written', 'device_count': 'scan devices --file: how many devices it holds'}
-MEASURE_FIELDS = {'benchmark': 'ai, custom, disk or memory', 'device': 'what was measured: memory, disk, or the chip id (cpu.0, gpu.0, npu.0) in the ai rows and in custom (the chip the program was told to use; null when none was chosen)', 'result': 'the measures (each name ends with its unit)',
+MEASURE_FIELDS = {'benchmark': 'ai, concurrency, custom, disk, image, memory, video or vram', 'device': 'what was measured: memory, disk, or the chip id (cpu.0, gpu.0, npu.0) in the rows of the others (custom: the chip the program was told to use; null when none was chosen)', 'result': 'the measures (each name ends with its unit)',
                  'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed (custom: the program ended well and its answer matched the expected one; ai: every measured number passed its check; a precision the chip does not run natively, such as int8, and a measure the runtime does not take, such as the TOPS with vulkan, are left out, not failed)',
-                 'power_source': 'ai and custom: ac (plugged in), battery (the measurements can be 30-60% lower) or null (unknown)',
+                 'power_source': 'every benchmark that measures chips, and custom: ac (plugged in), battery (the measurements can be 30-60% lower) or null (unknown)',
                  'check': 'what was checked and the errors found (or why it failed)', 'folder': 'disk only: the folder used (the user folder shown as ~)',
                  'note': 'caveats about the measure (memory: a block too small to measure the RAM on this machine; disk: a read through '
                          'the system cache, or a folder held in memory; custom: a time reported by the program that does not count)',
@@ -52,9 +52,12 @@ MEASURE_FIELDS = {'benchmark': 'ai, custom, disk or memory', 'device': 'what was
                  'parallel, not one model split across chips)', 'total_int8_tops': 'ai, machine: measured int8 TOPS summed over the chips',
                  'total_fp16_tops': 'ai, machine: measured fp16 TOPS summed over the chips', 'declared_total_int8_tops': 'ai, machine: '
                  'declared int8 TOPS summed over the chips', 'declared_total_fp16_tops': 'ai, machine: declared fp16 TOPS summed over the chips'}
-BENCHMARKS = ('ai', 'custom', 'disk', 'memory')
-BENCHMARK_OPTIONS = {'ai': ('seconds', 'file', 'backend'),
-                     'custom': ('input', 'expected', 'answer', 'compare', 'checker', 'min_similarity_pct', 'timeout_s', 'file'), 'disk': ('folder', 'size_mb', 'file'), 'memory': ('size_mb', 'file')}   # each one's own
+BENCHMARKS = ('ai', 'concurrency', 'custom', 'disk', 'image', 'memory', 'video', 'vram')
+BENCHMARK_OPTIONS = {'ai': ('seconds', 'file', 'backend'), 'concurrency': ('copies', 'memory_mb', 'seconds', 'backend', 'file'),
+                     'custom': ('input', 'expected', 'answer', 'compare', 'checker', 'min_similarity_pct', 'timeout_s', 'file'),
+                     'disk': ('folder', 'size_mb', 'file'), 'image': ('seconds', 'backend', 'file'), 'memory': ('size_mb', 'file'),
+                     'video': ('folder', 'seconds', 'file'), 'vram': ('backend', 'file')}   # each one's own
+WITHOUT_DEVICE = ('disk', 'memory')          # they measure the machine; ai and the chip benchmarks take the ids of the chips to measure
 OPTIONS_OF_ALL_BENCHMARKS = {o for opts in BENCHMARK_OPTIONS.values() for o in opts}
 CAPABILITY_FIELDS = {
     'device': 'the generic id (cpu.0, gpu.0, npu.0)', 'name': 'commercial name',
@@ -117,6 +120,33 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
                       'smallest when fewer fit; the table adds a column for each size some chip has' for b in ai.LLM_SIZES_BILLIONS}, 'machine': 'best_score and best_device (what one job alone reaches), total_score (the sum of the chips: how much runs in '
                'parallel; integrated GPU, NPU and CPU share the system RAM), total_int8_tops and total_fp16_tops (the measured TOPS of '
                'the chips added up) and declared_total_int8_tops / declared_total_fp16_tops (the same for the declared)'}
+CHIP_FIELDS = {
+    # concurrency
+    'max_copy_count': 'concurrency: the most copies of the job that ran together with every result right (check says what happened next: '
+                      'an error, the RAM, or the number of --copies)',
+    'useful_copy_count': 'concurrency: the fewest copies that reach 90% of the best throughput: past it, more jobs only share the same speed',
+    'single_throughput_tops': 'concurrency: the throughput of one copy alone', 'best_throughput_tops': 'concurrency: the best throughput '
+    'of all the copies added up', 'copy_memory_mb': 'concurrency: the memory one copy takes, with what its runtime keeps (the memory of the '
+    'chip, or the system RAM on a chip that shares it); null where the library cannot read it',
+    'copy_count': 'concurrency, one test: how many copies ran together, each in its own process', 'slowest_copy_tops': 'concurrency, one '
+    'test: the throughput of the copy that got the least of the chip', 'fastest_copy_tops': 'concurrency, one test: the throughput of the '
+    'copy that got the most (far from slowest_copy_tops: the chip is not divided evenly)', 'longest_run_ms': 'concurrency, one test: the '
+    'longest a single run took in any copy, waiting for its turn included', 'memory_used_mb': 'concurrency, one test: the memory all the '
+    'copies took together',
+    # vram
+    'free_memory_mb': 'vram: the memory of the card that was free when the measure started', 'usable_memory_mb': 'vram: how much was kept on '
+    'the card with all of it still read at full speed', 'limited_by': 'vram: what ended it: spill (the system moved part of it to the RAM), '
+    'refused (the card gave no more), size (everything the card declares was used), time, or wrong data', 'spill_bandwidth_gb_s': 'vram: the '
+    'read speed once part of it left the card (null when it never did)', 'held_memory_mb': 'vram, one test: how much was kept on the card',
+    # image
+    'image_fps': 'image: 1080p frames per second, each one going from the RAM to the chip and back (in the row of the chip: all the effects in a row)',
+    # video
+    'codec': 'video, one test: h264, hevc or av1', 'encoder': 'video, one test: the ffmpeg encoder used', 'encode_fps': 'video, one test: 1080p '
+    'frames compressed per second (null when the encoder does not exist here or its clip did not pass)', 'decode_fps': 'video, one test: 1080p '
+    'frames read per second and brought to the RAM (null when the chip does not decode this codec)', 'ssim_pct': 'video, one test: how close the '
+    'encoded clip is to the source (structural similarity, 100 = identical), at the same bitrate for every encoder',
+    **{f'{c}_{way}_fps': f'video: 1080p frames {done} per second in {c} by the video engine of the chip; null when it does not do it'
+       for c in video.CODECS for way, done in (('encode', 'compressed'), ('decode', 'read'))}}
 CUSTOM_FIELDS = {
     'status': 'custom: ok (the program ended with code 0; checked says whether the answer matched) or error',
     'exit_code': f'custom: the exit code of the program ({sentinel.TIMEOUT_EXIT_CODE}: stopped at the time limit; 128 + N: ended by signal N)',
@@ -146,13 +176,32 @@ AI_COLUMNS = {'devices': lambda rows: ('device', 'name', 'backend', 'int8_tops',
                         'checked')}
 
 
-def _size(options):
-    v = options.get('size_mb')
+def _device_columns(rows):
+    """the columns of the chips: those of the AI score, or every field of the other benchmarks but the long check"""
+    return AI_COLUMNS['devices'](rows) if 'score' in rows[0] else tuple(k for k in rows[0] if k != 'check')
+
+
+def _test_columns(rows): return AI_COLUMNS['tests'] if 'precision' in rows[0] else tuple(rows[0])
+
+
+BENCHMARK_COLUMNS = {'devices': _device_columns, 'tests': _test_columns}
+
+
+def _whole(options, name, what):
+    """the whole number above zero of an option (None without it); what: how the hint names it, ending in an example"""
+    v = options.get(name); flag = f'--{name.replace("_", "-")}'
     if v is None: return None
-    if v is True or v == '': raise Error('missing value for --size-mb', 'use a whole number of megabytes, e.g. --size-mb 128')
-    if not str(v).isdigit() or int(v) < 1:
-        raise Error(f'invalid --size-mb: {v}', 'use a whole number of megabytes, e.g. --size-mb 128')
+    if v is True or v == '': raise Error(f'missing value for {flag}', f'use {what}')
+    if not str(v).isdigit() or int(v) < 1: raise Error(f'invalid {flag}: {v}', f'use {what}')
     return int(v)
+
+
+def _folder(options):
+    """the folder of --folder as the program uses it, or None without one (_path(None) is '<cwd>/None')"""
+    folder = options.get('folder'); return None if folder in (None, True, '') else _path(folder)
+
+
+def _size(options): return _whole(options, 'size_mb', 'a whole number of megabytes, e.g. --size-mb 128')
 
 
 def _text_option(options, name, example):
@@ -223,6 +272,22 @@ def register(con, collect):
         inv = collect(); ids = [d['id'] for d in find(names, inv)] if names else None
         if runtimes: _measured_by(inv, ids, runtimes, ai)                                    # before measuring, as the other errors
         r = ai.measure(inv, common.Ctx(), ids, seconds=seconds, backends=runtimes)
+        return _finish(r, target)
+
+    def _on_chips(name, names, options):
+        """concurrency, image, video and vram: the option errors first, then the chips"""
+        seconds = _seconds(options, None); target = _file(options)
+        copies = _whole(options, 'copies', 'how many copies to try, e.g. --copies 4')
+        memory_mb = _whole(options, 'memory_mb', 'the megabytes each copy keeps in use, e.g. --memory-mb 2000')
+        job = {'concurrency': 'load', 'image': 'image', 'vram': 'vram'}.get(name)
+        extra = {'backends': _backends(options, sorted(chips.job_plugins(job)))} if job else {}
+        extra.update({k: v for k, v in (('seconds', seconds), ('copies', copies), ('memory_mb', memory_mb)) if v is not None})
+        if name == 'video': extra['folder'] = _folder(options)
+        inv = collect(); ids = [d['id'] for d in find(names, inv)] if names else None
+        r = {'concurrency': concurrency, 'image': image, 'video': video, 'vram': vram}[name].measure(inv, common.Ctx(), ids, **extra)
+        return _finish(r, target)
+
+    def _finish(r, target):
         if r.get('power_source') == 'battery':
             _warn({'source': 'power', 'problem': 'the machine is on battery: the measurements can be 30-60% lower',
                      'hint': 'plug it in to compare with other runs'})
@@ -256,13 +321,18 @@ def register(con, collect):
         inv = collect(); ids = {d['id'] for d in find(names, inv)}
         return [x for x in ai.declared(inv, ctx=common.Ctx()) if x['device'] in ids]
 
-    @con.command('run', 'benchmark', 'quick benchmark: memory [--size-mb N] | disk --folder <folder> [--size-mb N] | custom [device] --expected <file> '
+    @con.command('run', 'benchmark', 'quick benchmark: memory [--size-mb N] | disk --folder <folder> [--size-mb N] | '
+                 'concurrency [device...] [--copies N] [--memory-mb N kept by each] [--seconds N per level] [--backend <runtime>] (how many jobs '
+                 'fit together on a chip and how it is divided) | vram [device...] [--backend <runtime>] (the memory a card really gives) | '
+                 'image [device...] [--seconds N per effect] [--backend <runtime>] (effects without AI) | video --folder <folder> [device...] [--seconds N '
+                 'per test] (H.264, HEVC and AV1 with ffmpeg, whose test clip of about 200 MB stays in the folder only during the measure) | '
+                 'custom [device] --expected <file> '
                  '[--input <file>] [--answer <file>] [--compare exact|text|words or --checker "<command>"] [--min-similarity-pct N] [--timeout-s N] -- <program> '
                  '[arguments] (runs your program once, e.g. a real model, and checks its answer, where {input}, {answer}, {device} and {<backend>} in its '
                  'arguments become the files, the chip id and the name of the chip in that runtime) | ai [device...] '
                  '[--backend <runtime[,runtime]>: measure with those only] [--seconds N per test] (TOPS, bandwidth and the AI score of each '
                  'chip and the machine; heavy: it warms every chip, so run it when the GPU is idle); --file <f.json> writes the result; '
-                 'always self-checked', columns=AI_COLUMNS, fields={**CUSTOM_FIELDS, **AI_FIELDS, **MEASURE_FIELDS}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)),
+                 'always self-checked', columns=BENCHMARK_COLUMNS, fields={**CHIP_FIELDS, **CUSTOM_FIELDS, **AI_FIELDS, **MEASURE_FIELDS}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)),
                  names=BENCHMARKS, options_by_name=BENCHMARK_OPTIONS, takes_command=True)
     def _run(names, options, rest):
         if not names or names[0] not in BENCHMARKS:
@@ -274,13 +344,13 @@ def register(con, collect):
         if names[0] == 'custom': return _custom(names[1:], options, rest)
         if rest: raise Error(f'unexpected command after --: {" ".join(rest)}', f'run benchmark {names[0]} takes no command; run benchmark custom runs one')
         if names[0] == 'ai': return _ai(names[1:], options)
-        if names[1:]:                                                  # only the AI benchmark measures chips: a device here is a mistake
+        if names[0] not in WITHOUT_DEVICE: return _on_chips(names[0], names[1:], options)
+        if names[1:]:                                                  # these measure the machine: a device here is a mistake
             raise Error(f'run benchmark {names[0]} takes no device: {names[1]}', 'to measure a chip: run benchmark ai <device>')
         size_mb = _size(options); target = _file(options)
         if names[0] == 'memory': r = benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
         else:
-            folder = options.get('folder'); folder = None if folder in (None, True, '') else _path(folder)   # _path(None) is '<cwd>/None'
-            r = benchmarks.disk(folder, **({'size_mb': size_mb} if size_mb else {}))
+            r = benchmarks.disk(_folder(options), **({'size_mb': size_mb} if size_mb else {}))
         if target: _write_json(target, r)
         return r
 

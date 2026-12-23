@@ -143,6 +143,46 @@ Ceilings in tokens/s, int4, from each chip's best checked bandwidth (the higher 
 | `gpu.1` Arc | 18432 MB | 48.6 GB/s (68.9 GB/s int4 decode) | 3B, 7B, 14B | 41.8, 17.9, 8.9 |
 | `npu.0` AI Boost | 16106 MB | 48.5 GB/s | 3B, 7B, 14B | 29.4, 12.6, 6.3 |
 
+### The other chip benchmarks (2026-12-23, ADR-0026 to ADR-0029)
+
+Windows 11 build 26300, on AC power, balanced profile, chips idle. Drivers: RTX 617.48, Arc 32.0.101.9150, NPU 32.0.100.5540.
+OpenVINO 2026.5.1, PyTorch 2.11.0+cu128, ffmpeg 9.1, Python 3.12.
+
+`run benchmark concurrency --copies 2` (every row `checked`, no limit found up to 2 copies):
+
+| Asked | Chip | `copy_memory_mb` | `memory_used_mb`, 1 / 2 copies | total TOPS, 1 / 2 copies |
+|---|---|---|---|---|
+| `--memory-mb 500` | `gpu.1` Arc | 531 | 531 / 995 | 3.042 / 3.002 |
+| `--memory-mb 500` | `npu.0` | 510 | 510 / 866 | 2.114 / 2.217 |
+| `--memory-mb 500` | `cpu.0` | 647 | 647 / 1330 | 0.456 / 0.537 |
+| `--memory-mb 500` | `gpu.0` RTX | 679 | 679 / 1486 | 24.311 / 18.405 |
+| `--memory-mb 2000` | `gpu.1` Arc | 2015 | 2015 / 4057 | 2.972 / 2.819 |
+| `--memory-mb 2000` | `gpu.0` RTX | 2215 | 2215 / 4558 | 24.222 / 18.357 |
+| none | `cpu.0` | 156 | 156 / 260 | 0.497 / 0.535 |
+| none | `gpu.0` RTX | 295 | 295 / 590 | 24.248 / 18.221 |
+| none | `gpu.1` Arc | 305 | 305 / 527 | 3.118 / 3.020 |
+| none | `npu.0` | 149 | 149 / 222 | 2.074 / 2.238 |
+
+`run benchmark vram` (RTX only): 6912 MB usable of 8187 (7106 free), `limited_by: spill`; 47.1 GB/s at the last full-speed step and
+6.5 GB/s past it. That rate is the reading of everything kept, a spill detector, not the bandwidth of the card (248 GB/s in `ai`).
+
+`run benchmark image`, 1080p frames per second:
+
+| Chip | blur | sharpen | glow | vignette | all in a row | `checked` |
+|---|---|---|---|---|---|---|
+| `cpu.0` (openvino) | 25.1 | 129.7 | 63.5 | 289.4 | 35.9 | true |
+| `gpu.0` RTX (cuda) | 152.3 | 198.2 | 233.8 | 372.7 | 80.2 | true |
+| `gpu.1` Arc (openvino) | 112.0 | 135.6 | 177.9 | 376.3 | 62.2 | true |
+| `npu.0` (openvino) | – | 25.7 | 3.7 | 72.2 | 2.1 | false |
+
+`run benchmark video --folder <folder>`, encode / decode frames per second (SSIM); all nine tests `checked`, the folder empty afterwards:
+
+| Chip | H.264 | HEVC | AV1 |
+|---|---|---|---|
+| `cpu.0` (software) | 110.4 / 422.1 (96.95%) | 31.0 / 469.6 (97.41%) | 191.3 / 307.2 (97.32%) |
+| `gpu.0` RTX (nvenc) | 993.4 / 537.4 (97.31%) | 757.8 / 2027.0 (97.42%) | 819.7 / 1010.6 (97.44%) |
+| `gpu.1` Arc (qsv) | 117.3 / 626.6 (97.39%) | 151.6 / 533.4 (97.39%) | 110.6 / 659.0 (97.37%) |
+
 ## Declared capability
 
 | Device | int8 TOPS | fp16 TOPS | Bandwidth GB/s | AI memory MB | Source |
@@ -166,6 +206,17 @@ Fixed (see CHANGELOG.md, 0.4.0):
 - In `get devices` the Arc with only Vulkan had no hint (Vulkan counts as a backend). It now has the hint for TOPS and score:
   `directml` or `openvino`.
 
+Fixed (see CHANGELOG.md, Unreleased; found while the chip benchmarks were being validated here, before any release had them):
+
+- `run benchmark concurrency --memory-mb 500` took 1552 MB per copy on the Arc and 1939 MB on the NPU: the job counted the size of
+  its matrices, and the runtime keeps each one more than once. The memory is now read while the first copy is filled.
+- `copy_memory_mb` of the CPU came out 0 with one copy: the free RAM of the system went up while the copy got ready. It is now at
+  least what the process of the copy holds.
+- `run benchmark video` failed on the Arc in the three codecs (`Error creating a MFX session: -9`): the adapter number of the
+  inventory (1) was not the one ffmpeg uses (0; it changes with the order in which the process loads the drivers), and the
+  `hwupload` step failed on the right adapter too (`Could not create the texture (80070057)`).
+- `run benchmark image` gave no answer on the NPU: the blur did not finish compiling, and the other effects were lost with it.
+
 Open:
 
 - No CPU temperature: the ACPI thermal zone this library reads on Windows (`MSAcpi_ThermalZoneTemperature`) is not supported by
@@ -181,3 +232,12 @@ Open:
   driver reserves, as `nvidia-smi` shows it): the same field with two values.
 - The Arc's bandwidth falls from 48 GB/s (64 and 128 MB) to about 7 GB/s (256 and 512 MB), with 74% of the RAM in use by other
   programs; the chip keeps the 64 MB result. Not investigated: it should be measured again with the RAM free.
+- `run benchmark image` on the NPU: the blur alone does not compile within 60 s and is left out, so the row is not `checked`; the
+  chain of all effects, which has the same blur in it, compiles and passes (2.1 fps). Not investigated.
+- `run benchmark concurrency --memory-mb 500` took 647 MB per copy on the CPU and 679 MB on the RTX (2215 MB for 2000 on the RTX):
+  never below what was asked, but up to about 180 MB above it. On the RTX the second pair of matrices takes 32 MB and the next ones
+  64 MB each, and the copy was filled in one step from that first slope. The filling now reads the memory again before each
+  doubling; these numbers were not measured again here after that change.
+- Two copies on the RTX added up to 21.3 to 21.5 TOPS in a first run and 18.2 to 18.4 TOPS in a second one, an hour later; one copy
+  alone gave 24.1 to 24.3 in both. Not investigated.
+- `raw.dxgi_index` of the Arc is 1 in the inventory, while a fresh process that has not loaded the NVIDIA driver sees it as adapter 0.

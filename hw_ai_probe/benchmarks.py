@@ -207,18 +207,25 @@ def _filesystem_of(folder, mounts):
     return best[1]
 
 
-def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached=_read_uncached, mounts=_read_mounts):
-    """write (with fsync) and read a temporary file of size_mb inside folder; MB/s = 1e6 bytes per second; the file is deleted.
-    A missing folder is created (with its parents) and kept, as --file does; only the temporary file is removed.
-    The read bypasses the system cache (uncached(path, block) -> (hash, seconds)); if that fails, it falls back to a plain read
-    (reader(path, block) -> hash) and says so in the note"""
-    if not folder: raise Error('missing --folder', 'pass the folder to test: hw-ai-probe run benchmark disk --folder <folder>')
+def given_folder(folder, hint, home=None):
+    """the folder a benchmark writes in is the one the caller gives: without it, an error with this hint. A missing folder is created
+    (with its parents) and kept. Returns the folder as the output shows it (the user folder as ~)"""
+    if not folder: raise Error('missing --folder', hint)
     shown = common.sanitize(str(folder), home=home)
     if os.path.exists(folder) and not os.path.isdir(folder): raise Error(f'not a folder: {shown}', 'pass a folder, not a file: --folder <folder>')
     try:
         os.makedirs(folder, exist_ok=True)
     except OSError as e:
         raise Error(f'could not create the folder: {e.strerror or e}', 'choose a writable path for --folder <folder>') from None
+    return shown
+
+
+def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached=_read_uncached, mounts=_read_mounts):
+    """write (with fsync) and read a temporary file of size_mb inside folder; MB/s = 1e6 bytes per second; the file is deleted.
+    A missing folder is created (with its parents) and kept, as --file does; only the temporary file is removed.
+    The read bypasses the system cache (uncached(path, block) -> (hash, seconds)); if that fails, it falls back to a plain read
+    (reader(path, block) -> hash) and says so in the note"""
+    shown = given_folder(folder, 'pass the folder to test: hw-ai-probe run benchmark disk --folder <folder>', home)
     t0 = time.perf_counter(); total = _file_size(size_mb); chunk = os.urandom(min(DISK_CHUNK, total)); filepath = None
     try:
         fd, filepath = tempfile.mkstemp(prefix='hw-ai-probe-bench-', suffix='.tmp', dir=folder)   # a folder it cannot write fails here

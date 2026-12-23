@@ -7,6 +7,17 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 ## [Unreleased]
 
 ### Added
+- **`run benchmark concurrency [device...]`:** how many jobs a chip takes at the same time. It runs 1, 2, 3… copies of one synthetic
+  job (`--copies`, 4 by default), each in its own process, and gives the throughput they add up to, how evenly the chip is divided,
+  the longest wait and the memory of each copy. `--memory-mb N` makes each copy keep that much memory in use, to answer whether two
+  heavy jobs fit together (ADR-0026).
+- **`run benchmark vram [device...]`:** the memory a card really gives before the system moves part of it to the RAM (the Windows driver
+  does it without an error, many times slower) or the card refuses more (ADR-0027). It needs PyTorch with CUDA.
+- **`run benchmark image [device...]`:** 1080p frames per second of image effects without AI (blur, sharpen, glow, vignette), counting
+  the way of the frame to the chip and back (ADR-0028).
+- **`run benchmark video --folder <folder> [device...]`:** 1080p frames per second that each chip compresses and reads in H.264, HEVC and AV1, with the
+  ffmpeg installed on the machine (ADR-0029). The test clip (about 200 MB) is kept in `--folder` only during the measure. The
+  arguments for AMD GPUs are there, but were not tried on a card yet.
 - **`run benchmark custom [device] --expected <file> [--input <file>] -- <program> [arguments]`:** runs your own program once, for example one
   that runs a real AI model, and says whether it worked, whether its answer matched, how long it took, the RAM and the chip memory it
   used and the usage of every device meanwhile. The answer is compared as `text`, `words` or `exact`, with a minimum similarity
@@ -15,7 +26,7 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
   the work without the loading (`HW_AI_PROBE_WORK_TIME_FILE`, `reported_work_s`). In Python: `custom.measure`
   (ADR-0030).
 - **`usage.sample(inventory)`:** the reading of `usage.read()` with an inventory already collected, without waking up a card that is asleep.
-- **Contract version 3:** the output of `run benchmark custom`. No existing field changed.
+- **Contract version 3:** the outputs of the five benchmarks above, and the unit `_fps`. No existing field changed.
 
 ### Changed
 - **The OpenVINO int4 test no longer counts weights the runtime unpacked in RAM (ADR-0025):** on a CPU where the compiled model

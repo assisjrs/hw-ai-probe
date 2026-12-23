@@ -4,6 +4,7 @@ import functools, ntpath, os, platform, subprocess
 NAME = 'cuda'
 OLD_DRIVER_SMI = ('NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe')    # under Program Files: drivers before the DCH ones (e.g. 369.09) put it here, outside PATH
 MEASURED_TYPES = ('gpu',)                 # run benchmark ai: the cards CUDA sees
+JOBS = {'load': '_load_cuda.py', 'vram': '_vram_cuda.py', 'image': '_image_cuda.py'}   # the other benchmarks: the script of each job
 MODULE = 'torch'                  # the module that measures (the inventory only needs nvidia-smi)
 MEASURE_HINT = ('install PyTorch with CUDA in a Python environment (a build that still supports the card: e.g. pip install torch '
                 '--index-url https://download.pytorch.org/whl/cu126), then: hw-ai-probe set backend-python cuda <that python>')
@@ -241,3 +242,9 @@ def _fp16_as_run(m):
     for t in m.get('tests') or []:
         if t.get('precision') == 'fp16' and t.get('runs_as') == 'fp16': t['runs_as'] = 'fp32'
     return m
+
+
+def job_command(ctx, target, job, args):
+    """the command that runs one of the JOBS on this card in the Python that has PyTorch with CUDA, or None without one"""
+    py = ctx.python_for(NAME, MODULE, accepts=(TORCH_PROBE, lambda d: bool(d.get('cuda'))))
+    return [py, '-I', os.path.join(os.path.dirname(__file__), JOBS[job]), str(target), *args] if py else None

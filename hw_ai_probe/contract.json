@@ -13,7 +13,8 @@
   "_mb_s",
   "_tops",
   "_ms",
-  "_tok_s"
+  "_tok_s",
+  "_fps"
  ],
  "types": {
   "device": {
@@ -149,6 +150,108 @@
   "temperatures": [
    "temperature"
   ],
+  "concurrency_row": {
+   "device": "str",
+   "name": "str?",
+   "backend": "str?",
+   "max_copy_count": "count?",
+   "useful_copy_count": "count?",
+   "single_throughput_tops": "num?",
+   "best_throughput_tops": "num?",
+   "copy_memory_mb": "int?",
+   "peak_temperature_c": "num?",
+   "peak_cpu_temperature_c": "num?",
+   "checked": "bool",
+   "check": "str?",
+   "problem": "str?",
+   "hint": "str?"
+  },
+  "concurrency_test": {
+   "device": "str",
+   "backend": "str?",
+   "copy_count": "count",
+   "throughput_tops": "num?",
+   "slowest_copy_tops": "num?",
+   "fastest_copy_tops": "num?",
+   "latency_ms": "num?",
+   "longest_run_ms": "num?",
+   "memory_used_mb": "int?",
+   "checked": "bool",
+   "problem": "str?"
+  },
+  "vram_row": {
+   "device": "str",
+   "name": "str?",
+   "backend": "str?",
+   "memory_mb": "int?",
+   "free_memory_mb": "int?",
+   "usable_memory_mb": "int?",
+   "limited_by": "str?",
+   "memory_bandwidth_gb_s": "num?",
+   "spill_bandwidth_gb_s": "num?",
+   "peak_temperature_c": "num?",
+   "peak_cpu_temperature_c": "num?",
+   "checked": "bool",
+   "check": "str?",
+   "problem": "str?",
+   "hint": "str?"
+  },
+  "vram_test": {
+   "device": "str",
+   "backend": "str?",
+   "held_memory_mb": "int",
+   "bandwidth_gb_s": "num",
+   "checked": "bool"
+  },
+  "image_row": {
+   "device": "str",
+   "name": "str?",
+   "backend": "str?",
+   "image_fps": "num?",
+   "latency_ms": "num?",
+   "peak_temperature_c": "num?",
+   "peak_cpu_temperature_c": "num?",
+   "checked": "bool",
+   "check": "str?",
+   "problem": "str?",
+   "hint": "str?"
+  },
+  "image_test": {
+   "device": "str",
+   "backend": "str?",
+   "test": "str",
+   "image_fps": "num?",
+   "latency_ms": "num?",
+   "error_pct": "num?",
+   "checked": "bool"
+  },
+  "video_row": {
+   "device": "str",
+   "name": "str?",
+   "backend": "str?",
+   "h264_encode_fps": "num?",
+   "h264_decode_fps": "num?",
+   "hevc_encode_fps": "num?",
+   "hevc_decode_fps": "num?",
+   "av1_encode_fps": "num?",
+   "av1_decode_fps": "num?",
+   "peak_temperature_c": "num?",
+   "peak_cpu_temperature_c": "num?",
+   "checked": "bool",
+   "check": "str?",
+   "problem": "str?",
+   "hint": "str?"
+  },
+  "video_test": {
+   "device": "str",
+   "backend": "str?",
+   "codec": "str",
+   "encoder": "str",
+   "encode_fps": "num?",
+   "decode_fps": "num?",
+   "ssim_pct": "num?",
+   "checked": "bool"
+  },
   "usage_peak": {
    "device": "str",
    "name": "str?",
@@ -347,6 +450,62 @@
     "declared_total_int8_tops": "num?",
     "declared_total_fp16_tops": "num?"
    },
+   "elapsed_s": "num",
+   "power_source": "str?",
+   "power_profile": "str?",
+   "power_profile_source": "str?",
+   "checked": "bool"
+  },
+  "run benchmark concurrency": {
+   "benchmark": "str",
+   "devices": [
+    "concurrency_row"
+   ],
+   "tests": [
+    "concurrency_test"
+   ],
+   "elapsed_s": "num",
+   "power_source": "str?",
+   "power_profile": "str?",
+   "power_profile_source": "str?",
+   "checked": "bool"
+  },
+  "run benchmark vram": {
+   "benchmark": "str",
+   "devices": [
+    "vram_row"
+   ],
+   "tests": [
+    "vram_test"
+   ],
+   "elapsed_s": "num",
+   "power_source": "str?",
+   "power_profile": "str?",
+   "power_profile_source": "str?",
+   "checked": "bool"
+  },
+  "run benchmark image": {
+   "benchmark": "str",
+   "devices": [
+    "image_row"
+   ],
+   "tests": [
+    "image_test"
+   ],
+   "elapsed_s": "num",
+   "power_source": "str?",
+   "power_profile": "str?",
+   "power_profile_source": "str?",
+   "checked": "bool"
+  },
+  "run benchmark video": {
+   "benchmark": "str",
+   "devices": [
+    "video_row"
+   ],
+   "tests": [
+    "video_test"
+   ],
    "elapsed_s": "num",
    "power_source": "str?",
    "power_profile": "str?",

@@ -31,6 +31,9 @@ Inventário unificado de **CPU, GPUs, NPUs, memória e discos**, uso ao vivo, ex
 | Meu notebook entrega o que promete no papel? | `hw get capability` vs `hw run benchmark ai` | Compara TOPS declarados e banda teórica contra o que realmente rodou e conferiu em cada chip e em cada runtime |
 | Este modelo de verdade roda neste chip e responde certo? | `hw run benchmark custom gpu.0 --input <arquivo> --expected <arquivo> -- <programa>` | Roda o seu programa, confere a resposta e diz o tempo, a RAM e a memória do chip usadas, ou por que falhou |
 | O hardware está livre, aquecendo ou gargalado no PCIe? | `hw get usage` | Uso atual de RAM, CPU, GPU e NPU, VRAM dedicada/compartilhada, temperatura, clock e geração/linhas PCIe agora |
+| Dois trabalhos pesados cabem juntos no mesmo chip? | `hw run benchmark concurrency gpu.0 --copies 2 --memory-mb 3000` | Roda as cópias em processos próprios, confere cada resultado antes e depois e mostra a vazão somada e a espera |
+| Quanto da memória da placa dá para usar? | `hw run benchmark vram` | Enche a placa e lê tudo a cada passo, até a leitura cair (transbordo para a RAM) ou a placa recusar |
+| Qual chip comprime vídeo mais rápido? | `hw run benchmark video --folder <pasta>` | Mede H.264, HEVC e AV1 em cada chip com o ffmpeg, com SSIM e MD5 dos quadros |
 | O SSD e a RAM entregam velocidade real sem cache mentiroso? | `hw run benchmark disk --folder <pasta>` / `memory` | Leitura direta sem cache do SO (`unbuffered`), escrita com `fsync` e cópia em memória, sempre validados por `sha256` |
 | Um treino ou lote longo travou, caiu por VRAM ou morreu? | `hw get health --log runs.jsonl` | Distingue `running`, `stalled` (sem batimento), `lost` (processo sumiu) e erros classificados (`out_of_memory`, `device_lost`, `timeout`) |
 
@@ -101,6 +104,10 @@ hw get usage                                      # uso atual de RAM, CPU, GPUs 
 
 # Degrau 3 — carga real (~1 min na tomada para IA; segundos para RAM/disco)
 hw run benchmark ai                               # TOPS medidos, banda, LLM tok/s e score (evite com GPU em uso)
+hw run benchmark concurrency gpu.0                 # quantos trabalhos cabem juntos no chip e como ele se divide
+hw run benchmark vram                             # memória que a placa entrega de verdade, antes de transbordar para a RAM
+hw run benchmark image                            # quadros/s de efeitos de imagem sem IA
+hw run benchmark video --folder <pasta>           # quadros/s para comprimir e ler vídeo (precisa do ffmpeg; ~200 MB na pasta, só durante a medida)
 hw run benchmark memory                           # GB/s de cópia em RAM, conferido por sha256
 hw run benchmark disk --folder <pasta>            # MB/s de escrita/leitura sem cache do SO, conferido (cria a pasta se faltar)
 ```
@@ -123,7 +130,7 @@ hw run benchmark custom gpu.1 --input audio.wav --expected texto.txt --compare w
 
 ### Autocompletar no terminal (Tab, opcional)
 
-Altera o perfil do seu shell; faça só se quiser. O Tab completa o verbo, o recurso, os nomes fixos (`run benchmark ai|custom|disk|memory`),
+Altera o perfil do seu shell; faça só se quiser. O Tab completa o verbo, o recurso, os nomes fixos (`run benchmark ai|concurrency|custom|disk|image|memory|video|vram`),
 os recursos do `explain`, as opções depois de um `-` e os formatos depois de `-o`. No Windows PowerShell 5.1, as opções depois de um
 `-` não completam: ele não chama o completador para uma palavra que começa com `-` (o resto completa; no PowerShell 7, tudo).
 

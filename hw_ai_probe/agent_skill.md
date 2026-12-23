@@ -10,6 +10,8 @@ description: Vendor-agnostic inventory and live usage of a machine's AI hardware
   metal) can use each device, and what to install when none can.
 - You need what is in use right now (memory, CPU, each GPU and NPU) before starting heavy work.
 - You need a quick, verified number for memory or disk speed.
+- You need to know how many jobs a chip takes at once, how much memory a card really gives, or how fast each chip does video and image
+  work without AI.
 - You need how much AI each chip delivers: declared vs measured TOPS (int8, fp16), memory bandwidth, latency, and a score per chip
   and for the machine.
 - You are watching a long run and need to know if it is ok, failed, stalled or lost.
@@ -42,6 +44,9 @@ Always add `-o json` and read the data; the field names are stable.
 - What each chip delivers (heavy): `hw-ai-probe run benchmark ai -o json` measures every chip, one at a time, with the AI runtimes
   installed in some Python; `run benchmark ai gpu.0 --backend cuda` measures one chip with one runtime. A chip that no runtime
   measures comes with `problem` and a `hint` that says what to install and how to point the library to it.
+- How many jobs fit together on a chip (heavy): `hw-ai-probe run benchmark concurrency gpu.0 -o json`; with `--copies 2 --memory-mb
+  3000`, whether two jobs of 3 GB do. The memory a card really gives: `run benchmark vram`. Work without AI: `run benchmark image` and
+  `run benchmark video --folder <folder>` (needs ffmpeg; about 200 MB in the folder, only while it measures). `explain benchmark` says what each field means.
 - Memory and disk speed: `hw-ai-probe run benchmark memory -o json` · `hw-ai-probe run benchmark disk --folder <folder> -o json`
 - Whether a real program (a model, a script) works on a chip, and at what cost: `hw-ai-probe run benchmark custom gpu.0 --input <file>
   --expected <file> --compare words --min-similarity-pct 90 -o json -- python <program.py> --device '{cuda}'`. It runs the program once;
@@ -85,9 +90,9 @@ either. Its format and its functions are in `python -c "import hw_ai_probe.measu
 ## Rules
 - Measure only; never decide placement here.
 - Ask the user before: installing anything (Python, uv, pipx, PyTorch, OpenVINO, ONNX Runtime with DirectML, `wgpu`), writing
-  the library configuration (the two `set` commands), editing the shell profile (Tab completion) and running `run benchmark ai`
-  (it heats every chip, one at a time: about 1 min on a current machine, several minutes on a weak GPU; run it with the GPU
-  otherwise idle). `run benchmark custom` runs the program it is given, with your permissions: ask before running one the user did not
+  the library configuration (the two `set` commands), editing the shell profile (Tab completion) and running `run benchmark ai`,
+  `concurrency`, `vram`, `image` or `video` (they heat every chip, one at a time: about 1 min each on a current machine, several
+  minutes on a weak GPU; run them with the GPU otherwise idle). `run benchmark custom` runs the program it is given, with your permissions: ask before running one the user did not
   give you.
 - Do not paste or store user, host or home-folder names; the output already hides them (`~`).
 - To install this skill for an agent tool, with no network: `hw-ai-probe get skill --file <skills folder>/hw-ai-probe/SKILL.md`

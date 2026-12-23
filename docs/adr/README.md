@@ -32,4 +32,8 @@ não é óbvia pela leitura.
 | [0023](0023-telemetria-dos-runtimes-desligada.md) | A telemetria própria dos runtimes de IA sai desligada | Aceito |
 | [0024](0024-banda-pelo-vulkan.md) | O Vulkan mede só a banda de memória das GPUs | Aceito |
 | [0025](0025-int4-conferido-pela-ram.md) | O teste int4 também se confere pela RAM que o modelo compilado ocupa | Aceito |
+| [0026](0026-trabalhos-juntos-no-mesmo-chip.md) | Quantos trabalhos cabem juntos num chip se mede com cópias em processos próprios | Aceito |
+| [0027](0027-limite-real-da-memoria-da-placa.md) | O limite da memória da placa é onde a leitura cai, não onde a alocação falha | Aceito |
+| [0028](0028-imagem-sem-ia-por-chip.md) | O trabalho de imagem sem IA conta a ida e a volta do quadro | Aceito |
+| [0029](0029-video-pelo-ffmpeg.md) | O motor de vídeo de cada chip é medido pelo ffmpeg | Aceito |
 | [0030](0030-programa-de-quem-chama.md) | Um benchmark roda o programa de quem chama e confere a resposta | Aceito |
