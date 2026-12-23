@@ -6,6 +6,12 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
+This version answers more about each chip than its AI speed: how many jobs fit together, how much memory a card really gives, how
+fast it does image and video work, and whether a program of yours runs on it and answers right. The output contract goes to
+version 3, which adds outputs and one field (`screen_state`) and changes none of the existing ones.
+
 ### Added
 - **`run benchmark concurrency [device...]`:** how many jobs a chip takes at the same time. It runs 1, 2, 3… copies of one synthetic
   job (`--copies`, 4 by default), each in its own process, and gives the throughput they add up to, how evenly the chip is divided,
@@ -352,7 +358,8 @@ by a contract.
 - **Output contract** with the same names and units in every command (ADR-0005).
 - **`<verb> <resource>` console** with `api-resources`, `explain`, `completion` and output as a table or JSON.
 
-[Unreleased]: https://github.com/assisjrs/hw-ai-probe/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/assisjrs/hw-ai-probe/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/assisjrs/hw-ai-probe/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/assisjrs/hw-ai-probe/releases/tag/v0.3.0

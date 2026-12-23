@@ -209,7 +209,7 @@ Fixed (see CHANGELOG.md, 0.4.0):
 - In `get devices` the Arc with only Vulkan had no hint (Vulkan counts as a backend). It now has the hint for TOPS and score:
   `directml` or `openvino`.
 
-Fixed (see CHANGELOG.md, Unreleased; found while the chip benchmarks were being validated here, before any release had them):
+Fixed (see CHANGELOG.md, 0.5.0; found while the chip benchmarks were being validated here, before any release had them):
 
 - `run benchmark concurrency --memory-mb 500` took 1552 MB per copy on the Arc and 1939 MB on the NPU: the job counted the size of
   its matrices, and the runtime keeps each one more than once. The memory is now read while the first copy is filled.
