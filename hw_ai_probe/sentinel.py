@@ -43,6 +43,13 @@ def classify(text):
     return 'unknown'
 
 
+def explain_exit(code, text):
+    """(error class, message) of a command that ended with a nonzero code, from the end of its output"""
+    klass = classify(text); head = f'exit code {code}'                # the code first: the output alone may say nothing
+    message = f'{head}: {text[-(MESSAGE_SIZE - len(head) - 2):]}' if text.strip() else head
+    return klass if klass != 'unknown' else 'nonzero_exit', message
+
+
 def _reading(x):
     """{'device', 'temperature_c'} when x is a valid reading (a device and a finite number), else None"""
     if not isinstance(x, dict) or x.get('device') is None: return None
@@ -171,9 +178,7 @@ def _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s):
     code = p.wait()
     if code == 0: ex.tail()
     else:
-        text = '\n'.join(tail); klass = classify(text); head = f'exit code {code}'   # the code first: the output alone may say nothing
-        message = f'{head}: {text[-(MESSAGE_SIZE - len(head) - 2):]}' if text.strip() else head
-        ex.error(message, exit_code=code, klass=klass if klass != 'unknown' else 'nonzero_exit')
+        klass, message = explain_exit(code, '\n'.join(tail)); ex.error(message, exit_code=code, klass=klass)
     return code
 
 

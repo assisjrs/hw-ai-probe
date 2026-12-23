@@ -1,8 +1,8 @@
 """Console commands of the hardware library: get/describe/scan devices and run benchmark. The inventory comes from a function
 (injectable in tests); nothing is written except where the caller says so (--file)."""
-import errno, json, os, re, sys, tempfile
+import contextlib, errno, json, os, re, shlex, signal, sys, tempfile, threading
 
-from hw_ai_probe import ai, benchmarks, chips, concurrency, image, sentinel, video, vram
+from hw_ai_probe import ai, benchmarks, chips, compare, concurrency, custom, image, sentinel, video, vram
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import common
 
@@ -32,12 +32,12 @@ DEVICE_FIELDS = {
     'bus': 'in disks: how it is connected (nvme, sata, usb, mmc, virtio…; unknown if the system does not say)',
     'audio': 'scan devices: each sound device {name, vendor}',
     'file': 'scan devices --file: the file written', 'device_count': 'scan devices --file: how many devices it holds'}
-MEASURE_FIELDS = {'benchmark': 'ai, concurrency, disk, image, memory, video or vram', 'device': 'what was measured: memory, disk, or the chip id (cpu.0, gpu.0, npu.0) in the rows of the others', 'result': 'the measures (each name ends with its unit)',
-                 'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed (ai: every measured number passed its check; a precision the chip does not run natively, such as int8, and a measure the runtime does not take, such as the TOPS with vulkan, are left out, not failed)',
-                 'power_source': 'every benchmark that measures chips: ac (plugged in), battery (the measurements can be 30-60% lower) or null (unknown)',
+MEASURE_FIELDS = {'benchmark': 'ai, concurrency, custom, disk, image, memory, video or vram', 'device': 'what was measured: memory, disk, or the chip id (cpu.0, gpu.0, npu.0) in the rows of the others (custom: the chip the program was told to use; null when none was chosen)', 'result': 'the measures (each name ends with its unit)',
+                 'elapsed_s': 'seconds the whole run took', 'checked': 'true when the automatic check passed (custom: the program ended well and its answer matched the expected one; ai: every measured number passed its check; a precision the chip does not run natively, such as int8, and a measure the runtime does not take, such as the TOPS with vulkan, are left out, not failed)',
+                 'power_source': 'every benchmark that measures chips, and custom: ac (plugged in), battery (the measurements can be 30-60% lower) or null (unknown)',
                  'check': 'what was checked and the errors found (or why it failed)', 'folder': 'disk only: the folder used (the user folder shown as ~)',
                  'note': 'caveats about the measure (memory: a block too small to measure the RAM on this machine; disk: a read through '
-                         'the system cache, or a folder held in memory)',
+                         'the system cache, or a folder held in memory; custom: a time reported by the program that does not count)',
                  # inside result: memory
                  'copy_gb_s': 'memory: copy speed (read + write of a block)', 'read_write_gb_s': 'memory: read and write speed',
                  'block_mb': 'memory: size of the block copied', 'repetition_count': 'memory: how many times the block was copied',
@@ -52,11 +52,12 @@ MEASURE_FIELDS = {'benchmark': 'ai, concurrency, disk, image, memory, video or v
                  'parallel, not one model split across chips)', 'total_int8_tops': 'ai, machine: measured int8 TOPS summed over the chips',
                  'total_fp16_tops': 'ai, machine: measured fp16 TOPS summed over the chips', 'declared_total_int8_tops': 'ai, machine: '
                  'declared int8 TOPS summed over the chips', 'declared_total_fp16_tops': 'ai, machine: declared fp16 TOPS summed over the chips'}
-BENCHMARKS = ('ai', 'concurrency', 'disk', 'image', 'memory', 'video', 'vram')
+BENCHMARKS = ('ai', 'concurrency', 'custom', 'disk', 'image', 'memory', 'video', 'vram')
 BENCHMARK_OPTIONS = {'ai': ('seconds', 'file', 'backend'), 'concurrency': ('copies', 'memory_mb', 'seconds', 'backend', 'file'),
+                     'custom': ('input', 'expected', 'answer', 'compare', 'checker', 'min_similarity_pct', 'timeout_s', 'file'),
                      'disk': ('folder', 'size_mb', 'file'), 'image': ('seconds', 'backend', 'file'), 'memory': ('size_mb', 'file'),
                      'video': ('folder', 'seconds', 'file'), 'vram': ('backend', 'file')}   # each one's own
-WITHOUT_DEVICE = ('disk', 'memory')          # they measure the machine; every other benchmark takes the ids of the chips to measure
+WITHOUT_DEVICE = ('disk', 'memory')          # they measure the machine; ai and the chip benchmarks take the ids of the chips to measure
 OPTIONS_OF_ALL_BENCHMARKS = {o for opts in BENCHMARK_OPTIONS.values() for o in opts}
 CAPABILITY_FIELDS = {
     'device': 'the generic id (cpu.0, gpu.0, npu.0)', 'name': 'commercial name',
@@ -146,8 +147,29 @@ CHIP_FIELDS = {
     'encoded clip is to the source (structural similarity, 100 = identical), at the same bitrate for every encoder',
     **{f'{c}_{way}_fps': f'video: 1080p frames {done} per second in {c} by the video engine of the chip; null when it does not do it'
        for c in video.CODECS for way, done in (('encode', 'compressed'), ('decode', 'read'))}}
-
-
+CUSTOM_FIELDS = {
+    'status': 'custom: ok (the program ended with code 0; checked says whether the answer matched) or error',
+    'exit_code': f'custom: the exit code of the program ({sentinel.TIMEOUT_EXIT_CODE}: stopped at the time limit; 128 + N: ended by signal N)',
+    'error_class': 'custom: out_of_memory, timeout, device_lost, device_error, missing_file, interrupted or nonzero_exit; null when it ended well',
+    'run_s': 'custom: seconds from the start of the program to its end, with everything it loads (elapsed_s also has the comparison and the readings)',
+    'reported_work_s': 'custom: seconds of the work alone, without loading the model, as the program itself wrote them in the file named by '
+                       f'{custom.WORK_TIME_VARIABLE}; the library only checks that they fit in run_s; null when the program wrote none (or see note)',
+    'process_memory_mb': 'custom: the most RAM the program and its children used together, read every '
+                         f'{custom.MEMORY_EVERY_S:g} s (memory they share counts once for each; null on macOS)',
+    'device_memory_mb': 'custom: how much more memory of the chosen chip (its own plus the shared) was in use at the peak than before the '
+                        'program started; another program on the chip counts too; null without a chosen chip or where it is not read',
+    'similarity_pct': 'custom: how close the answer is to the expected one, rounded down (null with compare exact, or when nothing was compared)',
+    'compare': 'custom: how the answer was compared: exact (the bytes), text (the characters, any spacing), words (the words in order, without case '
+               'or punctuation: 100 minus the word error rate) or checker (a program of the caller)',
+    'min_similarity_pct': 'custom: the similarity asked for (100 when not given; null with compare exact)',
+    'usage': 'custom: one row per device (the RAM, the CPU, each GPU and NPU) with what get usage read while the program ran, by any program; a chosen chip that '
+             'stayed idle was not used by the program', 'sample_count': 'custom: how many usage readings were taken (one about every '
+    f'{custom.USAGE_EVERY_S:g} s; with few, the peaks may have been missed)',
+    'mean_utilization_pct': 'usage: the mean % in use', 'peak_utilization_pct': 'usage: the highest % in use',
+    'memory_used_before_mb': 'usage: memory in use just before the program started', 'peak_memory_used_mb': 'usage: the most memory in use',
+    'shared_memory_used_before_mb': 'usage: system memory the GPU/NPU was using before', 'peak_shared_memory_used_mb': 'usage: the most system memory the GPU/NPU used',
+    'peak_clock_mhz': 'usage: the highest clock', 'pcie_generation': 'usage: the highest PCIe generation of the link meanwhile',
+    'pcie_lane_count': 'usage: the most PCIe lanes in use meanwhile'}
 AI_COLUMNS = {'devices': lambda rows: ('device', 'name', 'backend', 'int8_tops', 'fp16_tops', 'memory_bandwidth_gb_s', 'memory_mb',
                                        *ai.llm_columns(rows), 'score', 'peak_temperature_c', 'peak_cpu_temperature_c', 'checked', 'problem', 'hint'),
               'tests': ('device', 'backend', 'test', 'precision', 'runs_as', 'throughput_tops', 'bandwidth_gb_s', 'latency_ms', 'error_pct',
@@ -180,6 +202,40 @@ def _folder(options):
 
 
 def _size(options): return _whole(options, 'size_mb', 'a whole number of megabytes, e.g. --size-mb 128')
+
+
+def _text_option(options, name, example):
+    """the text of an option (None without it); the option without a value is an error"""
+    v = options.get(name)
+    if v is True or v == '': raise Error(f'missing value for --{name.replace("_", "-")}', f'use --{name.replace("_", "-")} {example}')
+    return v
+
+
+def _number_option(options, name, example):
+    v = _text_option(options, name, example)
+    if v is None: return None
+    try: return float(v)
+    except ValueError: raise Error(f'invalid --{name.replace("_", "-")}: {v}', f'use a number: --{name.replace("_", "-")} {example}') from None
+
+
+def _split_command(text, windows=os.name == 'nt'):
+    """a command written in one option, as a list; quotes keep a path with spaces together (on Windows, a backslash is part of the path)"""
+    words = shlex.shlex(text, posix=True, punctuation_chars=False); words.whitespace_split, words.commenters = True, ''
+    if windows: words.escape = ''
+    try: return list(words)
+    except ValueError as e: raise Error(f'could not read the command {text}: {e}', 'close the quotes around each path with spaces') from None
+
+
+@contextlib.contextmanager
+def _ending_on_signals():
+    """while the block runs, a request to end this process (SIGTERM, a closed terminal) leaves through the finally blocks, which end the
+    program it runs; without it the program, in a session of its own, would go on. On Windows a killed process gets no notice"""
+    def leave(number, frame): raise SystemExit(128 + number)
+    names = [getattr(signal, n) for n in ('SIGTERM', 'SIGHUP') if hasattr(signal, n)] if threading.current_thread() is threading.main_thread() else []
+    before = {n: signal.signal(n, leave) for n in names}
+    try: yield
+    finally:
+        for n, handler in before.items(): signal.signal(n, handler)
 
 
 def register(con, collect):
@@ -238,6 +294,24 @@ def register(con, collect):
         if target: _write_json(target, r)
         return r
 
+    def _custom(names, options, command):
+        if len(names) > 1: raise Error(f'run benchmark custom takes one device, got {len(names)}: {" ".join(names)}', 'run it once for each chip')
+        if not command: raise Error('missing command: the program to run', f'usage: {con.name} run benchmark custom [device] --expected <file> [--input <file>] -- <program> [arguments]')
+        path = lambda name: (lambda v: _path(v) if v is not None else None)(_text_option(options, name, '<file>'))
+        checker, minimum = _text_option(options, 'checker', '"python compare.py"'), _number_option(options, 'min_similarity_pct', '90')
+        timeout_s = _number_option(options, 'timeout_s', '600')
+        call = {'expected': path('expected'), 'input': path('input'), 'answer': path('answer'), 'compare': _text_option(options, 'compare', '|'.join(compare.METHODS)),
+                'checker': _split_command(checker) if checker else None, 'min_similarity_pct': minimum, **({} if timeout_s is None else {'timeout_s': timeout_s})}
+        if not call['expected']: raise Error('missing --expected', 'pass the file with the right answer: --expected <file>')
+        target = _file(options)
+        for name in ('expected', 'input', 'answer'):
+            if target and call[name] and custom.same_file(target, call[name]):
+                raise Error(f'--file and --{name} are the same file: the result would overwrite it', 'choose another file for --file')
+        inv = collect(); device = find(names, inv)[0]['id'] if names else None
+        with _ending_on_signals(): r = custom.measure(inv, command, device=device, **call)
+        if target: _write_json(target, r)
+        return r
+
     @con.command('get', 'capability', 'the declared AI capability of each chip: int8 and fp16 TOPS, memory bandwidth, memory for AI '
                  '(fast: nothing runs on the chips)', aliases=('capabilities',),
                  columns=('device', 'name', 'declared_int8_tops', 'declared_fp16_tops', 'declared_memory_bandwidth_gb_s', 'memory_mb'),
@@ -251,11 +325,15 @@ def register(con, collect):
                  'concurrency [device...] [--copies N] [--memory-mb N kept by each] [--seconds N per level] [--backend <runtime>] (how many jobs '
                  'fit together on a chip and how it is divided) | vram [device...] [--backend <runtime>] (the memory a card really gives) | '
                  'image [device...] [--seconds N per effect] [--backend <runtime>] (effects without AI) | video --folder <folder> [device...] [--seconds N '
-                 'per test] (H.264, HEVC and AV1 with ffmpeg, whose test clip of about 200 MB stays in the folder only during the measure) | ai [device...] '
+                 'per test] (H.264, HEVC and AV1 with ffmpeg, whose test clip of about 200 MB stays in the folder only during the measure) | '
+                 'custom [device] --expected <file> '
+                 '[--input <file>] [--answer <file>] [--compare exact|text|words or --checker "<command>"] [--min-similarity-pct N] [--timeout-s N] -- <program> '
+                 '[arguments] (runs your program once, e.g. a real model, and checks its answer, where {input}, {answer}, {device} and {<backend>} in its '
+                 'arguments become the files, the chip id and the name of the chip in that runtime) | ai [device...] '
                  '[--backend <runtime[,runtime]>: measure with those only] [--seconds N per test] (TOPS, bandwidth and the AI score of each '
                  'chip and the machine; heavy: it warms every chip, so run it when the GPU is idle); --file <f.json> writes the result; '
-                 'always self-checked', columns=BENCHMARK_COLUMNS, fields={**CHIP_FIELDS, **AI_FIELDS, **MEASURE_FIELDS}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)),
-                 names=BENCHMARKS, options_by_name=BENCHMARK_OPTIONS)
+                 'always self-checked', columns=BENCHMARK_COLUMNS, fields={**CHIP_FIELDS, **CUSTOM_FIELDS, **AI_FIELDS, **MEASURE_FIELDS}, options=tuple(sorted(OPTIONS_OF_ALL_BENCHMARKS)),
+                 names=BENCHMARKS, options_by_name=BENCHMARK_OPTIONS, takes_command=True)
     def _run(names, options, rest):
         if not names or names[0] not in BENCHMARKS:
             raise Error(f'unknown benchmark: {names[0]}' if names else 'missing benchmark name', f'available: {", ".join(BENCHMARKS)}')
@@ -263,6 +341,8 @@ def register(con, collect):
         if other:                                                       # an option of another benchmark is not ignored in silence
             raise Error(f'--{other[0].replace("_", "-")} does not apply to run benchmark {names[0]}',
                         f'run benchmark {names[0]} accepts: ' + ', '.join(f'--{o.replace("_", "-")}' for o in BENCHMARK_OPTIONS[names[0]]))
+        if names[0] == 'custom': return _custom(names[1:], options, rest)
+        if rest: raise Error(f'unexpected command after --: {" ".join(rest)}', f'run benchmark {names[0]} takes no command; run benchmark custom runs one')
         if names[0] == 'ai': return _ai(names[1:], options)
         if names[0] not in WITHOUT_DEVICE: return _on_chips(names[0], names[1:], options)
         if names[1:]:                                                  # these measure the machine: a device here is a mistake

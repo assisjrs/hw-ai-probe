@@ -18,7 +18,15 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 - **`run benchmark video --folder <folder> [device...]`:** 1080p frames per second that each chip compresses and reads in H.264, HEVC and AV1, with the
   ffmpeg installed on the machine (ADR-0029). The test clip (about 200 MB) is kept in `--folder` only during the measure. The
   arguments for AMD GPUs are there, but were not tried on a card yet.
-- **Contract version 3:** the outputs of the four benchmarks above, and the unit `_fps`. No existing field changed.
+- **`run benchmark custom [device] --expected <file> [--input <file>] -- <program> [arguments]`:** runs your own program once, for example one
+  that runs a real AI model, and says whether it worked, whether its answer matched, how long it took, the RAM and the chip memory it
+  used and the usage of every device meanwhile. The answer is compared as `text`, `words` or `exact`, with a minimum similarity
+  (`--min-similarity-pct`), or by a program of yours (`--checker`) when it is an image or a voice. The program learns the chosen chip
+  by the name each runtime gives it (`{cuda}`, `{openvino}`, or the `HW_AI_PROBE_DEVICE…` variables), and may report the time of
+  the work without the loading (`HW_AI_PROBE_WORK_TIME_FILE`, `reported_work_s`). In Python: `custom.measure`
+  (ADR-0030).
+- **`usage.sample(inventory)`:** the reading of `usage.read()` with an inventory already collected, without waking up a card that is asleep.
+- **Contract version 3:** the outputs of the five benchmarks above, and the unit `_fps`. No existing field changed.
 
 ### Changed
 - **The OpenVINO int4 test no longer counts weights the runtime unpacked in RAM (ADR-0025):** on a CPU where the compiled model

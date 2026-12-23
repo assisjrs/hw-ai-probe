@@ -251,6 +251,21 @@
    "decode_fps": "num?",
    "ssim_pct": "num?",
    "checked": "bool"
+  },
+  "usage_peak": {
+   "device": "str",
+   "name": "str?",
+   "memory_mb": "int?",
+   "mean_utilization_pct": "num?",
+   "memory_used_before_mb": "int?",
+   "shared_memory_used_before_mb": "int?",
+   "peak_utilization_pct": "num?",
+   "peak_memory_used_mb": "int?",
+   "peak_shared_memory_used_mb": "int?",
+   "peak_temperature_c": "num?",
+   "peak_clock_mhz": "int?",
+   "pcie_generation": "count?",
+   "pcie_lane_count": "count?"
   }
  },
  "outputs": {
@@ -496,6 +511,36 @@
    "power_profile": "str?",
    "power_profile_source": "str?",
    "checked": "bool"
+  },
+  "run benchmark custom": {
+   "benchmark": "str",
+   "device": "str?",
+   "name": "str?",
+   "status": "str",
+   "exit_code": "count",
+   "error_class": "str?",
+   "problem": "str?",
+   "hint": "str?",
+   "result": {
+    "run_s": "num",
+    "reported_work_s": "num?",
+    "process_memory_mb": "int?",
+    "device_memory_mb": "int?",
+    "similarity_pct": "num?"
+   },
+   "compare": "str",
+   "min_similarity_pct": "num?",
+   "checked": "bool",
+   "check": "str",
+   "note": "str*",
+   "usage": [
+    "usage_peak"
+   ],
+   "sample_count": "count",
+   "power_source": "str?",
+   "power_profile": "str?",
+   "power_profile_source": "str?",
+   "elapsed_s": "num"
   }
  },
  "measurements_schema": "hw-ai-probe/measurements/v2"

@@ -29,6 +29,7 @@ Inventário unificado de **CPU, GPUs, NPUs, memória e discos**, uso ao vivo, ex
 | O que esta máquina tem e qual runtime está pronto? | `hw get devices` | Lista CPU, GPUs e NPU (`cpu.0`, `gpu.0`, `npu.0`), drivers, VRAM e backends ativos (`cuda`, `openvino`, `vulkan`…) — ou `hint` do que instalar |
 | Qual LLM cabe aqui e a quantos tokens/s roda? | `hw run benchmark ai` | Calcula `llm_<N>b_int4_tok_s` pela banda real medida para os três maiores tamanhos (de 0,5B a 671B) que cabem na memória de cada chip, com 1 GB de folga para contexto/runtime |
 | Meu notebook entrega o que promete no papel? | `hw get capability` vs `hw run benchmark ai` | Compara TOPS declarados e banda teórica contra o que realmente rodou e conferiu em cada chip e em cada runtime |
+| Este modelo de verdade roda neste chip e responde certo? | `hw run benchmark custom gpu.0 --input <arquivo> --expected <arquivo> -- <programa>` | Roda o seu programa, confere a resposta e diz o tempo, a RAM e a memória do chip usadas, ou por que falhou |
 | O hardware está livre, aquecendo ou gargalado no PCIe? | `hw get usage` | Uso atual de RAM, CPU, GPU e NPU, VRAM dedicada/compartilhada, temperatura, clock e geração/linhas PCIe agora |
 | Dois trabalhos pesados cabem juntos no mesmo chip? | `hw run benchmark concurrency gpu.0 --copies 2 --memory-mb 3000` | Roda as cópias em processos próprios, confere cada resultado antes e depois e mostra a vazão somada e a espera |
 | Quanto da memória da placa dá para usar? | `hw run benchmark vram` | Enche a placa e lê tudo a cada passo, até a leitura cair (transbordo para a RAM) ou a placa recusar |
@@ -113,9 +114,23 @@ hw run benchmark disk --folder <pasta>            # MB/s de escrita/leitura sem 
 
 ![Capacidade declarada, TOPS medidos e score de IA](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/docs/img/benchmark-ai.png)
 
+### Testar um programa seu (um modelo de verdade)
+
+O `run benchmark custom` roda um programa que você indica, com a sua entrada, e confere a resposta. A biblioteca não conhece a tarefa nem o modelo.
+
+```bash
+hw run benchmark custom gpu.1 --input audio.wav --expected texto.txt --compare words --min-similarity-pct 90 \
+   -- python transcrever.py --device '{openvino}'
+```
+
+- **Entrada e resposta:** a entrada vai no fim do comando, ou onde estiver `{input}`. A resposta é o que o programa imprime; se ele grava um arquivo, use `--answer <arquivo>` e `{answer}` no comando.
+- **Como conferir:** `--compare text` (padrão, só ignora o espaçamento), `words` (ignora maiúsculas e pontuação, bom para transcrição) ou `exact` (bytes iguais), com `--min-similarity-pct` para dizer quanto basta (100 se você não disser). Para imagem ou voz, `--checker "python comparar.py"` roda um programa seu, que recebe a resposta e a esperada e imprime a semelhança, de 0 a 100, na última linha.
+- **O chip:** quem o usa é o programa. Ele recebe o nome do chip em cada runtime, em `{cuda}`, `{openvino}`, `{device}`… ou nas variáveis `HW_AI_PROBE_DEVICE` e `HW_AI_PROBE_DEVICE_<BACKEND>`. Se a linha do chip em `usage` ficou parada, o programa rodou em outro lugar.
+- **O resultado:** `status` (rodou ou falhou, com `error_class` e `problem`), `checked` (a resposta bateu), `run_s` (com o tempo de carregar o modelo), `reported_work_s` (só o trabalho, se o programa gravar os segundos no arquivo indicado em `HW_AI_PROBE_WORK_TIME_FILE`), `process_memory_mb`, `device_memory_mb` e o uso de cada dispositivo durante a execução. Passado o `--timeout-s` (600 s se você não disser), o programa é encerrado.
+
 ### Autocompletar no terminal (Tab, opcional)
 
-Altera o perfil do seu shell; faça só se quiser. O Tab completa o verbo, o recurso, os nomes fixos (`run benchmark ai|concurrency|disk|image|memory|video|vram`),
+Altera o perfil do seu shell; faça só se quiser. O Tab completa o verbo, o recurso, os nomes fixos (`run benchmark ai|concurrency|custom|disk|image|memory|video|vram`),
 os recursos do `explain`, as opções depois de um `-` e os formatos depois de `-o`. No Windows PowerShell 5.1, as opções depois de um
 `-` não completam: ele não chama o completador para uma palavra que começa com `-` (o resto completa; no PowerShell 7, tudo).
 
@@ -207,13 +222,17 @@ Para pipelines, agendadores ou treinos demorados, a **Sentinela** grava eventos 
 Tudo o que o console oferece também pode ser importado direto em Python (e `python -m hw_ai_probe` equivale ao comando `hw-ai-probe`):
 
 ```python
-from hw_ai_probe import benchmarks, measurements, sentinel, usage
+from hw_ai_probe import benchmarks, custom, measurements, sentinel, usage
 from hw_ai_probe.inventory import collect
 
 inv = collect()                                      # dicionário completo (schema hw-ai-probe/inventory/v3)
 now = usage.read()                                   # leitura atual de memória, CPU, GPUs e NPU
 ram = benchmarks.memory(size_mb=64)                  # cópia em RAM validada por sha256
 # disk = benchmarks.disk("/caminho/da/pasta")        # leitura sem cache (unbuffered) + sha256
+
+# Rodar um programa seu num chip e conferir a resposta (os campos: hw-ai-probe explain benchmark):
+# r = custom.measure(inv, ["python", "transcrever.py", "--device", "{openvino}"], "texto.txt", device="gpu.1", input="audio.wav",
+#                    compare="words", min_similarity_pct=90, timeout_s=300)   # r["status"], r["checked"], r["result"]["run_s"]…
 
 # Vigiar um comando externo ou bloco Python no log auditável:
 # sentinel.watch_process("runs.jsonl", "job-01", ["python", "train.py"], expected_s=60, timeout_s=600)

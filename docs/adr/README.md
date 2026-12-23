@@ -36,3 +36,4 @@ não é óbvia pela leitura.
 | [0027](0027-limite-real-da-memoria-da-placa.md) | O limite da memória da placa é onde a leitura cai, não onde a alocação falha | Aceito |
 | [0028](0028-imagem-sem-ia-por-chip.md) | O trabalho de imagem sem IA conta a ida e a volta do quadro | Aceito |
 | [0029](0029-video-pelo-ffmpeg.md) | O motor de vídeo de cada chip é medido pelo ffmpeg | Aceito |
+| [0030](0030-programa-de-quem-chama.md) | Um benchmark roda o programa de quem chama e confere a resposta | Aceito |
