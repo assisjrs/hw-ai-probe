@@ -90,8 +90,9 @@ class Job:
         self._tell(f'add {count}')
 
     def memory_mb(self):
-        """the RAM its process holds now, in MB; None when it cannot be read"""
-        held = processes.memory_mb(self.process.pid); return held[0] if held else None
+        """the RAM its process and the ones it opened hold now, in MB (the Python of an environment may be a launcher that opens
+        the real one); None when it cannot be read"""
+        held = processes.tree_memory_mb(self.process.pid); return held[0] if held else None
 
     def close(self):
         """ends the process, if it still runs, and waits for it: the next measure finds the chip memory free"""

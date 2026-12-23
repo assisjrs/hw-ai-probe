@@ -10,7 +10,7 @@ DEFAULT_COPIES = 4
 SECONDS_PER_LEVEL = 3.0          # how long the copies of each level run together
 SETUP_LIMIT_S = 300              # a copy that is not ready by then failed (NPU compilation is the slow case)
 FINISH_LIMIT_S = 120             # past the measured seconds: the last run and the final check
-FILL_STEPS = 8                   # how many times the first copy is asked for more pieces to reach --memory-mb
+FILL_STEPS = 12                  # how many times the first copy is asked for more pieces to reach --memory-mb (doubling: 4096 pieces)
 USEFUL_SHARE = 0.9               # the fewest copies that reach this share of the best throughput
 EMPTY = {'max_copy_count': None, 'useful_copy_count': None, 'single_throughput_tops': None, 'best_throughput_tops': None, 'copy_memory_mb': None}
 
@@ -42,16 +42,17 @@ def at_least_the_processes(mb, jobs):
 
 def _fill(job, ready, memory_mb, taken, deadline):
     """asks the first copy for more pieces until it keeps memory_mb, as taken() reads it; returns its last answer (a problem when it
-    could not keep them). A piece takes at least its own size, so the pieces never pass memory_mb / piece_mb, whatever the reading
-    says; where nothing reads the memory, that size is what counts"""
-    most, first = max(1, -(-memory_mb // ready['piece_mb'])), None
+    could not keep them). Each step at most doubles the pieces and reads again: what a piece takes is not the same from the first
+    to the last (a cache that is reused, a reading that moves). A piece takes at least its own size, so the pieces never pass
+    memory_mb / piece_mb, whatever the reading says; where nothing reads the memory, that size is what counts"""
+    most, last = max(1, -(-memory_mb // ready['piece_mb'])), None
     for _ in range(FILL_STEPS):
         pieces, now = ready['pieces'], taken()
         if now is None: more = most - pieces
         elif now >= memory_mb: break
         else:
-            each = (now - first[1]) / (pieces - first[0]) if first and pieces > first[0] and now > first[1] else None
-            more, first = (-(-(memory_mb - now) // each) if each else 1), first or (pieces, now)   # one piece first, to learn what it takes
+            each = (now - last[1]) / (pieces - last[0]) if last and pieces > last[0] and now > last[1] else None
+            more, last = (min(pieces, -(-(memory_mb - now) // each)) if each else pieces), (pieces, now)
         more = min(int(more), most - pieces)
         if more <= 0: break
         job.add(more); ready = job.answer(deadline)

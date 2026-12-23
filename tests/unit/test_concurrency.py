@@ -91,6 +91,16 @@ def test_each_copy_keeps_the_memory_asked_for_whatever_the_runtime_keeps_of_it()
     assert [t['memory_used_mb'] for t in r['tests']] == [500, 1000] and r['checked']
 
 
+def test_a_first_piece_that_takes_less_than_the_others_does_not_send_it_far_past_what_was_asked():
+    """the second pair on a card reused what the first left in the cache (32 MB, then 64 MB each): one step from that first slope
+    kept 679 MB for 500 asked. The reading is taken again before going far"""
+    taken = lambda: 30000 - sum(278 + 32 * (min(j.pieces, 2) - 1) + 64 * max(0, j.pieces - 2) for j in FakeJob.alive)
+    FakeJob.PIECE_MB = 64
+    try: r, row = measure(device='gpu.1', copies=1, memory_mb=500, available_mb=taken)
+    finally: FakeJob.PIECE_MB = 16
+    assert 500 <= row['copy_memory_mb'] < 500 + 64, row
+
+
 def test_a_chip_whose_memory_is_not_read_counts_the_size_of_the_pieces():
     r, row = measure(device='gpu.0', copies=2, memory_mb=100)                  # gpu.0: a card nothing here reads
     assert [c[-1] for c in FakeJob.opened] == ['1', '7', '7'] and row['copy_memory_mb'] is None and r['checked']
@@ -140,3 +150,13 @@ def test_a_job_that_crashes_gives_its_exit_code():
     j = _job('import os; os._exit(7)')
     try: assert 'exit code 7' in j.answer(time.perf_counter() + 30)['problem']
     finally: j.close()
+
+
+def test_the_memory_of_a_job_counts_the_processes_it_opens():
+    """the Python of an environment may be a launcher that opens the real one: its own few MB said nothing about the copy"""
+    child = "import sys,time;b=bytearray(120*2**20);b[::4096]=b'x'*len(b[::4096]);print('{\\\"ready\\\":true}',flush=True);time.sleep(60)"
+    j = _job(f"import subprocess,sys;p=subprocess.Popen([sys.executable,'-c',\"{child}\"]);input();p.kill();p.wait()")
+    try:
+        assert j.answer(time.perf_counter() + 30) == {'ready': True}
+        assert j.memory_mb() > 120
+    finally: j.start(); j.close()
