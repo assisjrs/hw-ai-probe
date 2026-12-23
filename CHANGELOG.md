@@ -10,7 +10,7 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 This version answers more about each chip than its AI speed: how many jobs fit together, how much memory a card really gives, how
 fast it does image and video work, and whether a program of yours runs on it and answers right. The output contract goes to
-version 3, which only adds outputs.
+version 3, which adds outputs and one field (`screen_state`) and changes none of the existing ones.
 
 ### Added
 - **`run benchmark concurrency [device...]`:** how many jobs a chip takes at the same time. It runs 1, 2, 3… copies of one synthetic
