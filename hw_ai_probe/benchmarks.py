@@ -4,6 +4,7 @@ read/copied must match the hash of what was written/the original (checked=false 
 It measures, it does not decide: nothing here chooses where to run; the disk benchmark only runs in the folder the caller gives."""
 import ctypes, hashlib, mmap, os, re, sys, tempfile, threading, time
 
+from hw_ai_probe import screen
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import common
 
@@ -91,7 +92,7 @@ def memory(size_mb=None, target_time_s=TARGET_TIME_S, copy_fn=_copy_in_threads, 
     size_mb, limit = ram_block(size_mb, cache, free)
     close = 'close some programs and try again'
     if size_mb < 1: raise Error(f'not enough free memory for the memory benchmark: {free} MB are free', close)
-    t0 = time.perf_counter(); n = int(size_mb) * MB; threads = int(threads) if threads else _default_threads()
+    lit, t0 = screen.state(), time.perf_counter(); n = int(size_mb) * MB; threads = int(threads) if threads else _default_threads()
     if free and 2 * int(size_mb) > free * FREE_MEMORY_SHARE:
         raise Error(f'a {size_mb} MB block needs about {2 * int(size_mb)} MB of free memory; {free} MB are free',
                     f'use a smaller block: --size-mb {_fits_mb(free)} or less' if _fits_mb(free) >= 1 else close)
@@ -109,7 +110,7 @@ def memory(size_mb=None, target_time_s=TARGET_TIME_S, copy_fn=_copy_in_threads, 
     return {'benchmark': 'memory', 'device': 'memory',
             'result': {'copy_gb_s': round(copy_rate, 3), 'read_write_gb_s': round(2 * copy_rate, 3), 'block_mb': int(size_mb), 'repetition_count': reps,
                        'thread_count': threads},
-            'elapsed_s': round(time.perf_counter() - t0, 3), 'checked': same,
+            'screen_state': screen.over(lit, screen.state()), 'elapsed_s': round(time.perf_counter() - t0, 3), 'checked': same,
             'check': f'sha256 of destination equals sha256 of source ({size_mb} MB)' if same
                      else 'mismatch: sha256 of destination differs from source (the copy did not reproduce the data)', **note}
 
@@ -226,7 +227,7 @@ def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached
     The read bypasses the system cache (uncached(path, block) -> (hash, seconds)); if that fails, it falls back to a plain read
     (reader(path, block) -> hash) and says so in the note"""
     shown = given_folder(folder, 'pass the folder to test: hw-ai-probe run benchmark disk --folder <folder>', home)
-    t0 = time.perf_counter(); total = _file_size(size_mb); chunk = os.urandom(min(DISK_CHUNK, total)); filepath = None
+    lit, t0 = screen.state(), time.perf_counter(); total = _file_size(size_mb); chunk = os.urandom(min(DISK_CHUNK, total)); filepath = None
     try:
         fd, filepath = tempfile.mkstemp(prefix='hw-ai-probe-bench-', suffix='.tmp', dir=folder)   # a folder it cannot write fails here
         parts = [chunk[:min(len(chunk), total - start)] for start in range(0, total, len(chunk))]   # what is written, in order
@@ -259,7 +260,7 @@ def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached
     return {'benchmark': 'disk', 'device': 'disk', 'folder': shown,
             'result': {'write_mb_s': round(total / 1e6 / write_s, 1), 'read_mb_s': round(total / 1e6 / max(read_s, 1e-9), 1),
                        'file_mb': total // MB, 'read_mode': mode},
-            'elapsed_s': round(time.perf_counter() - t0, 3), 'checked': same,
+            'screen_state': screen.over(lit, screen.state()), 'elapsed_s': round(time.perf_counter() - t0, 3), 'checked': same,
             'check': f'sha256 of the data read back equals sha256 of the data written ({total // MB} MB)' if same
                      else 'mismatch: sha256 of the data read back differs from the data written',
             'note': note}

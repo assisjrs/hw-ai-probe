@@ -11,7 +11,7 @@ HW_AI_PROBE_DEVICE_<BACKEND> in its environment, and HW_AI_PROBE_WORK_TIME_FILE:
 took without the loading. A wrong call raises Error before anything runs; a program that fails is a result."""
 import contextlib, math, os, re, subprocess, tempfile, threading, time
 
-from hw_ai_probe import compare as _compare, power, processes, sentinel
+from hw_ai_probe import compare as _compare, power, processes, screen, sentinel
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import backends as _backends, common
 
@@ -261,7 +261,7 @@ def measure(inventory, command, expected, device=None, input=None, answer=None, 
     not fit: it gets the answer and the expected files and prints the similarity, 0 to 100, as its last line; timeout_s: past it the
     program and its children are ended; env: variables added to those of this process; usage_fn(inventory): the reading of the devices
     (None = usage.sample)"""
-    t0 = time.perf_counter()
+    lit, t0 = screen.state(), time.perf_counter()
     command, chip = _command(command, 'program'), _chip(inventory, device)
     if checker is not None:
         checker = _command(checker, CHECKER)
@@ -327,4 +327,5 @@ def measure(inventory, command, expected, device=None, input=None, answer=None, 
         'compare': method, 'min_similarity_pct': minimum, 'checked': checked, 'check': check, **({'note': note} if note else {}),
         'usage': _summary(before, readings), 'sample_count': len(readings), 'power_source': power.source(),
         'power_profile': profile[0] if profile else None, 'power_profile_source': profile[1] if profile else None,
+        'screen_state': screen.over(lit, screen.state()),
         'elapsed_s': round(time.perf_counter() - t0, 3)})

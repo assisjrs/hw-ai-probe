@@ -324,6 +324,7 @@
    "checked": "bool",
    "check": "str",
    "note": "str*",
+   "screen_state": "str?",
    "result": {
     "copy_gb_s": "num",
     "read_write_gb_s": "num",
@@ -340,6 +341,7 @@
    "checked": "bool",
    "check": "str",
    "note": "str*",
+   "screen_state": "str?",
    "result": {
     "write_mb_s": "num",
     "read_mb_s": "num",
@@ -454,6 +456,7 @@
    "power_source": "str?",
    "power_profile": "str?",
    "power_profile_source": "str?",
+   "screen_state": "str?",
    "checked": "bool"
   },
   "run benchmark concurrency": {
@@ -468,6 +471,7 @@
    "power_source": "str?",
    "power_profile": "str?",
    "power_profile_source": "str?",
+   "screen_state": "str?",
    "checked": "bool"
   },
   "run benchmark vram": {
@@ -482,6 +486,7 @@
    "power_source": "str?",
    "power_profile": "str?",
    "power_profile_source": "str?",
+   "screen_state": "str?",
    "checked": "bool"
   },
   "run benchmark image": {
@@ -496,6 +501,7 @@
    "power_source": "str?",
    "power_profile": "str?",
    "power_profile_source": "str?",
+   "screen_state": "str?",
    "checked": "bool"
   },
   "run benchmark video": {
@@ -510,6 +516,7 @@
    "power_source": "str?",
    "power_profile": "str?",
    "power_profile_source": "str?",
+   "screen_state": "str?",
    "checked": "bool"
   },
   "run benchmark custom": {
@@ -540,6 +547,7 @@
    "power_source": "str?",
    "power_profile": "str?",
    "power_profile_source": "str?",
+   "screen_state": "str?",
    "elapsed_s": "num"
   }
  },

@@ -26,7 +26,10 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
   the work without the loading (`HW_AI_PROBE_WORK_TIME_FILE`, `reported_work_s`). In Python: `custom.measure`
   (ADR-0030).
 - **`usage.sample(inventory)`:** the reading of `usage.read()` with an inventory already collected, without waking up a card that is asleep.
-- **Contract version 3:** the outputs of the five benchmarks above, and the unit `_fps`. No existing field changed.
+- **`screen_state` in every benchmark:** whether the screen was `on` or `off` while it measured, `changed` between the start and the end, or `none`
+  (no screen connected). `null` when the system does not say, and always on macOS. With the screen off, the command warns on stderr:
+  a Windows laptop in modern standby may measure lower (ADR-0031).
+- **Contract version 3:** the outputs of the five benchmarks above, `screen_state` and the unit `_fps`. No existing field changed.
 
 ### Changed
 - **The OpenVINO int4 test no longer counts weights the runtime unpacked in RAM (ADR-0025):** on a CPU where the compiled model
