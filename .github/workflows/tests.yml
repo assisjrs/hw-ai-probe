@@ -1,7 +1,8 @@
 # The hw-ai-probe tests on both official systems (Windows and Linux, on the same level: ADR-0019), on the minimum Python of
 # pyproject and on a recent one. The guards run first (conftest orders them: guards, unit, integration). The runners have no GPU:
 # the integration tests check the format only. The systems without official support (ARM, macOS) run too, on one Python, only to
-# show what works there: a failure in one of them does not fail the workflow.
+# show what works there: a failure in one of them does not fail the workflow. macOS is a job of its own because its runners are few
+# and queue for long: a push to a branch does not run it, the pull request of that branch does.
 name: tests
 
 on:
@@ -20,10 +21,9 @@ jobs:
         include:   # without official support: no -latest label exists for the ARM ones; ubuntu-24.04 is what ubuntu-latest is
           - {os: windows-11-arm, python: '3.13', unsupported: true}
           - {os: ubuntu-24.04-arm, python: '3.13', unsupported: true}
-          - {os: macos-latest, python: '3.13', unsupported: true}
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.unsupported == true }}   # blocks neither a PR nor publishing (publish.yml needs this workflow)
-    steps:
+    steps: &suite   # the macos job runs these same steps
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
@@ -34,6 +34,18 @@ jobs:
         run: python -m pytest tests -q
         env:
           PYTHONUTF8: '1'
+
+  # Every pull request, the pushes to main and publishing; not the other pushes. The condition is on the job (it cannot read the
+  # matrix), so a job that is skipped asks for no runner.
+  macos:
+    name: tests (macos-latest, 3.13)
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    strategy:
+      matrix:
+        python: ['3.13']   # the shared steps read matrix.python
+    runs-on: macos-latest
+    continue-on-error: true   # without official support, as above
+    steps: *suite
 
   # The real package: built, checked and installed in a venv OUTSIDE the repository folder (the suite above runs on the sources
   # and does not see a data file or a script that pyproject forgot to package).
