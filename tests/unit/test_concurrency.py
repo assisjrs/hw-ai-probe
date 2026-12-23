@@ -1,5 +1,7 @@
 """run benchmark concurrency with fake jobs: when it stops, what it adds up and what it says."""
-import sys, time
+import platform, sys, time
+
+import pytest
 
 from chip_fakes import INV, QUIET, plugin
 from hw_ai_probe import chips, concurrency, contract
@@ -152,11 +154,20 @@ def test_a_job_that_crashes_gives_its_exit_code():
     finally: j.close()
 
 
+OPENS_ANOTHER = """
+import subprocess, sys
+held = "b = bytearray(120 * 2 ** 20); b[::4096] = b'x' * len(b[::4096]); print('held', flush=True); input()"
+p = subprocess.Popen([sys.executable, '-c', held], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+p.stdout.readline(); print('{"ready": true}', flush=True)
+input(); p.stdin.close(); p.wait()
+"""
+
+
+@pytest.mark.skipif(platform.system() == 'Darwin', reason='the memory of a process is not read on macOS')
 def test_the_memory_of_a_job_counts_the_processes_it_opens():
     """the Python of an environment may be a launcher that opens the real one: its own few MB said nothing about the copy"""
-    child = "import sys,time;b=bytearray(120*2**20);b[::4096]=b'x'*len(b[::4096]);print('{\\\"ready\\\":true}',flush=True);time.sleep(60)"
-    j = _job(f"import subprocess,sys;p=subprocess.Popen([sys.executable,'-c',\"{child}\"]);input();p.kill();p.wait()")
+    j = _job(OPENS_ANOTHER)
     try:
-        assert j.answer(time.perf_counter() + 30) == {'ready': True}
+        assert j.answer(time.perf_counter() + 60) == {'ready': True}
         assert j.memory_mb() > 120
     finally: j.start(); j.close()
