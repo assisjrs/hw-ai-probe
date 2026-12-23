@@ -3,7 +3,7 @@ which runtime, the process of the job, and the conditions of the measure. It mea
 measured, in the inventory order (ADR-0001)."""
 import json, os, queue, subprocess, threading, time
 
-from hw_ai_probe import ai, power, processes
+from hw_ai_probe import ai, power, processes, screen
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import backends as _backends, common
 
@@ -107,7 +107,7 @@ def run(name, inv, measure, empty, devices=None, only=None, temperatures_fn=None
     """measures each chip with measure(device) → {'backend', the fields of the row, 'tests': […]} and returns the whole result:
     a row per chip, the tests of all, the conditions (ADR-0018). empty: {field: value} of a row that measured nothing; only(device):
     which chips the benchmark is about (None = all)"""
-    t0 = time.perf_counter(); rows, tests = [], []
+    lit, t0 = screen.state(), time.perf_counter(); rows, tests = [], []
     read = temperatures_fn or (lambda: ai._temperatures(inv))
     cpus = [x['id'] for x in inv.get('devices') or [] if x['type'] == 'cpu']
     for d in inv.get('devices') or []:
@@ -122,7 +122,7 @@ def run(name, inv, measure, empty, devices=None, only=None, temperatures_fn=None
     profile = (power_profile_fn or ai._power_profile)()
     return {'benchmark': name, 'devices': rows, 'tests': tests, 'elapsed_s': round(time.perf_counter() - t0, 1),
             'power_source': (power_source_fn or power.source)(), 'power_profile': profile[0] if profile else None,
-            'power_profile_source': profile[1] if profile else None, 'checked': bool(measured) and all(r['checked'] for r in measured)}
+            'power_profile_source': profile[1] if profile else None, 'screen_state': screen.over(lit, screen.state()), 'checked': bool(measured) and all(r['checked'] for r in measured)}
 
 
 def check_backends(inv, devices, plugins, backends):

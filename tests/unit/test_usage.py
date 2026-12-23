@@ -165,6 +165,22 @@ def test_the_gpu_gets_temperature_and_clock_from_the_plugin_by_name(monkeypatch)
     assert (r['gpu.0']['temperature_c'], r['gpu.0']['clock_mhz']) == (53, 2010) and r['gpu.1']['temperature_c'] is None
 
 
+def test_on_windows_the_card_tool_says_the_cuda_load_the_counters_do_not_see(monkeypatch):
+    """the GPU counters of Windows may have no engine for CUDA: a card at 98% in nvidia-smi showed 0.5% (only the copies). The higher
+    of the two counts, so the graphics load the counters see is kept, and a missing reading never erases the other one"""
+    monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 1, 'memory_available_mb': 1})
+    def utilization(counter, tool):
+        counters = [] if counter is None else [{'c': 'utilization percentage', 'i': 'pid_10_luid_0x00000000_0x000000a1_phys_0_eng_9_engtype_copy', 'v': counter}]
+        readings = [{'backend': 'cuda', 'index': 0, 'name': 'Fake Discrete 8G', 'utilization_pct': tool, 'temperature_c': 68, 'clock_mhz': 2040}]
+        r = {x['device']: x for x in usage.read(counters=lambda: counters, dxgi=lambda: DXGI, system='Windows', readings=lambda: readings)}
+        assert r['gpu.1']['utilization_pct'] is None                              # the reading of one card never reaches another
+        return r['gpu.0']['utilization_pct']
+    assert utilization(0.5, 98.0) == 98.0
+    assert utilization(70.0, 8.0) == 70.0
+    assert utilization(0.5, None) == 0.5
+    assert utilization(None, 98.0) == 98.0
+
+
 def test_linux_cpu_from_proc_cpufreq_and_hwmon(tmp_path):
     (tmp_path / 'proc').mkdir()
     for n, khz in ((0, 2000000), (1, 3000000)):

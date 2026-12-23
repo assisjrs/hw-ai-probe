@@ -84,6 +84,8 @@ either. Its format and its functions are in `python -c "import hw_ai_probe.measu
   failed or came back empty, which is common in a sandbox. The picture is incomplete: do not conclude that a device is absent
   or idle.
 - Compare chips by the measured numbers, not the declared ones, and only under the same `power_source` and `power_profile`.
+- On Windows, measure with the screen on: in modern standby (screen off, programs still running) an integrated GPU may show 0% usage
+  under full load, and jobs that share a GPU may run slower. `screen_state` in the result says how it was measured.
 - A name means the same thing in every command: a measure ends with its unit (`memory_mb`, `_gb_s`, `_tops`), a count with
   `_count`, a time with `_at` (ISO 8601 UTC with `Z`), and `device` points to a device.
 

@@ -36,5 +36,7 @@ def no_real_config(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_common, '_default_cache', lambda: None); monkeypatch.setattr(_common, '_default_classes', lambda: None)
     from hw_ai_probe import ai                                # the real sensors and power plan of this machine too
     monkeypatch.setattr(ai, '_temperatures', lambda inventory=None: []); monkeypatch.setattr(ai, '_power_profile', lambda: None)
+    from hw_ai_probe import screen                            # nor the state of its screen
+    monkeypatch.setattr(screen, 'state', lambda: None)
     from hw_ai_probe import custom                            # nor its usage
     monkeypatch.setattr(custom, '_usage', lambda inventory, device=None: [])
