@@ -228,6 +228,12 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
 5. Add the change to CHANGELOG.md ("Unreleased"); if it is an architectural decision, write the ADR (or the ADR that
    supersedes the old one) and point to it from the code.
 6. Commit with a message that says what changed and why, after reading the test results.
+7. Report the delivery to the project owner:
+   - what was run, with the literal counts it printed (passed, failed, skipped), and what was not run, with the reason;
+   - what was checked (in the code, in a test, by running it, at the source), kept apart from what is an assumption;
+   - what was found on the way and left as it was;
+   - what the change needs outside the repository (an environment variable, a setting, a manual step);
+   - the questions only the project owner can answer.
 
 ## Licenses
 Our code: MIT (LICENSE), copyright holder the author and the hw-ai-probe contributors. Everything from third parties
