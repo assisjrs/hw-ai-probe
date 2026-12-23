@@ -341,6 +341,25 @@ def chip_benchmarks(lib):
     for args in (('concurrency', '--copies', '0'), ('concurrency', '--backend', 'nope'), ('vram', 'gpu.99'), ('image', '--seconds', 'x'), ('video',)): lib.refuses('run', 'benchmark', *args)
 
 
+@promise('0.5.0', 'get usage tells what the system can still promise, not only the free RAM')
+def commit(lib):
+    rows = {r['device']: r for r in lib.data('get', 'usage')}; free, limit = rows['memory']['commit_available_mb'], rows['memory']['commit_limit_mb']
+    expect(rows['cpu.0']['commit_available_mb'] is None and (free is None) == (limit is None) and (limit is None or 0 <= free <= limit), rows['memory'])
+    expect(os.name != 'nt' or limit, 'Windows always has a limit', rows['memory'])
+    m = lib.api('from hw_ai_probe import usage\nm = usage.system_memory()\nprint(json.dumps([m, usage.free_for_programs_mb(m)]))')
+    lib.obeys(m[0], 'python: usage.system_memory()'); expect(m[1] == min(v for k, v in m[0].items() if k.endswith('available_mb') and v is not None), m)
+
+
+@promise('0.5.0', 'get processes shows the programs that hold the most memory')
+def programs(lib):
+    if platform.system() not in ('Windows', 'Linux'): raise Skip('read only on Windows and Linux')
+    rows = lib.data('get', 'processes', '--limit', '5'); lib.obeys(rows, 'get processes')      # the summary is pasted in public: no name of a program in it
+    held = [r['commit_used_mb'] if os.name == 'nt' else r['memory_used_mb'] for r in rows]
+    expect(0 < len(rows) <= 5 and None not in held and held == sorted(held, reverse=True), 'not the biggest first', held)
+    expect([r['pid'] for r in lib.data('get', 'processes', rows[0]['pid'])] == [rows[0]['pid']], 'the pid asked for did not come alone')
+    lib.refuses('get', 'processes', 'nope', says='nope'); lib.refuses('get', 'processes', '--limit', '0')
+
+
 def heavy_benchmark(lib, name, *more):
     d = lib.data('run', 'benchmark', name, *more, timeout=HEAVY_TIMEOUT_S); lib.obeys(d, f'run benchmark {name}')
     expect(d['screen_state'] in SCREEN_STATES, d['screen_state']); answers_for_every_chip(d)

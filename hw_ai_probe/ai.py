@@ -129,14 +129,15 @@ def bandwidth_sizes(cache_mb, available_mb=None):
 
 def host_bandwidth_sizes(ctx, target):
     """the bandwidth sizes for a runtime that builds the matrices in the host RAM: (sizes, None), or (None, {'problem', 'hint'}) when
-    not even the smallest fits in the free RAM (the measurement is not started; ADR-0014)"""
+    not even the smallest fits in what the system can give, RAM and commit (the measurement is not started; ADR-0014)"""
     cache_mb = getattr(ctx, 'cache_mb', lambda: None)()
-    available_mb = (getattr(ctx, 'memory', lambda: None)() or {}).get('memory_available_mb')
+    from hw_ai_probe import usage
+    available_mb = usage.free_for_programs_mb(getattr(ctx, 'memory', lambda: None)() or {})
     sizes = bandwidth_sizes(cache_mb, available_mb)
     if sizes: return sizes, None
     smallest = min(bandwidth_sizes(cache_mb))
     return None, {'problem': f'not enough free memory to measure on {target}: the smallest matrix above the processor cache is {smallest} MB '
-                             f'and needs about {smallest * MEASURE_RAM_PER_MB} MB of RAM; {available_mb} MB free',
+                             f'and needs about {smallest * MEASURE_RAM_PER_MB} MB of memory; the system can give {available_mb} MB',
                   'hint': 'close programs to free memory and run it again'}
 
 

@@ -41,7 +41,7 @@ A chip with no backend that measures keeps only its declared capability (`get ca
     of 10 single requests (3 on DirectML, which also targets slow GPUs). On CUDA, the `fp16` of the chip is the one with fp32
     accumulation (the default of the frameworks); the mode that accumulates in fp16, which the declared number of consumer cards
     assumes, appears only in `tests`.
-  - **Bandwidth:** matrix × vector above twice the largest cache, only at the sizes whose measurement fits the free RAM
+  - **Bandwidth:** matrix × vector above twice the largest cache, only at the sizes whose measurement fits the free RAM and commit
     (otherwise the chip carries `problem` and `hint`).
   - **Check:** each result is checked against a reference on the CPU (fp16 and bandwidth by relative error; int8 exactly on
     CUDA, by quantization error on OpenVINO and by the maximum and the sum of each row on DirectML); what does not pass is
@@ -122,6 +122,13 @@ with the chips idle.
 - **Live usage:** on Windows, every device through the PDH counters and the plugins (temperature and clock of NVIDIA cards);
   elsewhere, the CPU through `/proc/stat`, `cpufreq` and `hwmon`, and the GPUs and NPUs through the plugins (`nvidia-smi` today;
   without a plugin the fields are `null`).
+- **Free memory:** the memory row of `get usage` has the RAM and, where the system limits what it promises to programs, the commit.
+  On Windows a new program fails when `commit_available_mb` ends, even with RAM free. In Python, `usage.system_memory()` gives the four numbers
+  in one reading and `usage.free_for_programs_mb()` the smaller of the free ones. On Linux the commit has a value only with
+  `vm.overcommit_memory=2`, the only mode with that limit (ADR-0033).
+- **`get processes`:** the programs that hold the most memory, by commit on Windows (all of them, without administrator) and by RAM on
+  Linux; not on macOS. It shows the names of the programs that are running, never their folder or arguments: look at it before you paste
+  it anywhere. The sum of the rows is not the total of the system: memory shared between programs and the one of the drivers is in none.
 - **Warnings:** the sources that can fail and show up in `warnings` are `cim`, `cim.gpu`, `dxgi`, `dxcore`, `pdh`,
   `backend <name>`, `cpu` and `memory`; this is common in a sandbox that blocks WMI or PDH (without PDH the usage is `null`, not
   zero).
@@ -140,7 +147,7 @@ Outputs of `-o json`, cut short:
 
 // hw-ai-probe get usage -o json
 [{"device": "memory", "name": "system memory", "utilization_pct": 51.2, "memory_used_mb": 16478, "shared_memory_used_mb": null,
-  "memory_mb": 32213, "temperature_c": null, "clock_mhz": null},
+  "memory_mb": 32213, "temperature_c": null, "clock_mhz": null, "commit_available_mb": 3789, "commit_limit_mb": 41429},
  {"device": "gpu.0", "name": "NVIDIA GeForce RTX 4060 Laptop GPU", "utilization_pct": 0.0, "memory_used_mb": 0,
   "shared_memory_used_mb": 0, "memory_mb": 7956, "temperature_c": 53, "clock_mhz": 2010}, ...]
 

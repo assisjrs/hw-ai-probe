@@ -93,7 +93,7 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   `concurrency.py`, `vram.py`, `image.py` and `video.py` measure one question each over `chips.py` (which chips, which runtime, the job
   process and the conditions; the scripts of the jobs are the `JOBS` of each plugin), `custom.py` runs and measures a program of the caller,
   `compare.py` compares its answer with the expected one, `usage.py`/`gpu_usage.py`
-  read live usage, `power.py` reads the power source and profile, `screen.py` the state of the screen, `processes.py` reads the system processes and their memory, `sentinel.py`
+  read live usage, `power.py` reads the power source and profile, `screen.py` the state of the screen, `processes.py` reads the system processes and the memory of each one, `sentinel.py`
   watches runs, `measurements.py` reads and writes the measurements file, `contract.py` validates the outputs against
   `contract.json`, `console.py` is the generic console, `commands.py` registers the commands. Put new code where
   its responsibility already lives; do not duplicate a reading that another module already does.

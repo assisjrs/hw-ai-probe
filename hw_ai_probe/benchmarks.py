@@ -52,7 +52,7 @@ def _copy_in_threads(destination, origin, threads, move=ctypes.memmove):
 
 def _available_mb():
     from hw_ai_probe import usage
-    return usage.memory_available_mb()
+    return usage.free_for_programs_mb()
 
 
 def _cache_mb(): return common.largest_cache_mb()
@@ -70,14 +70,14 @@ def ram_block(size_mb, cache_mb, available_mb):
     limit = int(CACHE_FACTOR * cache_mb) if cache_mb else RAM_BLOCK_MB
     if size_mb: return int(size_mb), limit
     block = min(max(DEFAULT_BLOCK_MB, limit), MAX_DEFAULT_BLOCK_MB)
-    return (min(block, _fits_mb(available_mb)) if available_mb else block), limit
+    return (min(block, _fits_mb(available_mb)) if available_mb is not None else block), limit
 
 
 def _small_block_note(block, limit, cache, free, chosen):
     """why a block under the limit does not measure the RAM, and what to do that will work"""
     why = f'{CACHE_FACTOR}x the largest CPU cache, {cache:g} MB' if cache else 'the CPU cache size is unknown'
     head = f'the block of {block} MB is under the {limit} MB ({why}) that measure the RAM here, so it also measures the CPU cache and the cost of each copy'
-    if free and _fits_mb(free) < limit: return f'{head}; the free memory ({free} MB) does not hold a bigger one'
+    if free is not None and _fits_mb(free) < limit: return f'{head}; the free memory ({free} MB) does not hold a bigger one'
     if chosen: return f'{head}; use --size-mb {limit} or more'
     return f'{head}; the default block stops at {MAX_DEFAULT_BLOCK_MB} MB to stay quick: use --size-mb {limit} to measure the RAM'
 
@@ -93,7 +93,7 @@ def memory(size_mb=None, target_time_s=TARGET_TIME_S, copy_fn=_copy_in_threads, 
     close = 'close some programs and try again'
     if size_mb < 1: raise Error(f'not enough free memory for the memory benchmark: {free} MB are free', close)
     lit, t0 = screen.state(), time.perf_counter(); n = int(size_mb) * MB; threads = int(threads) if threads else _default_threads()
-    if free and 2 * int(size_mb) > free * FREE_MEMORY_SHARE:
+    if free is not None and 2 * int(size_mb) > free * FREE_MEMORY_SHARE:
         raise Error(f'a {size_mb} MB block needs about {2 * int(size_mb)} MB of free memory; {free} MB are free',
                     f'use a smaller block: --size-mb {_fits_mb(free)} or less' if _fits_mb(free) >= 1 else close)
     try:

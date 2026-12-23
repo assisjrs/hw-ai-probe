@@ -61,7 +61,17 @@
    "temperature_c": "num?",
    "clock_mhz": "int?",
    "pcie_generation": "count?",
-   "pcie_lane_count": "count?"
+   "pcie_lane_count": "count?",
+   "commit_available_mb": "int?",
+   "commit_limit_mb": "int?"
+  },
+  "process_row": {
+   "name": "str?",
+   "pid": "count",
+   "commit_used_mb": "int?",
+   "peak_commit_used_mb": "int?",
+   "memory_used_mb": "int?",
+   "peak_memory_used_mb": "int?"
   },
   "run": {
    "run": "str",
@@ -317,6 +327,15 @@
   "get usage": [
    "usage_row"
   ],
+  "get processes": [
+   "process_row"
+  ],
+  "python: usage.system_memory()": {
+   "memory_mb": "int?",
+   "memory_available_mb": "int?",
+   "commit_limit_mb": "int?",
+   "commit_available_mb": "int?"
+  },
   "run benchmark memory": {
    "benchmark": "str",
    "device": "str",

@@ -135,6 +135,8 @@ def test_a_block_that_does_not_fit_in_the_free_memory_is_refused_before_allocati
     assert e.value.hint == 'use a smaller block: --size-mb 1500 or less'
     monkeypatch.undo()
     assert benchmarks.memory(size_mb=2, target_time_s=0.01, available_mb=lambda: 4000)['checked'] is True
+    for size in (None, 2):                                                    # nothing left is not unknown
+        with pytest.raises(Error): benchmarks.memory(size_mb=size, target_time_s=0.01, available_mb=lambda: 0)
     assert benchmarks.memory(size_mb=2, target_time_s=0.01, available_mb=lambda: None)['checked'] is True    # unknown: it tries
 
 

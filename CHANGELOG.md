@@ -9,8 +9,9 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 ## [0.5.0] - 2026-12-23
 
 This version answers more about each chip than its AI speed: how many jobs fit together, how much memory a card really gives, how
-fast it does image and video work, and whether a program of yours runs on it and answers right. The output contract goes to
-version 3, which adds outputs and one field (`screen_state`) and changes none of the existing ones.
+fast it does image and video work, and whether a program of yours runs on it and answers right. It also tells how much memory the
+system can still give to programs, and which ones hold it. The output contract goes to version 3, which adds outputs and fields and
+changes none of the existing ones.
 
 ### Added
 - **`run benchmark concurrency [device...]`:** how many jobs a chip takes at the same time. It runs 1, 2, 3… copies of one synthetic
@@ -35,13 +36,23 @@ version 3, which adds outputs and one field (`screen_state`) and changes none of
 - **`screen_state` in every benchmark:** whether the screen was `on` or `off` while it measured, `changed` between the start and the end, or `none`
   (no screen connected). `null` when the system does not say, and always on macOS. With the screen off, the command warns on stderr:
   a Windows laptop in modern standby may measure lower (ADR-0031).
-- **Contract version 3:** the outputs of the five benchmarks above, `screen_state` and the unit `_fps`. No existing field changed.
+- **`commit_available_mb` and `commit_limit_mb` in the memory row of `get usage`:** how much memory the system can still promise to programs,
+  and the most it can. On Windows a new program fails when it ends, even with gigabytes of RAM free. `null` where the system has no
+  such limit: macOS, and Linux unless `vm.overcommit_memory` is 2. In Python, `usage.system_memory()` and
+  `usage.free_for_programs_mb()` (the smaller of the free RAM and the free commit) (ADR-0033).
+- **`get processes [pid...]`:** the programs that hold the most memory now (10, or `--limit N`), with the commit, the RAM and the peak of each.
+  On Windows it reads all of them without administrator. On Linux the commit is `null` and the order is by RAM. Not on macOS. In
+  Python: `processes.read()`.
+- **Contract version 3:** the outputs of the five benchmarks and of `get processes`, `usage.system_memory()`, `screen_state`, the two commit
+  fields and the unit `_fps`. No existing field changed.
 
 ### Changed
 - **The OpenVINO int4 test no longer counts weights the runtime unpacked in RAM (ADR-0025):** on a CPU where the compiled model
   showed the weights in int4 but took about 8× their size in RAM (a Xeon with AMX), the test came out `checked` with a bandwidth
   counted at half a byte per weight, below what is really read. When the compiled model takes more than twice the int4 weights in
   RAM, the test now comes out not counted, with a note giving both sizes. GPUs and NPUs are unchanged.
+- **The memory, AI (except with CUDA) and concurrency benchmarks respect the free commit:** they chose their size by the free RAM alone, so on a Windows with
+  little commit left they could fail, or make another program fail. They now measure less, or say how much is missing.
 - **The usage of an NVIDIA GPU on Windows now includes CUDA work:** `get usage` could show a card near 0% while a CUDA program kept it
   at 98%, because the Windows counters may not have an engine for CUDA. `utilization_pct` is now the higher of the counters and
   `nvidia-smi`.

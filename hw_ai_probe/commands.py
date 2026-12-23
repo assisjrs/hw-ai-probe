@@ -490,11 +490,20 @@ def _log(options, must_exist=True):
     return _path(v)
 
 
+PROCESSES_SHOWN = 10
+PROCESS_FIELDS = {
+    'name': 'the name of the executable, without its folder or arguments (Linux: up to 15 characters); null when the system gives none',
+    'pid': 'the process id', 'commit_used_mb': 'what the system promised to it, used or not: what counts against commit_available_mb of get usage, and '
+    'what closing it gives back; null on Linux, where the kernel does not say it',
+    'peak_commit_used_mb': 'the most commit it has had since it started; null on Linux', 'memory_used_mb': 'the RAM it is using, with the pages it '
+    'shares with others (adding up processes counts them more than once)', 'peak_memory_used_mb': 'the most RAM it has used since it started'}
+
+
 def register_usage(con, collect=None):
     """the usage now (RAM, each GPU and NPU) — hw_ai_probe.usage"""
     @con.command('get', 'usage', 'what is in use now: system memory, the CPU, and each GPU and NPU (busiest engine %, memory in use, '
                  'temperature, clock)',
-                 columns=('device', 'name', 'utilization_pct', 'memory_used_mb', 'shared_memory_used_mb', 'memory_mb', 'temperature_c', 'clock_mhz'),
+                 columns=('device', 'name', 'utilization_pct', 'memory_used_mb', 'shared_memory_used_mb', 'memory_mb', 'commit_available_mb', 'temperature_c', 'clock_mhz'),
                  fields={'device': 'memory, cpu.0, or the generic id (gpu.0, npu.0…)', 'name': 'commercial name (system memory for the memory row)',
                          'utilization_pct': 'memory: % in use; cpu: % utility on Windows, busy share of /proc/stat on Linux; gpu/npu: the busiest engine',
                          'memory_used_mb': 'memory in use (dedicated, for a GPU)', 'shared_memory_used_mb': 'system memory the GPU/NPU is using',
@@ -506,6 +515,10 @@ def register_usage(con, collect=None):
                          'pcie_generation': 'PCIe generation of the link now (drops when idle to save power; if it stays low '
                                             'under load, the card sits in a slower slot or riser)',
                          'pcie_lane_count': 'PCIe lanes of the link now',
+                         'commit_available_mb': 'memory: how much the system can still promise to programs; below the free RAM, it is what stops a new '
+                                                'program (it fails with RAM to spare). Windows may raise it by growing the page file. null in the other rows, on macOS and on '
+                                                'Linux unless vm.overcommit_memory is 2 (elsewhere the system has no such limit)',
+                         'commit_limit_mb': 'memory: the most the system can promise to all the programs together (Windows: RAM + page file); null as above',
                          'clock_mhz': 'clock now in MHz (cpu: frequency × % performance on Windows, cpufreq average on Linux; gpu: its plugin, or on Linux the clock the kernel shows in sysfs, 0 while the GPU sleeps); '
                                       'null when unknown'}, options=())
     def _usage(names, options, rest):
@@ -518,6 +531,18 @@ def register_usage(con, collect=None):
             if unknown: raise Error(f'unknown device: {unknown[0]}', f'list the ids with: {con.name} get devices')
             for n in unread: _warn({'source': 'usage', 'problem': f'no usage reading for {n}', 'hint': 'its usage source failed or is not supported here'})
         return [x for x in rows if not names or x['device'] in names]
+
+    @con.command('get', 'processes', f'the programs that hold the most memory now, the biggest first ({PROCESSES_SHOWN} of them, or --limit <number>); with '
+                 'pids, only those', aliases=('process',), fields=PROCESS_FIELDS, options=('limit',))
+    def _processes(names, options, rest):
+        from hw_ai_probe import processes
+        limit = _whole(options, 'limit', 'how many to show, e.g. --limit 20')
+        if names and limit: raise Error('--limit does not go with pids', 'give the pids, or --limit <number>')
+        rows = processes.read()
+        if not rows: raise Error('no process could be read', 'the memory of each process is read on Windows and on Linux (from /proc), not on macOS')
+        unknown = [n for n in names if n not in {str(r['pid']) for r in rows}]
+        if unknown: raise Error(f'no process with the pid {unknown[0]}', f'list them with: {con.name} get processes --limit 50')
+        return [r for r in rows if str(r['pid']) in names] if names else rows[:limit or PROCESSES_SHOWN]
 
 
 CONFIG_FIELDS = {'file': 'the configuration file', 'backend_python': 'backend → the Python that has its module',
