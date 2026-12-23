@@ -7,7 +7,8 @@ DXGI by LUID (the name and the dedicated memory); an adapter's usage is that of 
 the NPU is the adapter with a 'neural' engine. The ids follow the inventory rule (within the type, most dedicated memory first; the
 integrated one counts as zero). The counters come through the PDH API with English names (PdhAddEnglishCounter: they work in any Windows
 language; Get-Counter failed on a Portuguese Windows); the CPU (usage, clock = frequency x % performance, temperature = the hottest
-ACPI thermal zone, when there is one); the GPUs' temperature and clock come from the plugins (matched by name). Linux: the CPU from
+ACPI thermal zone, when there is one); the GPUs' temperature and clock come from the plugins (matched by name), and so does the
+usage when it is higher: the counters may have no engine for CUDA. Linux: the CPU from
 /proc/stat, cpufreq and hwmon; each GPU/NPU of the inventory with the usage from the plugins. macOS: only the RAM (sysctl and vm_stat) and
 what the plugins read. Per-process usage of a CUDA GPU: gpu_usage.read_now()."""
 import ctypes, functools, os, platform, re, time
@@ -288,13 +289,16 @@ def _with_link(rows, dxgi_adapters, links):
     return rows
 
 
-def _with_temperature(rows, readings):
-    """the temperature and clock of each GPU from the plugin that reads the card (matched by name; each reading serves one card
-    only: two identical cards each get their own, in order)"""
+def _with_card_tool(rows, readings):
+    """the temperature, the clock and the usage of each GPU from the plugin that reads the card. The usage is the higher of the plugin's
+    and the counters': an NVIDIA card may show no CUDA engine in the counters, only the copies, and nvidia-smi says the load. Matched
+    by name; each reading serves one card only: two identical cards each get their own, in order"""
     unused = list(readings)
     for x in rows:
         l = next((l for l in unused if l.get('name') and common.names_match(l['name'], x.get('name'))), None)
-        if l: unused.remove(l); x.update(temperature_c=l.get('temperature_c'), clock_mhz=l.get('clock_mhz'))
+        if not l: continue
+        unused.remove(l); known = [v for v in (x['utilization_pct'], l.get('utilization_pct')) if v is not None]
+        x.update(temperature_c=l.get('temperature_c'), clock_mhz=l.get('clock_mhz'), utilization_pct=max(known, default=None))
     return rows
 
 
@@ -373,4 +377,4 @@ def read(dxgi=None, system=None, dxcore=None, inventory=None, readings=None, cou
     try: links = (pcie or _win.pcie_links)() or {}
     except Exception: links = {}                                # noqa: BLE001 — without the link, the other numbers still hold
     rows = _with_link(devices(adapters(samples), dxgi_adapters, core), dxgi_adapters, links)
-    return out + [_cpu_row(windows_cpu(samples))] + _with_temperature(rows, device_readings)
+    return out + [_cpu_row(windows_cpu(samples))] + _with_card_tool(rows, device_readings)

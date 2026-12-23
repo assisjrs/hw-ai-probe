@@ -33,6 +33,9 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
   showed the weights in int4 but took about 8× their size in RAM (a Xeon with AMX), the test came out `checked` with a bandwidth
   counted at half a byte per weight, below what is really read. When the compiled model takes more than twice the int4 weights in
   RAM, the test now comes out not counted, with a note giving both sizes. GPUs and NPUs are unchanged.
+- **The usage of an NVIDIA GPU on Windows now includes CUDA work:** `get usage` could show a card near 0% while a CUDA program kept it
+  at 98%, because the Windows counters may not have an engine for CUDA. `utilization_pct` is now the higher of the counters and
+  `nvidia-smi`.
 
 ## [0.4.0] - 2026-12-15
 

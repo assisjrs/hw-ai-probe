@@ -210,6 +210,7 @@ A ferramenta também evidencia o peso do runtime no mesmo chip: uma RTX medida p
 - **Por que uma GPU de 8 GB não traz `llm_14b_int4_tok_s`?** Pesos int4 de 14B (~7,7 GB) mais 1 GB de folga mínima ultrapassam 8 GB — o modelo não caberia inteiro na VRAM com espaço para contexto. A faixa dessa placa termina no maior que cabe: 1,5B, 3B e 7B. Cada chip traz só os campos da sua faixa; um tamanho ausente está fora dela.
 - **Por que apareceu `warning:` antes da tabela?** Em ambientes restritos (como sandboxes), o WMI ou os contadores PDH podem ser bloqueados pelo sistema; o comando avisa em `stderr` para que você saiba que o retrato está parcial, sem corromper o JSON.
 - **Posso comparar medidas feitas na bateria?** Evite: observe `power_source` na saída e ligue o notebook na tomada para comparações justas. Compare também `power_profile` (no Windows, "Equilibrado" × "Alto desempenho" muda o clock; o "modo de energia" do Windows 11, o controle deslizante sobre o plano, ainda não é lido) e as temperaturas de pico de cada chip (no Windows, a da CPU é a zona térmica ACPI mais quente, que pode não ser o próprio chip).
+- **Posso medir com a tela apagada?** No Windows, evite. Quando o notebook entra em espera moderna, os programas continuam rodando, mas a GPU integrada pode aparecer com 0% de uso em plena carga, e trabalhos que dividem uma GPU podem ficar mais lentos. A saída ainda não diz em que estado o PC estava.
 
 ---
 
