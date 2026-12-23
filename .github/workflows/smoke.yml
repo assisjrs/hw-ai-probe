@@ -1,0 +1,45 @@
+# What an index (TestPyPI or PyPI) gives to whoever installs, tested from outside in a new environment on both official systems (ADR-0032).
+# Called by publish.yml after each upload. pip only accepts the wheel built in this same run (--require-hashes): a file that was already in
+# the index with the same version and other content stops the publication. The index may take minutes to show a new version.
+name: smoke
+
+on:
+  workflow_call:
+    inputs:
+      version: {type: string, required: true}
+      index: {type: string, required: true}   # testpypi or pypi
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - name: Install the published version in a new environment and run the smoke test
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          INDEX: ${{ inputs.index }}
+          SIMPLE: ${{ inputs.index == 'testpypi' && 'https://test.pypi.org/simple/' || 'https://pypi.org/simple/' }}
+        run: |
+          mkdir "$RUNNER_TEMP/outside" && cp tests/smoke/smoke.py dist/*.whl "$RUNNER_TEMP/outside" && cd "$RUNNER_TEMP/outside"
+          python -c "import glob, hashlib, sys; print(f'hw-ai-probe=={sys.argv[1]} --hash=sha256:' + hashlib.sha256(open(glob.glob('*.whl')[0], 'rb').read()).hexdigest())" "$VERSION" > wanted.txt
+          cat wanted.txt
+          python -m venv venv
+          if [ -d venv/Scripts ]; then PY=venv/Scripts/python; else PY=venv/bin/python; fi
+          for attempt in $(seq 20); do
+            if "$PY" -m pip install --no-cache-dir --no-deps --only-binary :all: --index-url "$SIMPLE" --require-hashes -r ./wanted.txt
+            then break; fi
+            echo "attempt $attempt: the index does not give this file yet"; sleep 30
+          done
+          "$PY" smoke.py --expect "$VERSION" --published "$INDEX"
