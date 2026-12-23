@@ -85,6 +85,14 @@ def test_it_stops_before_the_copies_take_what_the_system_can_still_promise():
     assert row['copy_memory_mb'] < 200                                         # the memory of a copy is still the RAM it takes
 
 
+@pytest.mark.parametrize('short', [{'available_mb': lambda: 500}, {'commit_mb': lambda: 500}])
+def test_the_first_copy_does_not_start_when_the_memory_asked_for_is_not_there(short):
+    """--memory-mb 3000 with 500 MB free: the first copy filled the memory of the machine before anything was compared"""
+    r, row = measure(device='gpu.1', memory_mb=3000, **short)
+    assert FakeJob.opened == [] and not row['checked'] and '3000 MB' in row['problem'] and '500 MB' in row['problem'] and row['hint']
+    assert measure(device='gpu.0', memory_mb=3000, copies=1, **short)[1]['checked']            # the memory of a card is not the RAM
+
+
 def test_the_options_reach_the_job():
     measure(copies=1, seconds=1.5)
     assert FakeJob.opened == [['run', '0', '1.5', '1']] and FakeJob.added == []      # without --memory-mb: the matrices of the job alone

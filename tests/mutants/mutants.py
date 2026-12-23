@@ -34,7 +34,7 @@ MUTANTS = [
     # the measurements: a wrong result never passes as checked
     Mutant('hw_ai_probe/benchmarks.py', "same = hashlib.sha256(destination).digest() == hashlib.sha256(origin).digest()", "same = True",
            'a memory copy that corrupts the data is checked', (UNIT + 'test_benchmarks.py',)),
-    Mutant('hw_ai_probe/benchmarks.py', "if free and 2 * int(size_mb) > free * FREE_MEMORY_SHARE:", "if False:",
+    Mutant('hw_ai_probe/benchmarks.py', "if free is not None and 2 * int(size_mb) > free * FREE_MEMORY_SHARE:", "if False:",
            'the memory benchmark takes more RAM than is free', (UNIT + 'test_benchmarks.py',)),
     Mutant('hw_ai_probe/ai.py', "m.get(k) if ok.get(CHECK_BY_TEST[k]) else None", "m.get(k)", 'TOPS with a wrong answer enter the score', (UNIT + 'test_ai.py',)),
     Mutant('hw_ai_probe/ai.py', "max(by_domain.get(k, 0), x['score'])", "by_domain.get(k, 0) + x['score']",

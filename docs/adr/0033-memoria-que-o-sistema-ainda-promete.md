@@ -15,7 +15,7 @@ RAM livre, e os benchmarks escolhiam o tamanho por ela.
   `commit_limit_mb` (o limite).
 - No Linux, os dois só têm valor com `vm.overcommit_memory=2`, o único modo em que o kernel recusa passar de `CommitLimit`. Nos
   outros modos, e no macOS, são `null`: mostrar o número sugeriria um limite que não existe.
-- `usage.free_for_programs_mb()` é o menor entre a RAM livre e o commit livre. O benchmark de memória e a medida de IA escolhem o
+- `usage.free_for_programs_mb()` é o menor entre a RAM livre e o commit livre. O benchmark de memória e a medida de IA (OpenVINO, DirectML e Vulkan) escolhem o
   tamanho por ele. Isto complementa o ADR-0014. O `concurrency` conta o que uma cópia toma de cada um dos dois, separadamente: um
   runtime reserva bem mais do que usa.
 - `get processes` mostra quem segura a memória, por commit no Windows e por RAM no Linux, onde o kernel não diz o commit de cada
@@ -35,7 +35,7 @@ RAM livre, e os benchmarks escolhiam o tamanho por ela.
 - O Windows pode aumentar o limite sozinho, ampliando o arquivo de paginação: `commit_available_mb` vale para agora.
 - `NtQuerySystemInformation` não tem garantia de estabilidade da Microsoft; se falhar, `get processes` diz que não leu, e o resto da
   lib não depende dela.
-- O `run benchmark vram` não olha o commit livre.
+- O `run benchmark vram` e a medida de IA com CUDA não olham a RAM nem o commit livres.
 
 ## Evidência
 Notebook com 32 GB de RAM, Windows 11: 16,4 GB de RAM livre e 3,7 GB de commit livre ao mesmo tempo. No mesmo computador, sem

@@ -46,11 +46,11 @@ def _fall(before, now):
 
 
 def _too_much(n, took, free):
-    """why n copies do not start, or None: what one copy took of the RAM and of the commit, n times, is past what is free (ADR-0014, ADR-0033).
+    """why n copies do not start, or None: what one copy takes of the RAM and of the commit, n times, is past what is free (ADR-0014, ADR-0033).
     Each has its own count: a runtime reserves much more than it uses"""
     for what, one, left in zip(('RAM', 'commit (memory the system promises to programs)'), took, free):
         if one and left is not None and n * one + ai.MEMORY_HEADROOM_MB > left:
-            return f'stopped before {n} copies: they need about {n * one} MB of {what} and {left} MB are free'
+            return f'about {n * one} MB of {what} are needed and {left} MB are free'
     return None
 
 
@@ -121,9 +121,11 @@ def _summary(tests, copies, stopped):
 def _measure_chip(ctx, d, plugins, backends, copies, seconds, memory_mb, job, available_mb, commit_mb):
     def run(cmd, backend, target):
         memory, tests, stopped, took, pieces = _Memory(d, backend, target, available_mb), [], None, (None, None), None
+        if memory.shares_ram: took = (memory_mb, memory_mb)                    # before the first copy, only what was asked for is known
         for n in range(1, copies + 1):
-            stopped = _too_much(n, took, (available_mb(), commit_mb()))
-            if stopped: break
+            short = _too_much(n, took, (available_mb(), commit_mb()))
+            if short and n == 1: return {'problem': f'not enough free memory for one copy: {short}', 'hint': 'close programs to free memory, or use a smaller --memory-mb', 'tests': []}
+            if short: stopped = f'stopped before {n} copies: {short}'; break
             row, together, pieces = _level(cmd, n, seconds, memory, available_mb, commit_mb, job, memory_mb, pieces); tests.append(row)
             if n == 1: took = together
             if row['problem']: break                                       # past the limit: more copies add nothing

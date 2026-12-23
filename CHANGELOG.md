@@ -51,7 +51,7 @@ changes none of the existing ones.
   showed the weights in int4 but took about 8× their size in RAM (a Xeon with AMX), the test came out `checked` with a bandwidth
   counted at half a byte per weight, below what is really read. When the compiled model takes more than twice the int4 weights in
   RAM, the test now comes out not counted, with a note giving both sizes. GPUs and NPUs are unchanged.
-- **The memory, AI and concurrency benchmarks respect the free commit:** they chose their size by the free RAM alone, so on a Windows with
+- **The memory, AI (except with CUDA) and concurrency benchmarks respect the free commit:** they chose their size by the free RAM alone, so on a Windows with
   little commit left they could fail, or make another program fail. They now measure less, or say how much is missing.
 - **The usage of an NVIDIA GPU on Windows now includes CUDA work:** `get usage` could show a card near 0% while a CUDA program kept it
   at 98%, because the Windows counters may not have an engine for CUDA. `utilization_pct` is now the higher of the counters and
