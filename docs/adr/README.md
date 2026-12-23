@@ -38,4 +38,4 @@ não é óbvia pela leitura.
 | [0029](0029-video-pelo-ffmpeg.md) | O motor de vídeo de cada chip é medido pelo ffmpeg | Aceito |
 | [0030](0030-programa-de-quem-chama.md) | Um benchmark roda o programa de quem chama e confere a resposta | Aceito |
 | [0031](0031-estado-da-tela-na-medida.md) | O resultado de cada benchmark diz se a tela estava ligada | Aceito |
-| [0032](0032-teste-de-caixa-preta-da-versao-publicada.md) | A versão publicada passa por um teste de caixa preta que acompanha o CHANGELOG | Aceito |
+| [0032](0032-smoke-test-da-versao-instalada.md) | A versão instalada passa por um smoke test, que cresce a cada versão | Aceito |

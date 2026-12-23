@@ -1,25 +1,26 @@
-"""Black-box smoke test of an installed hw-ai-probe: is this version sane, and does what the CHANGELOG promised still hold?
+"""Smoke test of an installed hw-ai-probe: what already worked still works, and what this version added works.
 
 This one file is all it takes (Python >= 3.10, standard library only). It runs the commands and the public Python API of the
-installed package from a temporary folder and never touches the source code or the configuration of the user (ADR-0032).
+installed package from a temporary folder (a black box) and never touches the source code or the configuration of the user (ADR-0032).
 
-    python blackbox.py                           the hw-ai-probe installed in this Python
-    python blackbox.py --python <python>         the one installed in another environment
-    python blackbox.py --expect 0.5.0            and it must be this version (a deployment)
-    python blackbox.py --heavy                   also every benchmark on every chip (minutes; run it with the chips idle)
-    python blackbox.py --baseline <python>       also list what changed since the version installed in that other environment
+    python smoke.py                           the hw-ai-probe installed in this Python
+    python smoke.py --python <python>         the one installed in another environment
+    python smoke.py --expect 0.5.0            and it must be this version (a deployment)
+    python smoke.py --heavy                   also every benchmark on every chip (minutes; run it with the chips idle)
+    python smoke.py --baseline <python>       also list what changed since the version installed in that other environment
 
-Each check belongs to the version whose CHANGELOG promised it (@promise) and runs on that version and on every later one. What
+Each check belongs to the version that brought what it checks (@promise) and runs on that version and on every later one. What
 the machine cannot show (no GPU, no runtime) is SKIP, never FAIL. Exit code: 0 all passed, 1 something failed, 2 it could not start."""
 import argparse, base64, functools, getpass, hashlib, json, os, pathlib, platform, re, socket, subprocess, sys, tempfile, time
 
-PROMISES = []                                                  # (version, what the CHANGELOG says, function), in the order they are written
+PROMISES = []                                                  # (version, what must work, function, heavy), in the order they are written
 NOTHING_TO_SEE = {'0.3.1': 'only the repository and the PyPI page changed, not the package'}   # versions with nothing to check from outside
 COMMAND_TIMEOUT_S, HEAVY_TIMEOUT_S = 180, 1800
 DETAIL_SIZE = 600                                              # characters of a failure shown in the summary
 SMALL_SIZE_MB = 32                                             # the memory and disk benchmarks run only to see that they work
 LOAD_S, BUSY_PCT = 20, 50                                      # a full CUDA load this long must show at least this usage at some reading
 SCREEN_STATES = ('on', 'off', 'changed', 'none', None)
+PACKAGE = 'hw_ai_probe/'                                       # the files of the library inside the package
 CHIP_BENCHMARKS = ('concurrency', 'image', 'video', 'vram')
 
 
@@ -28,7 +29,7 @@ class Skip(Exception):
 
 
 def promise(version, text, heavy=False):
-    """registers a check: what the CHANGELOG of that version promised. The function takes the installed library and raises
+    """registers a check: something that must work from that version on. The function takes the installed library and raises
     AssertionError (broken) or Skip"""
     def register(f): PROMISES.append((version, text, f, heavy)); return f
     return register
@@ -37,6 +38,13 @@ def promise(version, text, heavy=False):
 def number(version):
     """'0.5.0rc1' → (0, 5, 0): a release candidate already owes what its version promises"""
     return tuple(int(n) for n in re.match(r'(\d+)\.(\d+)\.(\d+)', version).groups())
+
+
+def fingerprint(files):
+    """12 hexadecimal digits that are the same wherever the same package is installed: only the files of the package itself count, not what
+    the installer writes. files: [[path, sha256, ...]]"""
+    own = sorted(f'{f[0]} {f[1]}' for f in files if f[0].startswith(PACKAGE))
+    return hashlib.sha256('\n'.join(own).encode()).hexdigest()[:12]
 
 
 def expect(condition, *shown):
@@ -90,6 +98,15 @@ class Library:
     def version(self): return self.api('import hw_ai_probe\nprint(json.dumps(hw_ai_probe.VERSION))')
 
     @functools.cached_property
+    def files(self):
+        """[[path in the package's own record, sha256 it says, sha256 on disk or None]] of every file with a sha256 there"""
+        rows = self.api('import importlib.metadata as m\nprint(json.dumps([[f.as_posix(), f.hash.value, str(f.locate())] for f in m.distribution("hw-ai-probe").files if f.hash]))')
+        def on_disk(path):
+            try: return base64.urlsafe_b64encode(hashlib.sha256(pathlib.Path(path).read_bytes()).digest()).decode().rstrip('=')
+            except OSError: return None
+        return [[name, sha, on_disk(path)] for name, sha, path in rows]
+
+    @functools.cached_property
     def devices(self): return self.data('get', 'devices')
 
 
@@ -98,10 +115,9 @@ class Library:
 @promise('0.1.0', 'the package is whole and needs no other')
 def package(lib):
     d = lib.api('import importlib.metadata as m\nd = m.distribution("hw-ai-probe")\n'
-                'print(json.dumps({"requires": d.requires or [], "version": d.version, "files": [[str(f.locate()), f.hash.value] for f in d.files if f.hash]}))')
+                'print(json.dumps({"requires": d.requires or [], "version": d.version}))')
     expect(d['version'] == lib.version and not d['requires'], d['version'], d['requires'])
-    bad = [f for f, sha in d['files'] if hashlib.sha256(pathlib.Path(f).read_bytes()).digest() != base64.urlsafe_b64decode(sha + '==')]
-    expect(not bad, 'files that are not the ones published', [os.path.basename(f) for f in bad])
+    bad = [name for name, sha, disk in lib.files if sha != disk]; expect(lib.files and not bad, 'files missing or changed after the installation', bad)
 
 
 @promise('0.1.0', 'inventory: devices as type.number, within the contract')
@@ -243,7 +259,7 @@ def files(lib):
 @promise('0.4.0', 'dates in the measurements file carry seconds')
 def dates(lib):
     d = lib.api('from hw_ai_probe import measurements as m\nd = m.load(sys.argv[1])\n'
-                'm.register(d, "task", "cpu.0", {"value": 1.5, "unit": "s", "quality": None, "checked": True, "measured_at": m.now(), "source": "blackbox"})\n'
+                'm.register(d, "task", "cpu.0", {"value": 1.5, "unit": "s", "quality": None, "checked": True, "measured_at": m.now(), "source": "smoke"})\n'
                 'm.write(sys.argv[1], d)\nprint(json.dumps(m.load(sys.argv[1])))', lib.new('measurements.json'))
     lib.obeys(d, 'measurements file'); row = d['tasks']['task']['cpu.0']
     expect(all(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', t) for t in (d['updated_at'], row['measured_at'])) and row['value'] == 1.5, d)
@@ -393,7 +409,7 @@ def main(argv=None):
     p.add_argument('--file', help='write the result here as JSON too')
     o = p.parse_args(argv); start = time.time()
     for stream in (sys.stdout, sys.stderr): stream.reconfigure(encoding='utf-8', errors='replace')     # redirected on Windows, it would be cp1252
-    with tempfile.TemporaryDirectory(prefix='hw-ai-probe-blackbox-', ignore_cleanup_errors=True) as work:
+    with tempfile.TemporaryDirectory(prefix='hw-ai-probe-smoke-', ignore_cleanup_errors=True) as work:
         work = os.path.realpath(work); clean = cleaner(work, os.path.dirname(os.path.abspath(o.python))); lib = Library(o.python, os.path.join(work, 'new'), o.config)
         try: version = lib.version
         except (AssertionError, OSError) as e:
@@ -408,12 +424,17 @@ def main(argv=None):
         if o.baseline:
             old = Library(o.baseline, os.path.join(work, 'old'), o.config); changed = [clean(c) for c in changes(old, lib)]
             print(f'\nChanged since {old.version} (each line should be explained by the CHANGELOG):'); print('\n'.join(f'  {c}' for c in changed) or '  nothing')
+        try: files = lib.files
+        except AssertionError: files = []
+        intact = sum(sha == disk for _, sha, disk in files); own = [[n, disk] for n, _, disk in files if n.startswith(PACKAGE)]
         try: chips = ', '.join(f'{d["id"]} {d["name"]}' for d in lib.devices)
         except AssertionError: chips = 'unknown'
     count = {s: sum(r['status'] == s for r in results) for s in ('PASS', 'FAIL', 'SKIP')}
-    summary = {'version': version, 'system': f'{platform.system()} {platform.release()} {platform.machine()}', 'python': platform.python_version(), 'chips': clean(chips), 'heavy': o.heavy,
+    summary = {'version': version, 'package_files': f'{intact} of {len(files)} match the sha256 of the package',
+               'fingerprint': fingerprint(own) if own else 'none (installed from a source folder)',
+               'system': f'{platform.system()} {platform.release()} {platform.machine()}', 'python': platform.python_version(), 'chips': clean(chips), 'heavy': o.heavy,
                'passed': count['PASS'], 'failed': count['FAIL'], 'skipped': count['SKIP'], 'elapsed_s': round(time.time() - start)}
-    print('\n----- hw-ai-probe black-box summary -----'); print('\n'.join(f'{k}: {v}' for k, v in summary.items()))
+    print('\n----- hw-ai-probe smoke test summary -----'); print('\n'.join(f'{k}: {v}' for k, v in summary.items()))
     for r in results:
         if r['status'] != 'PASS': print(f'{r["status"]} ({r["since"]}) {r["check"]}: {r["detail"][:DETAIL_SIZE]}')
     if o.file: pathlib.Path(o.file).write_text(json.dumps({**summary, 'results': results, 'changed': changed}, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')

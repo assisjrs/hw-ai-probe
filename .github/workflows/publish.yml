@@ -90,13 +90,13 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - name: Install the published version in a new environment and run the black-box smoke test
+      - name: Install the published version in a new environment and run the smoke test
         shell: bash
         env:
           VERSION: ${{ needs.build.outputs.version }}
           INDEX: ${{ github.event.release.prerelease && 'https://test.pypi.org/simple/' || 'https://pypi.org/simple/' }}
         run: |
-          mkdir "$RUNNER_TEMP/outside" && cp tests/blackbox/blackbox.py "$RUNNER_TEMP/outside" && cd "$RUNNER_TEMP/outside"
+          mkdir "$RUNNER_TEMP/outside" && cp tests/smoke/smoke.py "$RUNNER_TEMP/outside" && cd "$RUNNER_TEMP/outside"
           python -m venv venv
           if [ -d venv/Scripts ]; then PY=venv/Scripts/python; else PY=venv/bin/python; fi
           for attempt in $(seq 20); do
@@ -104,4 +104,4 @@ jobs:
             then break; fi
             echo "attempt $attempt: not in the index yet"; sleep 30
           done
-          "$PY" blackbox.py --expect "$VERSION"
+          "$PY" smoke.py --expect "$VERSION"

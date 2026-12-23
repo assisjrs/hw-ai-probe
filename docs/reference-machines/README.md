@@ -28,7 +28,7 @@ not something the library computes.
 
 ## How to validate a machine
 
-Start with the black-box smoke test, which covers the basics of the steps below by itself: `python tests/blackbox/blackbox.py --heavy`
+Start with the smoke test, which covers the basics of the steps below by itself: `python tests/smoke/smoke.py --heavy`
 (`--python <python>` when the library is in another environment, `--config <config.json>` for it to find your AI runtimes).
 
 Run each command and compare the output with the expected behaviour; keep the writes in a scratch folder

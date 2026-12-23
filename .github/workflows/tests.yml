@@ -87,4 +87,4 @@ jobs:
               assert root.joinpath('inventory', 'backends', name).is_file(), name
           print('package ok:', root)
           "
-          cp "$GITHUB_WORKSPACE/tests/blackbox/blackbox.py" . && "$BIN/python" blackbox.py      # the same smoke test that checks each deployment
+          cp "$GITHUB_WORKSPACE/tests/smoke/smoke.py" . && "$BIN/python" smoke.py      # the same smoke test that checks each deployment

@@ -1,9 +1,9 @@
-"""The black-box smoke test follows the CHANGELOG (ADR-0032): a version released without its checks would be deployed with nobody looking
-at what it promised, and a script that imports the library or a third-party module would stop working where only the package is installed."""
+"""The smoke test grows with each version (ADR-0032): a version released without its checks would be deployed with nobody looking at
+whether what it added works, and a script that imports the library or a third-party module would stop working where only the package is installed."""
 import ast, os, re, sys
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
-SCRIPT = os.path.join(ROOT, 'tests', 'blackbox', 'blackbox.py')
+SCRIPT = os.path.join(ROOT, 'tests', 'smoke', 'smoke.py')
 
 
 def _tree():
