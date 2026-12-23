@@ -114,6 +114,12 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   changes go together into the next version (an unreleased version's fingerprint may still be updated).
 - **TDD, always.** Write the test first, run it alone and see it fail for the right reason (it must catch the known defect),
   then write the code and see it pass. Every test you add must actually run — a test that cannot fail is a defect.
+- **Prove that the tests notice.** `python tests/mutants/mutants.py [text]` breaks the code on purpose, in a temporary copy, and
+  expects a test to fail; the text chooses part of the mutants by file or by error. A change to a rule whose silent failure would hurt
+  who uses the library (a result that is checked, a limit of memory, privacy, which chip is which) gets its mutant in that file: the
+  right snippet, the broken one, the error it simulates and the tests that must notice it. Run the mutants of the files you touched
+  before opening the PR. An escaped mutant means a missing test: write the test, never remove the mutant to get a clean run. The
+  suite does not run the mutants; `tests/guards/test_mutants.py` only checks that their snippets still exist.
 - **Tests live in three folders:** `tests/guards/` (guardrails, they run first; what each one protects is in the docstring of
   its file), `tests/unit/` (fake system data; most tests go here) and `tests/integration/` (the real machine; check format and
   self-checks only). A new test goes to the folder of its kind.

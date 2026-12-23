@@ -1,5 +1,5 @@
 """run benchmark concurrency with fake jobs: when it stops, what it adds up and what it says."""
-import platform, sys, time
+import platform, subprocess, sys, time
 
 import pytest
 
@@ -127,6 +127,25 @@ def test_the_memory_of_a_copy_is_at_least_what_its_process_holds():
     assert row['copy_memory_mb'] == 230 and r['tests'][0]['memory_used_mb'] == 230
 
 
+def test_the_latency_is_the_one_of_the_middle_copy():
+    latencies = (30.0, 10.0, 20.0)
+    r, row = measure({3: lambda k, s: {**GOOD, 'latency_ms': latencies[k]} if s else {'ready': True}}, copies=3)
+    assert r['tests'][2]['latency_ms'] == 20.0
+
+
+def test_the_heat_of_the_cpu_is_told_beside_the_one_of_the_chip():
+    r, row = measure(copies=1)
+    assert (row['peak_temperature_c'], row['peak_cpu_temperature_c']) == (61.0, 50.0)
+
+
+def test_the_runtime_asked_for_is_the_one_that_measures():
+    """a card with two runtimes and --backend with the second: measured by the first, the numbers would carry the wrong name"""
+    card = {**INV['devices'][1], 'backends': [{'name': 'fake', 'index': 0}, {'name': 'other', 'index': 0}]}
+    r = concurrency.measure({**INV, 'devices': [card]}, None, copies=1, backends=['other'], plugins={**plugin(), 'other': plugin()['fake']}, job=FakeJob,
+                            available_mb=lambda: 30000, **QUIET)
+    assert [d['backend'] for d in r['devices']] == ['other']
+
+
 def test_a_chip_without_a_runtime_says_what_to_do():
     r = concurrency.measure(INV, None, ['gpu.0'], plugins=plugin(lambda *a: None), job=FakeJob, **QUIET)
     row = r['devices'][0]
@@ -152,6 +171,17 @@ def test_a_job_that_crashes_gives_its_exit_code():
     j = _job('import os; os._exit(7)')
     try: assert 'exit code 7' in j.answer(time.perf_counter() + 30)['problem']
     finally: j.close()
+
+
+def test_a_job_that_does_not_end_is_stopped(monkeypatch):
+    """left alive, it would hold the memory of the chip during the next measure"""
+    j = _job('import time; time.sleep(20)'); wait, kill, stopped = j.process.wait, j.process.kill, []
+    def impatient(timeout=None):                                            # the 10 s it waits for a job to end by itself, already past
+        if timeout is not None: raise subprocess.TimeoutExpired('job', timeout)
+        return wait()
+    monkeypatch.setattr(j.process, 'wait', impatient); monkeypatch.setattr(j.process, 'kill', lambda: (stopped.append(True), kill()))
+    j.close()
+    assert stopped and j.process.poll() is not None
 
 
 OPENS_ANOTHER = """

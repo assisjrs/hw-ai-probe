@@ -5,6 +5,8 @@ When something is not covered there, ask in the issue or the PR instead of guess
 
 **Tests.** From the repository root, `python -m pytest tests -q -p no:cacheprovider` runs everything, in this order: guards, unit
 and integration. All new code starts from a test that fails first (TDD); read the results before opening the PR.
+`python tests/mutants/mutants.py [text]` breaks the code on purpose, in a temporary copy, and tells which mistakes the tests notice;
+run it for the files you changed.
 
 **Branches and pull requests.** One branch per change, created from the updated `main` and named in English by its kind
 (`fix/…`, `feat/…`, `docs/…`). `main` takes no direct commit: a change reaches it only through a PR with CI green.

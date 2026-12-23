@@ -43,6 +43,15 @@ def test_without_nvidia_smi_the_gpu_is_empty(nvidia_smi):
     assert gpu_usage.read_now() == {'processes': [], 'memory_used_mb': 0, 'memory_mb': 0, 'utilization_pct': 0}
 
 
+def test_a_plugin_that_breaks_does_not_take_the_reading_of_the_others(monkeypatch):
+    from hw_ai_probe import gpu_usage
+    def broken(): raise OSError('the driver is gone')
+    row = {'backend': 'good', 'index': 0, 'utilization_pct': 5}
+    plugins = [('broken', types.SimpleNamespace(device_usage=broken)), ('good', types.SimpleNamespace(device_usage=lambda: [row]))]
+    monkeypatch.setattr(gpu_usage.backends, 'discover', lambda: plugins)
+    assert gpu_usage.read_devices() == [row]
+
+
 def test_nvidia_smi_number_or_none_on_wddm():
     from hw_ai_probe.inventory.backends import cuda
     assert cuda._num('12.7') == 12 and cuda._num('[N/A]') is None
