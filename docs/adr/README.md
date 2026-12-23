@@ -37,3 +37,4 @@ não é óbvia pela leitura.
 | [0028](0028-imagem-sem-ia-por-chip.md) | O trabalho de imagem sem IA conta a ida e a volta do quadro | Aceito |
 | [0029](0029-video-pelo-ffmpeg.md) | O motor de vídeo de cada chip é medido pelo ffmpeg | Aceito |
 | [0030](0030-programa-de-quem-chama.md) | Um benchmark roda o programa de quem chama e confere a resposta | Aceito |
+| [0031](0031-estado-da-tela-na-medida.md) | O resultado de cada benchmark diz se a tela estava ligada | Aceito |

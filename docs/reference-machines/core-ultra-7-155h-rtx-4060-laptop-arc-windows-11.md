@@ -163,6 +163,9 @@ OpenVINO 2026.5.1, PyTorch 2.11.0+cu128, ffmpeg 9.1, Python 3.12.
 | none | `gpu.1` Arc | 305 | 305 / 527 | 3.118 / 3.020 |
 | none | `npu.0` | 149 | 149 / 222 | 2.074 / 2.238 |
 
+These rows were measured in modern standby (screen off). With the screen on, two copies on the RTX add up to about 21 TOPS (see the
+open points below).
+
 `run benchmark vram` (RTX only): 6912 MB usable of 8187 (7106 free), `limited_by: spill`; 47.1 GB/s at the last full-speed step and
 6.5 GB/s past it. That rate is the reading of everything kept, a spill detector, not the bandwidth of the card (248 GB/s in `ai`).
 
@@ -238,6 +241,11 @@ Open:
   never below what was asked, but up to about 180 MB above it. On the RTX the second pair of matrices takes 32 MB and the next ones
   64 MB each, and the copy was filled in one step from that first slope. The filling now reads the memory again before each
   doubling; these numbers were not measured again here after that change.
-- Two copies on the RTX added up to 21.3 to 21.5 TOPS in a first run and 18.2 to 18.4 TOPS in a second one, an hour later; one copy
-  alone gave 24.1 to 24.3 in both. Not investigated.
+- In modern standby (screen off, on AC power, programs still running) the machine measures differently. Two copies on the RTX added up to
+  17.7 to 18.4 TOPS in standby (20 readings) and 20.7 to 21.7 with the screen on (24 readings), at the same clock, power and
+  temperature; one copy alone gives about 24 in both. The Windows counters show 0% usage for the Arc in standby while it runs a job
+  that shows 98 to 100% with the screen on. Why Windows does this was not found. One reading of 18.6 with the screen on, while other
+  programs were running, was not repeated.
+- The Windows counters have no CUDA engine for the RTX: under a load that nvidia-smi shows at 98%, every engine of the card is at 0%.
+  `get usage` takes the higher of the two.
 - `raw.dxgi_index` of the Arc is 1 in the inventory, while a fresh process that has not loaded the NVIDIA driver sees it as adapter 0.

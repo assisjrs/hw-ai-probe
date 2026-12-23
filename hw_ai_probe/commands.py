@@ -2,7 +2,7 @@
 (injectable in tests); nothing is written except where the caller says so (--file)."""
 import contextlib, errno, json, os, re, shlex, signal, sys, tempfile, threading
 
-from hw_ai_probe import ai, benchmarks, chips, compare, concurrency, custom, image, sentinel, video, vram
+from hw_ai_probe import ai, benchmarks, chips, compare, concurrency, custom, image, screen, sentinel, video, vram
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import common
 
@@ -101,6 +101,8 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
                      'the system names it); on a laptop it moves the numbers more than the operating system does; null when unknown',
     'power_profile_source': 'where power_profile was read: power_plan (Windows), platform_profile (the firmware profile), '
                             'energy_performance_preference (the CPU preference) or cpufreq_governor',
+    'screen_state': 'the screen at the start and at the end of the measurement: on, off, changed (one at the start, another at the end) or none (no screen is '
+                    'connected, as in a server); null when the system does not say, and always on macOS. With the screen off a laptop may measure lower',
     'reference': 'the fixed chip worth 1000 points (changing it is a new contract version)',
     'tests': 'every test of every runtime of every chip: device, backend, test (the shape: square matmul, LLM-prefill matmul, 3×3 '
              'convolution), precision, throughput_tops, error_pct (relative error against the CPU, in %) and checked; a chip keeps its '
@@ -291,6 +293,13 @@ def register(con, collect):
         if r.get('power_source') == 'battery':
             _warn({'source': 'power', 'problem': 'the machine is on battery: the measurements can be 30-60% lower',
                      'hint': 'plug it in to compare with other runs'})
+        return _measured(r, target)
+
+    def _measured(r, target):
+        """what every benchmark does with its result: the warning of the screen (ADR-0031) and the file"""
+        if r.get('screen_state') in screen.WARNED:
+            _warn({'source': 'screen', 'problem': 'the screen was off during all or part of the measurement: it may not compare with one made with the screen on',
+                     'hint': 'keep the screen on and measure again'})
         if target: _write_json(target, r)
         return r
 
@@ -309,8 +318,7 @@ def register(con, collect):
                 raise Error(f'--file and --{name} are the same file: the result would overwrite it', 'choose another file for --file')
         inv = collect(); device = find(names, inv)[0]['id'] if names else None
         with _ending_on_signals(): r = custom.measure(inv, command, device=device, **call)
-        if target: _write_json(target, r)
-        return r
+        return _measured(r, target)
 
     @con.command('get', 'capability', 'the declared AI capability of each chip: int8 and fp16 TOPS, memory bandwidth, memory for AI '
                  '(fast: nothing runs on the chips)', aliases=('capabilities',),
@@ -351,8 +359,7 @@ def register(con, collect):
         if names[0] == 'memory': r = benchmarks.memory(**({'size_mb': size_mb} if size_mb else {}))
         else:
             r = benchmarks.disk(_folder(options), **({'size_mb': size_mb} if size_mb else {}))
-        if target: _write_json(target, r)
-        return r
+        return _measured(r, target)
 
 
 def _warn(w):

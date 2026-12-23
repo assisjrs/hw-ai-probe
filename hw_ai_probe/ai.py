@@ -10,7 +10,7 @@ No state: nothing is written here."""
 import contextlib, math, numbers, threading, time
 
 from hw_ai_probe.inventory import backends as _backends
-from hw_ai_probe import power
+from hw_ai_probe import power, screen
 
 # the score reference (the chip worth 1000 points); changing these numbers changes every score: it is a new contract version
 REFERENCE = {'compute_tops': 10.0, 'memory_bandwidth_gb_s': 100.0, 'memory_mb': 8192, 'score': 1000}   # ADR-0008
@@ -366,7 +366,7 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
     measure_hints: {backend: what to install, a text or a function of the device} for a chip none of whose runtimes could measure
     (None = plugin_measure_hints()); temperatures_fn: the sensors read while each chip is measured
     ([{'device', 'temperature_c'}]; None = usage.temperatures with this inventory)"""
-    t0 = time.perf_counter()
+    lit, t0 = screen.state(), time.perf_counter()
     meters = meters if meters is not None else plugin_meters()
     hints = measure_hints if measure_hints is not None else plugin_measure_hints()
     decl = {x['device']: x for x in (declared_from or (lambda i: declared(i, ctx=ctx)))(inv)}
@@ -408,4 +408,5 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
     profile = (power_profile_fn or _power_profile)()                  # the plan the clocks followed (ADR-0018)
     return {'benchmark': 'ai', 'reference': dict(REFERENCE), 'devices': rows, 'tests': tests, 'machine': machine_score(rows, memory_domains(inv)),
             'elapsed_s': round(time.perf_counter() - t0, 1), 'power_source': (power_source_fn or power.source)(),
-            'power_profile': profile[0] if profile else None, 'power_profile_source': profile[1] if profile else None, 'checked': bool(measures) and all(x['checked'] for x in measures)}
+            'power_profile': profile[0] if profile else None, 'power_profile_source': profile[1] if profile else None,
+            'screen_state': screen.over(lit, screen.state()), 'checked': bool(measures) and all(x['checked'] for x in measures)}

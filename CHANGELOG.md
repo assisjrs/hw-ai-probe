@@ -32,13 +32,19 @@ version 3, which only adds outputs.
   the work without the loading (`HW_AI_PROBE_WORK_TIME_FILE`, `reported_work_s`). In Python: `custom.measure`
   (ADR-0030).
 - **`usage.sample(inventory)`:** the reading of `usage.read()` with an inventory already collected, without waking up a card that is asleep.
-- **Contract version 3:** the outputs of the five benchmarks above, and the unit `_fps`. No existing field changed.
+- **`screen_state` in every benchmark:** whether the screen was `on` or `off` while it measured, `changed` between the start and the end, or `none`
+  (no screen connected). `null` when the system does not say, and always on macOS. With the screen off, the command warns on stderr:
+  a Windows laptop in modern standby may measure lower (ADR-0031).
+- **Contract version 3:** the outputs of the five benchmarks above, `screen_state` and the unit `_fps`. No existing field changed.
 
 ### Changed
 - **The OpenVINO int4 test no longer counts weights the runtime unpacked in RAM (ADR-0025):** on a CPU where the compiled model
   showed the weights in int4 but took about 8× their size in RAM (a Xeon with AMX), the test came out `checked` with a bandwidth
   counted at half a byte per weight, below what is really read. When the compiled model takes more than twice the int4 weights in
   RAM, the test now comes out not counted, with a note giving both sizes. GPUs and NPUs are unchanged.
+- **The usage of an NVIDIA GPU on Windows now includes CUDA work:** `get usage` could show a card near 0% while a CUDA program kept it
+  at 98%, because the Windows counters may not have an engine for CUDA. `utilization_pct` is now the higher of the counters and
+  `nvidia-smi`.
 
 ## [0.4.0] - 2026-12-15
 

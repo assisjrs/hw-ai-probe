@@ -9,7 +9,7 @@ from hw_ai_probe import benchmarks, contract, inventory, sentinel, usage
 
 # the fingerprint of each contract version: changed a field without bumping the version (and migrating the stored files)? it breaks here
 FINGERPRINTS = {1: '9c65a682b967394b', 2: '6eba5a7b27d072f9',   # 2: temperatures and power profile (ADR-0018), the LLM size band (ADR-0021)
-                3: 'a984cd5a403247f8'}   # 3: the concurrency, vram, image and video benchmarks (ADR-0026 to ADR-0029), the benchmark of a given program (ADR-0030)
+                3: 'd881e40e54665b52'}   # 3: the concurrency, vram, image and video benchmarks (ADR-0026 to ADR-0029), the benchmark of a given program (ADR-0030), the screen (ADR-0031)
 
 CHIP_BENCHMARKS = tuple(f'run benchmark {b}' for b in ('concurrency', 'image', 'video', 'vram'))
 
