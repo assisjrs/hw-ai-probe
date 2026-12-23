@@ -272,6 +272,14 @@ python -m pytest tests -q                 # suíte completa: guardas, unidade, i
 python -m pytest tests/guards -q          # só as guardas
 ```
 
+**A versão instalada está sã nesta máquina?** Baixe o [smoke.py](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/tests/smoke/smoke.py) e rode com o Python em que a lib está instalada, sem clonar o repositório. Ele leva cerca de um minuto e termina com um resumo sem dados pessoais, pronto para colar numa issue. A `fingerprint` do resumo é igual em todo computador com o mesmo pacote, e `published` diz se os arquivos são os publicados no PyPI com aquela versão (`--offline` não usa a rede):
+
+```bash
+python smoke.py                        # o que já funcionava continua, e o que entrou funciona
+python smoke.py --python <python>      # a lib instalada em outro ambiente
+python smoke.py --heavy                # também os benchmarks de cada chip (minutos)
+```
+
 Como contribuir e as regras do projeto: [CONTRIBUTING.md](https://github.com/assisjrs/hw-ai-probe/blob/main/CONTRIBUTING.md) · [AGENTS.md](https://github.com/assisjrs/hw-ai-probe/blob/main/AGENTS.md) · [Decisões de arquitetura (ADRs)](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/README.md) · [CHANGELOG.md](https://github.com/assisjrs/hw-ai-probe/blob/main/CHANGELOG.md) · [SECURITY.md](https://github.com/assisjrs/hw-ai-probe/blob/main/SECURITY.md)
 
 **Licença:** MIT ([LICENSE](https://github.com/assisjrs/hw-ai-probe/blob/main/LICENSE)). Tudo o que a biblioteca chama de terceiros e suas respectivas licenças estão em [THIRD_PARTY_NOTICES.md](https://github.com/assisjrs/hw-ai-probe/blob/main/THIRD_PARTY_NOTICES.md).
