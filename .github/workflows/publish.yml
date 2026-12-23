@@ -1,6 +1,6 @@
 # Publishes hw-ai-probe when a GitHub Release is published, only after the suite passes. The package version comes from the
 # release tag (vX.Y.Z; vX.Y.ZrcN for a rehearsal): the build writes that number into VERSION before building, with no edit by hand.
-# A release marked as a pre-release goes to TestPyPI; a normal release goes to PyPI.
+# Every release goes to TestPyPI and is tested from there; one not marked as a pre-release then goes to PyPI, with the same files.
 # OFF while the repository variable PUBLISH_PYPI is not "true" (Settings > Secrets and variables > Actions > Variables).
 # Before turning it on: on PyPI and on TestPyPI, register this repository as a "trusted publisher" (workflow publish.yml,
 # environments pypi and testpypi). No credential is stored: GitHub proves the identity of the repository (id-token).
@@ -45,9 +45,10 @@ jobs:
           name: dist
           path: dist/
 
+  # Every version, a rehearsal or not, goes through TestPyPI first. skip-existing: "Re-run failed jobs" finds the files already there; the
+  # smoke test only passes if they are the ones of this run, and running everything again builds other files, which it refuses.
   testpypi:
     needs: build
-    if: github.event.release.prerelease
     runs-on: ubuntu-latest
     environment: testpypi
     permissions:
@@ -60,9 +61,17 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+
+  smoke_testpypi:
+    needs: [build, testpypi]
+    uses: ./.github/workflows/smoke.yml
+    with:
+      version: ${{ needs.build.outputs.version }}
+      index: testpypi
 
   pypi:
-    needs: build
+    needs: [build, smoke_testpypi]
     if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     environment: pypi
@@ -75,33 +84,9 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
 
-  # What was published, installed from the index in a new environment and tested from outside (ADR-0032). The index may take minutes to
-  # show a new version. --no-deps and one index only: the package needs no other, and a mix of indexes could bring a stranger's.
-  smoke:
-    needs: [build, testpypi, pypi]
-    if: ${{ !cancelled() && (needs.testpypi.result == 'success' || needs.pypi.result == 'success') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - name: Install the published version in a new environment and run the smoke test
-        shell: bash
-        env:
-          VERSION: ${{ needs.build.outputs.version }}
-          INDEX: ${{ github.event.release.prerelease && 'https://test.pypi.org/simple/' || 'https://pypi.org/simple/' }}
-        run: |
-          mkdir "$RUNNER_TEMP/outside" && cp tests/smoke/smoke.py "$RUNNER_TEMP/outside" && cd "$RUNNER_TEMP/outside"
-          python -m venv venv
-          if [ -d venv/Scripts ]; then PY=venv/Scripts/python; else PY=venv/bin/python; fi
-          for attempt in $(seq 20); do
-            if "$PY" -m pip install --no-cache-dir --no-deps --index-url "$INDEX" "hw-ai-probe==$VERSION"
-            then break; fi
-            echo "attempt $attempt: not in the index yet"; sleep 30
-          done
-          "$PY" smoke.py --expect "$VERSION"
+  smoke_pypi:
+    needs: [build, pypi]
+    uses: ./.github/workflows/smoke.yml
+    with:
+      version: ${{ needs.build.outputs.version }}
+      index: pypi

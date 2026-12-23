@@ -272,7 +272,7 @@ python -m pytest tests -q                 # suíte completa: guardas, unidade, i
 python -m pytest tests/guards -q          # só as guardas
 ```
 
-**A versão instalada está sã nesta máquina?** Baixe o [smoke.py](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/tests/smoke/smoke.py) e rode com o Python em que a lib está instalada, sem clonar o repositório. Ele leva cerca de um minuto e termina com um resumo sem dados pessoais, pronto para colar numa issue. A `fingerprint` do resumo é igual em todo computador com o mesmo pacote:
+**A versão instalada está sã nesta máquina?** Baixe o [smoke.py](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/tests/smoke/smoke.py) e rode com o Python em que a lib está instalada, sem clonar o repositório. Ele leva cerca de um minuto e termina com um resumo sem dados pessoais, pronto para colar numa issue. A `fingerprint` do resumo é igual em todo computador com o mesmo pacote, e `published` diz se os arquivos são os publicados no PyPI com aquela versão (`--offline` não usa a rede):
 
 ```bash
 python smoke.py                        # o que já funcionava continua, e o que entrou funciona

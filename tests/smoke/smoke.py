@@ -7,15 +7,19 @@ installed package from a temporary folder (a black box) and never touches the so
     python smoke.py --python <python>         the one installed in another environment
     python smoke.py --expect 0.5.0            and it must be this version (a deployment)
     python smoke.py --heavy                   also every benchmark on every chip (minutes; run it with the chips idle)
+    python smoke.py --published testpypi         and its files must be the ones published there (pypi or testpypi)
+    python smoke.py --offline                    does not ask PyPI whether the files are the published ones
     python smoke.py --baseline <python>       also list what changed since the version installed in that other environment
 
 Each check belongs to the version that brought what it checks (@promise) and runs on that version and on every later one. What
 the machine cannot show (no GPU, no runtime) is SKIP, never FAIL. Exit code: 0 all passed, 1 something failed, 2 it could not start."""
-import argparse, base64, functools, getpass, hashlib, json, os, pathlib, platform, re, socket, subprocess, sys, tempfile, time
+import argparse, base64, csv, functools, getpass, hashlib, io, json, os, pathlib, platform, re, socket, subprocess, sys, tempfile, time, zipfile
+import urllib.error, urllib.request
 
 PROMISES = []                                                  # (version, what must work, function, heavy), in the order they are written
 NOTHING_TO_SEE = {'0.3.1': 'only the repository and the PyPI page changed, not the package'}   # versions with nothing to check from outside
-COMMAND_TIMEOUT_S, HEAVY_TIMEOUT_S = 180, 1800
+COMMAND_TIMEOUT_S, HEAVY_TIMEOUT_S, NETWORK_TIMEOUT_S = 180, 1800, 20
+INDEXES = {'pypi': ('PyPI', 'https://pypi.org'), 'testpypi': ('TestPyPI', 'https://test.pypi.org')}
 DETAIL_SIZE = 600                                              # characters of a failure shown in the summary
 SMALL_SIZE_MB = 32                                             # the memory and disk benchmarks run only to see that they work
 LOAD_S, BUSY_PCT = 20, 50                                      # a full CUDA load this long must show at least this usage at some reading
@@ -45,6 +49,33 @@ def fingerprint(files):
     the installer writes. files: [[path, sha256, ...]]"""
     own = sorted(f'{f[0]} {f[1]}' for f in files if f[0].startswith(PACKAGE))
     return hashlib.sha256('\n'.join(own).encode()).hexdigest()[:12]
+
+
+def fetch(url):
+    with urllib.request.urlopen(url, timeout=NETWORK_TIMEOUT_S) as r: return r.read()
+
+
+def published_files(host, version):
+    """{path: sha256} of the files of the library inside the wheel that this index has for the version"""
+    urls = json.loads(fetch(f'{host}/pypi/hw-ai-probe/{version}/json'))['urls']; wheel = next(u for u in urls if u['packagetype'] == 'bdist_wheel')
+    data = fetch(wheel['url'])
+    if hashlib.sha256(data).hexdigest() != wheel['digests']['sha256']: raise ValueError('the wheel arrived broken')
+    with zipfile.ZipFile(io.BytesIO(data)) as z: record = z.read(next(n for n in z.namelist() if n.endswith('.dist-info/RECORD'))).decode()
+    return {row[0]: row[1].removeprefix('sha256=') for row in csv.reader(io.StringIO(record)) if row and row[0].startswith(PACKAGE)}
+
+
+def against_index(files, version, indexes=tuple(INDEXES)):
+    """('same' | 'different' | 'not checked', explanation): are the installed files the ones published with this version number? A package built
+    from the repository can have the same number and agree with its own record. files: [[path, sha256]]; the first index that has it counts"""
+    reasons = []
+    for name, host in (INDEXES[i] for i in indexes):
+        try: theirs = published_files(host, version)
+        except urllib.error.HTTPError as e: reasons.append(f'{name} does not have {version}' if e.code == 404 else f'{name} answered {e.code}'); continue
+        except Exception as e: reasons.append(f'{name}: {type(e).__name__}: {e}'); continue       # no network, a proxy page, a broken download
+        ours = dict(files); wrong = sorted(n for n in ours.keys() | theirs.keys() if ours.get(n) != theirs.get(n))
+        if not wrong: return 'same', f'the same files as {name}'
+        return 'different', f'{len(wrong)} files differ from {name}: {", ".join(wrong[:5])}{"…" if len(wrong) > 5 else ""}'
+    return 'not checked', '; '.join(reasons)
 
 
 def expect(condition, *shown):
@@ -405,6 +436,8 @@ def main(argv=None):
     p.add_argument('--expect', help='the version that must be installed; its promises are the ones checked')
     p.add_argument('--heavy', action='store_true', help='also every benchmark on every chip')
     p.add_argument('--config', help='a hw-ai-probe config.json to copy, so that the heavy benchmarks find your runtimes (never changed)')
+    p.add_argument('--published', choices=INDEXES, help='the installed files must be the ones of this index')
+    p.add_argument('--offline', action='store_true', help='does not use the network: whether the files are the published ones stays unchecked')
     p.add_argument('--baseline', help='the Python of another version, to list what changed since it')
     p.add_argument('--file', help='write the result here as JSON too')
     o = p.parse_args(argv); start = time.time()
@@ -420,18 +453,22 @@ def main(argv=None):
         if o.expect: add(o.expect, 'this is the version installed', 'PASS' if version == o.expect else 'FAIL', '' if version == o.expect else f'found {version}')
         for since, text, function, heavy in PROMISES:
             if number(since) <= owed and (o.heavy or not heavy): add(since, text, *judge(function, lib))
+        try: files = lib.files
+        except AssertionError: files = []
+        intact = sum(sha == disk for _, sha, disk in files); own = [[n, disk] for n, _, disk in files if n.startswith(PACKAGE)]
+        if not own: state, text = 'not checked', 'installed from a source folder'
+        elif o.offline and not o.published: state, text = 'not checked', '--offline'
+        else: state, text = against_index(own, version, (o.published,) if o.published else tuple(INDEXES))
+        if o.published: add(version, f'the installed files are the ones of {INDEXES[o.published][0]}', 'PASS' if state == 'same' else 'FAIL', '' if state == 'same' else f'{state}: {text}')
         changed = None
         if o.baseline:
             old = Library(o.baseline, os.path.join(work, 'old'), o.config); changed = [clean(c) for c in changes(old, lib)]
             print(f'\nChanged since {old.version} (each line should be explained by the CHANGELOG):'); print('\n'.join(f'  {c}' for c in changed) or '  nothing')
-        try: files = lib.files
-        except AssertionError: files = []
-        intact = sum(sha == disk for _, sha, disk in files); own = [[n, disk] for n, _, disk in files if n.startswith(PACKAGE)]
         try: chips = ', '.join(f'{d["id"]} {d["name"]}' for d in lib.devices)
         except AssertionError: chips = 'unknown'
     count = {s: sum(r['status'] == s for r in results) for s in ('PASS', 'FAIL', 'SKIP')}
     summary = {'version': version, 'package_files': f'{intact} of {len(files)} match the sha256 of the package',
-               'fingerprint': fingerprint(own) if own else 'none (installed from a source folder)',
+               'fingerprint': fingerprint(own) if own else 'none (installed from a source folder)', 'published': f'{state} ({text})',
                'system': f'{platform.system()} {platform.release()} {platform.machine()}', 'python': platform.python_version(), 'chips': clean(chips), 'heavy': o.heavy,
                'passed': count['PASS'], 'failed': count['FAIL'], 'skipped': count['SKIP'], 'elapsed_s': round(time.time() - start)}
     print('\n----- hw-ai-probe smoke test summary -----'); print('\n'.join(f'{k}: {v}' for k, v in summary.items()))

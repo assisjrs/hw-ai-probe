@@ -1,6 +1,6 @@
 """The parts of the black-smoke smoke test that a run on one machine does not show: what counts as failed, what is hidden from the summary, what
 is a difference between two versions (ADR-0032)"""
-import importlib.util, os, re
+import hashlib, importlib.util, io, json, os, re, zipfile
 
 import pytest
 
@@ -55,3 +55,37 @@ def test_the_fingerprint_depends_only_on_the_published_files(smoke):
     windows = [['../../Scripts/hw.exe', 'w1'], ['hw_ai_probe/b.json', 'y'], ['hw_ai_probe/a.py', 'x'], ['hw_ai_probe-0.5.0.dist-info/INSTALLER', 'uv']]
     assert smoke.fingerprint(linux) == smoke.fingerprint(windows) and re.fullmatch('[0-9a-f]{12}', smoke.fingerprint(linux))
     assert smoke.fingerprint(linux) != smoke.fingerprint([['hw_ai_probe/a.py', 'z'], *linux[1:]]) != smoke.fingerprint([['hw_ai_probe/c.py', 'x'], *linux[1:]])
+
+
+def _index(smoke, monkeypatch, wheel, sha=None):
+    """an index that has one version, 9.9.9, whose wheel is these bytes; any other address answers as PyPI does for what it does not have"""
+    def fetch(url):
+        if url == 'https://pypi.org/pypi/hw-ai-probe/9.9.9/json':
+            return json.dumps({'urls': [{'packagetype': 'sdist'}, {'packagetype': 'bdist_wheel', 'url': 'https://files/w.whl', 'digests': {'sha256': sha or hashlib.sha256(wheel).hexdigest()}}]}).encode()
+        if url == 'https://files/w.whl': return wheel
+        raise smoke.urllib.error.HTTPError(url, 404, 'Not Found', None, None)
+    monkeypatch.setattr(smoke, 'fetch', fetch)
+
+
+@pytest.fixture
+def wheel():
+    f = io.BytesIO()
+    with zipfile.ZipFile(f, 'w') as z: z.writestr('hw_ai_probe-9.9.9.dist-info/RECORD', 'hw_ai_probe/a.py,sha256=AAA,1\nhw_ai_probe/b.py,sha256=BBB,1\nhw_ai_probe-9.9.9.dist-info/RECORD,,\n')
+    return f.getvalue()
+
+
+def test_a_package_built_from_main_is_not_the_published_one(smoke, monkeypatch, wheel):
+    """it has the same version number and agrees with its own record: only the index tells them apart. A file more or less counts too"""
+    _index(smoke, monkeypatch, wheel); same = [['hw_ai_probe/b.py', 'BBB'], ['hw_ai_probe/a.py', 'AAA']]
+    assert smoke.against_index(same, '9.9.9') == ('same', 'the same files as PyPI')
+    for files, name in (([['hw_ai_probe/a.py', 'XXX'], same[0]], 'a.py'), (same[:1], 'a.py'), ([*same, ['hw_ai_probe/new.py', 'N']], 'new.py')):
+        state, text = smoke.against_index(files, '9.9.9'); assert state == 'different' and name in text, text
+
+
+def test_without_the_index_nothing_is_claimed(smoke, monkeypatch, wheel):
+    """no network, a version that is not published and a download that arrived broken are "not checked", never "same" nor "different" """
+    _index(smoke, monkeypatch, wheel); files = [['hw_ai_probe/a.py', 'AAA']]
+    assert smoke.against_index(files, '1.0.0')[0] == 'not checked' and smoke.against_index(files, '9.9.9', ('testpypi',))[0] == 'not checked'
+    _index(smoke, monkeypatch, wheel, sha='0' * 64); assert smoke.against_index(files, '9.9.9')[0] == 'not checked'
+    def offline(url): raise smoke.urllib.error.URLError('no route')
+    monkeypatch.setattr(smoke, 'fetch', offline); assert smoke.against_index(files, '9.9.9')[0] == 'not checked'
