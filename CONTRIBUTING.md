@@ -12,6 +12,9 @@ smoke test that uses only the installed package and ends with a summary to paste
 **Branches and pull requests.** One branch per change, created from the updated `main` and named in English by its kind
 (`fix/…`, `feat/…`, `docs/…`). `main` takes no direct commit: a change reaches it only through a PR with CI green.
 
+**Mutants.** `python tests/mutants/mutants.py [text]` breaks the code on purpose, in a temporary copy, and tells which mistakes the tests notice;
+run it for the files you changed.
+
 **Commits.** Messages that say technically what changed and why, written after reading the test results. One change per commit
 and no personal data or secrets in the files: before committing, review the diff and the message (there is no test for this;
 AGENTS.md lists what to look for).
