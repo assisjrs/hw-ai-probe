@@ -136,8 +136,8 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
 - **One branch per change, a PR to `main`.** `main` is protected: it takes no direct commit, push or force-push, and a change
   reaches it only through a PR with CI green (CI runs on every push and every PR; only the macOS job skips the pushes to
   branches other than `main`, because its runners queue). Create the branch from the updated `main`, with the kind and a short
-  name in English (`fix/…`, `feat/…`, `docs/…`; `release/X.Y.Z` for a release). Pushing, opening the
-  PR and merging are decisions of the project owner (see Privacy and safety).
+  name in English (`fix/…`, `feat/…`, `docs/…`; `chore/version-X.Y.Z` for the PR that prepares a version: publishing uses the
+  release tag, never a branch). Pushing, opening the PR and merging are decisions of the project owner (see Privacy and safety).
 - **Never commit without reading the test results.** Run the whole suite (`python -m pytest tests -q`) before each commit and
   read the outcome; do not chain a commit after tests blindly.
 - **Every benchmark self-checks.** A result always carries `checked` and `check` (e.g. the sha256 of what was copied or read
