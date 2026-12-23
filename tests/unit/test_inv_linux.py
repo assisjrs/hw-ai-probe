@@ -226,9 +226,9 @@ def test_without_the_udev_file_the_modules_come_from_udevadm(tmp_path):
     assert linux.collect(ctx)['memory']['modules'] == [{'memory_mb': 8192, 'speed_mhz': 2133, 'type': 'DDR4'}]
 
 
-def test_the_render_node_of_a_card_comes_from_its_pci_address(tmp_path):
+def test_the_render_node_of_a_card_comes_from_its_pci_address():
     """the first node of the system belongs to whichever card the kernel found first"""
-    (tmp_path / 'sys/bus/pci/devices/0000:03:00.0/drm/card1').mkdir(parents=True); (tmp_path / 'sys/bus/pci/devices/0000:03:00.0/drm/renderD129').mkdir()
-    c = common.Ctx(system='Linux', root=str(tmp_path))
+    import types
+    c = types.SimpleNamespace(list_all=lambda rel: {'sys/bus/pci/devices/0000:03:00.0/drm': ['card1', 'renderD129']}.get(rel, []))
     assert linux.render_node(c, {'raw': {'pci_slot': '0000:03:00.0'}}) == '/dev/dri/renderD129'
     assert linux.render_node(c, {'raw': {'pci_slot': '0000:00:02.0'}}) is None and linux.render_node(c, {'raw': {}}) is None and linux.render_node(c, {}) is None
