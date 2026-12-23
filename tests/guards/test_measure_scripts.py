@@ -32,3 +32,21 @@ def test_every_runtime_stops_in_time_the_same_way():
         text = path.read_text(encoding='utf-8')
         for piece in (r'^DEADLINE = None', r'^SLOW_RUN_FACTOR = 5\b', r'^def _out_of_time\(', r'^def _slow\(', r'^def main\(.*budget_s=None\b', r'\bargv\[4\]'):
             assert re.search(piece, text, re.M), f'{path.name}: {piece}'
+
+
+def test_every_plugin_job_has_its_script_in_the_package():
+    from hw_ai_probe.inventory import backends
+    jobs = [(name, script) for name, mod in backends.discover() for script in getattr(mod, 'JOBS', {}).values()]
+    assert jobs and all((SCRIPTS[0].parent / script).is_file() for _, script in jobs), jobs
+
+
+def test_the_image_effects_are_the_same_in_every_runtime():
+    """a different blur in one runtime would compare two different jobs: the numbers and the names of the effects match (ADR-0028)"""
+    scripts = sorted(SCRIPTS[0].parent.glob('_image_*.py')); found = []
+    for path in scripts:
+        text = path.read_text(encoding='utf-8')
+        found.append(([re.search(rf'^{line}.*$', text, re.M).group(0).split('#')[0] for line in ('HEIGHT, WIDTH', 'BLUR, SHARPEN, GLOW', 'SHARPEN_AMOUNT', 'TINT', 'TOLERANCE')],
+                      re.findall(r"\('([a-z() ]+)', ", text[text.index('EFFECTS = '):].split('\n\n')[0])))
+    assert len(scripts) >= 2 and all(f == found[0] for f in found) and len(found[0][1]) == 5, found
+    from hw_ai_probe import image
+    assert image.CHAIN in found[0][1]

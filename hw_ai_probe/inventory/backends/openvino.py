@@ -1,10 +1,11 @@
 """OpenVINO: lists its devices (CPU, GPU.n, NPU) with full name, integrated/discrete type and precisions. If the module imports
 here, it asks directly; if not, and HW_AI_PROBE_PYTHON_OPENVINO points to another Python (OpenVINO in an environment of its own), it asks
 there, in a separate process. With neither, the plugin disappears."""
-import inspect, json, os, re
+import inspect, json, os, re, sys
 
 NAME = 'openvino'
 MEASURED_TYPES = ('cpu', 'gpu', 'npu')     # run benchmark ai: its CPU, GPU and NPU devices
+JOBS = {'load': '_load_openvino.py', 'image': '_image_openvino.py'}   # the other benchmarks: the script of each job
 MODULE = 'openvino'
 MEASURE_HINT = ('install OpenVINO and NumPy in a Python environment (pip install openvino numpy), then: '
                 'hw-ai-probe set backend-python openvino <that python>')
@@ -117,10 +118,20 @@ def capability(ctx):
     return capability_of(raw_data if isinstance(raw_data, list) else [])
 
 
+def _python(ctx):
+    """the Python that has OpenVINO: this one, the configured one or one found by the search; None without it"""
+    return sys.executable if ctx.import_module(MODULE) is not None else ctx.python_for(NAME, MODULE)
+
+
+def job_command(ctx, target, job, args):
+    """the command that runs one of the JOBS on this OpenVINO device, or None without a Python that has OpenVINO"""
+    py = _python(ctx)
+    return [py, '-I', os.path.join(os.path.dirname(__file__), JOBS[job]), str(target), *args] if py else None
+
+
 def measure(ctx, target, seconds):
     """measures the OpenVINO device in the Python that has it (_measure_openvino.py); without it, None"""
-    import sys
-    py = sys.executable if ctx.import_module('openvino') is not None else ctx.python_for(NAME, 'openvino')
+    py = _python(ctx)
     if not py: return None
     script = os.path.join(os.path.dirname(__file__), '_measure_openvino.py')
     from hw_ai_probe import ai

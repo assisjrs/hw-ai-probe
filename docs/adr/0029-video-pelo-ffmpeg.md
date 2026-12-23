@@ -1,0 +1,35 @@
+# ADR-0029: O motor de vídeo de cada chip é medido pelo ffmpeg
+
+Data: 2026-12-23
+
+## Status
+Aceito
+
+## Contexto
+GPUs têm um circuito próprio para comprimir e ler vídeo, que os TOPS não mostram. Cada fabricante tem a sua interface; o ffmpeg fala com
+todas e costuma já estar instalado em quem trabalha com vídeo.
+
+## Decisão
+- `run benchmark video` usa o ffmpeg encontrado no PATH, como a lib já faz com o `nvidia-smi` e o `vulkaninfo`; sem ele, um erro diz o
+  que instalar. Nada é baixado (ADR-0003).
+- O clipe é sintético, 1080p, feito na hora e apagado no fim. Todo codificador recebe a mesma taxa de bits, para comparar velocidade com
+  o mesmo tamanho.
+- O clipe comprimido é comparado com o original (SSIM, mínimo de 90%). Todos os chips leem o mesmo arquivo, e cada quadro lido tem de ser
+  igual ao que a CPU lê (MD5).
+- O quadro lido tem de sair da memória do chip: assim um decodificador que caiu para a CPU falha, em vez de passar pelo chip.
+- Um codec que o chip não tem fica `null`, com a razão no `check`, sem reprovar a medida (a regra da ADR-0017).
+- O tempo é o que o próprio ffmpeg conta (`-benchmark`), sem a abertura do programa.
+- As marcas ficam em `backends/_video.py`, junto dos plugins (ADR-0004).
+
+## Alternativas
+- VMAF em vez de SSIM: mais perto do olho, mas muitas compilações do ffmpeg não o trazem.
+- Falar direto com a biblioteca de cada fabricante: uma dependência por fabricante.
+
+## Consequências
+- Mede o chip com o ffmpeg instalado: um ffmpeg antigo ou sem um codificador muda o resultado.
+- A leitura inclui trazer o quadro para a RAM.
+- AMD: os argumentos estão lá (AMF no Windows, VA-API no Linux), mas não foram conferidos numa placa; a leitura pelo AMF não é medida.
+
+## No código
+- `hw_ai_probe/video.py`, `hw_ai_probe/inventory/backends/_video.py`
+- `tests/unit/test_video.py`, `tests/integration/test_chip_benchmarks_real.py`

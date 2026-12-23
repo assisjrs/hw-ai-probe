@@ -8,7 +8,10 @@ import pytest
 from hw_ai_probe import benchmarks, contract, inventory, sentinel, usage
 
 # the fingerprint of each contract version: changed a field without bumping the version (and migrating the stored files)? it breaks here
-FINGERPRINTS = {1: '9c65a682b967394b', 2: '6eba5a7b27d072f9'}   # 2: temperatures and power profile (ADR-0018), the LLM size band (ADR-0021)
+FINGERPRINTS = {1: '9c65a682b967394b', 2: '6eba5a7b27d072f9',   # 2: temperatures and power profile (ADR-0018), the LLM size band (ADR-0021)
+                3: '9d7c6f8a914e4968'}   # 3: the concurrency, vram, image and video benchmarks (ADR-0026 to ADR-0029)
+
+CHIP_BENCHMARKS = tuple(f'run benchmark {b}' for b in ('concurrency', 'image', 'video', 'vram'))
 
 
 def _fingerprint():
@@ -86,7 +89,7 @@ def test_explain_fields_exist_in_the_contract():
     for resource, output in (('devices', 'get devices'), ('usage', 'get usage'), ('capability', 'get capability'),
                            ('benchmark', 'run benchmark memory'), ('runs', 'get runs'), ('health', 'get health'),
                            ('config', 'get config'), ('skill', 'get skill')):
-        combined = {'benchmark': ('run benchmark disk', 'run benchmark ai'), 'runs': ('logs run',),
+        combined = {'benchmark': ('run benchmark disk', 'run benchmark ai', *CHIP_BENCHMARKS), 'runs': ('logs run',),
                     'devices': ('inventory', 'scan devices --file')}.get(resource, ())   # explain joins the commands of the resource
         fields = contract.fields(output).union(*(contract.fields(j) for j in combined))
         leftover = set(con.explain(resource)['fields']) - fields
@@ -100,7 +103,7 @@ def test_every_output_field_has_an_explain_entry():
     con = main.console()
     for resource, outputs in (('devices', ('get devices', 'inventory', 'scan devices --file')), ('usage', ('get usage',)),
                             ('capability', ('get capability',)), ('runs', ('get runs', 'logs run')), ('health', ('get health',)), ('config', ('get config',)), ('skill', ('get skill',)),
-                            ('benchmark', ('run benchmark memory', 'run benchmark disk', 'run benchmark ai'))):
+                            ('benchmark', ('run benchmark memory', 'run benchmark disk', 'run benchmark ai', *CHIP_BENCHMARKS))):
         missing = set().union(*(contract.fields(s) for s in outputs)) - set(con.explain(resource)['fields'])
         assert not missing, (resource, missing)
 

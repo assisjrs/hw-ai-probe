@@ -57,6 +57,26 @@ A chip with no backend that measures keeps only its declared capability (`get ca
   [README](https://github.com/assisjrs/hw-ai-probe/blob/main/README.md#score-de-ia-teto-de-tokenss-e-calibração) and in
   `hw-ai-probe explain benchmark`.
 
+## The other chip benchmarks
+
+`run benchmark concurrency`, `vram`, `image` and `video` measure each chip (or only the ids you give), one at a time, and answer with
+`devices` (one row per chip), `tests` (each step) and the conditions of the measure. As `run benchmark ai`, they are heavy: run them
+with the chips idle.
+
+| Benchmark | Question | Needs | Self-check |
+|---|---|---|---|
+| `concurrency` | how many jobs fit together, and how is the chip divided? | PyTorch with CUDA, or OpenVINO | every copy against the CPU before, and against itself after the load |
+| `vram` | how much memory can a program really use? | PyTorch with CUDA | the sum of every block kept, at each step |
+| `image` | how fast are image effects without AI, with the frame going to the chip and back? | PyTorch with CUDA, or OpenVINO | each effect against the same math on the CPU |
+| `video` | how fast does the chip compress and read video? | ffmpeg in the `PATH` | SSIM of the encoded clip, MD5 of every decoded frame |
+
+- **`concurrency`:** `useful_copy_count` is the fewest copies that reach 90% of the best throughput; `max_copy_count` is the most that
+  finished with every result right. `slowest_copy_tops` far from `fastest_copy_tops` means one program starves the other. To test two
+  jobs of 3 GB: `--copies 2 --memory-mb 3000`. Its TOPS only compare one level with the other; the TOPS of the chip come from `ai`.
+- **`vram`:** `limited_by` says what ended it: `spill` (the system moved part to the RAM), `refused`, `size`, `time` or `wrong data`.
+- **`video`:** the engine is NVENC, Quick Sync, AMF or VA-API, by the vendor of the GPU, and the software encoders on the CPU. A codec
+  the chip does not have comes out `null`, with the reason in `check`.
+
 ## Where the data comes from
 
 - **Windows:** the CPU from the registry and the API (performance and efficient cores; instructions through

@@ -1,0 +1,59 @@
+"""The video engines ffmpeg can use, by vendor: which chip each one runs on and the ffmpeg arguments of its encoders and decoders.
+Not a plugin of the inventory (a leading '_'): run benchmark video reads it (hw_ai_probe/video.py, ADR-0029)."""
+from hw_ai_probe.inventory.backends.cuda import _is_nvidia
+from hw_ai_probe.inventory.backends.openvino import _is_intel
+
+AMD_PCI_VENDOR = '1002'
+TO_RAM = 'hwdownload,format=nv12,'     # the frame comes from the chip: a decoder that fell back to the CPU fails here instead of passing for the chip
+
+
+def _is_amd(d):
+    if d.get('vendor'): return 'amd' in d['vendor'].lower() or 'advanced micro' in d['vendor'].lower() or 'ati technologies' in d['vendor'].lower()
+    return (d.get('model') or '').lower().startswith(f'pci:{AMD_PCI_VENDOR}:') or 'radeon' in (d.get('name') or '').lower()
+
+
+def _index(d, backend):
+    return next((b['index'] for b in d.get('backends') or [] if b['name'] == backend and 'index' in b), 0)
+
+
+def _software(d):
+    return {'backend': 'software', 'codecs': {
+        'h264': {'encoder': 'libx264', 'encode': ['-c:v', 'libx264', '-preset', 'medium'], 'decode': ['-c:v', 'h264']},
+        'hevc': {'encoder': 'libx265', 'encode': ['-c:v', 'libx265', '-preset', 'medium', '-x265-params', 'log-level=error'], 'decode': ['-c:v', 'hevc']},
+        'av1': {'encoder': 'libsvtav1', 'encode': ['-c:v', 'libsvtav1', '-preset', '8'], 'decode': ['-c:v', 'libdav1d']}}}
+
+
+def _nvenc(d):
+    i = str(_index(d, 'cuda')); codecs = {}
+    for codec in ('h264', 'hevc', 'av1'):
+        codecs[codec] = {'encoder': f'{codec}_nvenc', 'encode': ['-c:v', f'{codec}_nvenc', '-gpu', i, '-preset', 'p5'],
+                         'decode': ['-hwaccel', 'cuda', '-hwaccel_device', i, '-hwaccel_output_format', 'cuda'], 'filter': TO_RAM}
+    return {'backend': 'nvenc', 'codecs': codecs, 'env': {'CUDA_DEVICE_ORDER': 'PCI_BUS_ID'}}   # the index is the nvidia-smi one
+
+
+def _qsv(d):
+    return {'backend': 'qsv', 'codecs': {codec: {
+        'encoder': f'{codec}_qsv', 'encode': ['-vf', 'format=nv12', '-c:v', f'{codec}_qsv', '-preset', 'medium'],
+        'decode': ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv', '-c:v', f'{codec}_qsv'], 'filter': TO_RAM} for codec in ('h264', 'hevc', 'av1')}}
+
+
+def _amf(d):
+    return {'backend': 'amf', 'codecs': {codec: {
+        'encoder': f'{codec}_amf', 'encode': ['-c:v', f'{codec}_amf', '-quality', 'balanced'], 'decode': None} for codec in ('h264', 'hevc', 'av1')}}
+
+
+def _vaapi(d):
+    return {'backend': 'vaapi', 'codecs': {codec: {
+        'encoder': f'{codec}_vaapi', 'encode': ['-vaapi_device', '/dev/dri/renderD128', '-vf', 'format=nv12,hwupload', '-c:v', f'{codec}_vaapi'],
+        'decode': ['-hwaccel', 'vaapi', '-hwaccel_device', '/dev/dri/renderD128', '-hwaccel_output_format', 'vaapi'], 'filter': TO_RAM}
+        for codec in ('h264', 'hevc', 'av1')}}
+
+
+def engine(d, system):
+    """{'backend', 'codecs': {codec: {'encoder', 'encode', 'decode' (None: not measured), 'filter'}}, 'env'} of the chip, or None"""
+    if d['type'] == 'cpu': return _software(d)
+    if d['type'] != 'gpu': return None
+    if _is_nvidia(d): return _nvenc(d)
+    if _is_intel(d): return _qsv(d)
+    if _is_amd(d): return _amf(d) if system == 'Windows' else _vaapi(d)
+    return None
