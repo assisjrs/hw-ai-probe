@@ -340,6 +340,16 @@ def temperatures(inventory=None, read_fn=None, system=None, cpu_temperature=None
             if r.get('device') != 'memory' and r.get('temperature_c') is not None]
 
 
+def sample(inventory, device=None, read_sys=None):
+    """read() with an inventory already collected, for whoever samples the usage while a job runs: a card that is asleep is not woken up,
+    except the one the job is about to use (device: its id), whose memory before the job is the baseline"""
+    from hw_ai_probe import gpu_usage
+    read_sys = read_sys or _read_from_system
+    used = {b['name'] for d in inventory.get('devices') or [] if d['id'] == device for b in d.get('backends') or []}
+    only = lambda backend: backend in used or _awake(inventory, backend, read_sys)
+    return read(inventory=lambda: inventory, readings=lambda: gpu_usage.read_devices(only=only))
+
+
 def read(dxgi=None, system=None, dxcore=None, inventory=None, readings=None, counters=None, cpu=None, pcie=None, read_sys=None, warn=None):
     system = system or platform.system()
     from hw_ai_probe import gpu_usage

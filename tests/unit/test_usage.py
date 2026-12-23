@@ -317,3 +317,17 @@ def test_the_cpu_temperature_is_the_hottest_cpu_sensor(tmp_path):
     sensor(0, 'acpitz', [99000]); sensor(1, 'coretemp', [48000, 55000, 53000])
     assert usage.linux_cpu_temperature(str(tmp_path)) == 55.0
     assert usage.linux_cpu_temperature(str(tmp_path / 'none')) is None
+
+
+def test_a_sample_does_not_wake_a_card_that_sleeps(monkeypatch):
+    """sampling every second would keep a suspended card awake, and hot, while a job runs on another chip"""
+    from hw_ai_probe import gpu_usage, usage
+    inv = {'devices': [{'id': 'gpu.0', 'type': 'gpu', 'name': 'A', 'backends': [{'name': 'cuda', 'index': 0}], 'raw': {'pci_slot': '0000:01:00.0'}}]}
+    monkeypatch.setattr(usage.platform, 'system', lambda: 'Linux')
+    asked = []
+    monkeypatch.setattr(gpu_usage, 'read_devices', lambda only=None: asked.append(only('cuda')) or [])
+    for status in ('suspended', 'active'):
+        rows = usage.sample(inv, read_sys=lambda rel: status if rel.endswith('runtime_status') else None)
+        assert [r['device'] for r in rows] == ['memory', 'cpu.0', 'gpu.0']
+    usage.sample(inv, device='gpu.0', read_sys=lambda rel: 'suspended' if rel.endswith('runtime_status') else None)
+    assert asked == [False, True, True]                     # the chip about to be used is read: its memory before the job is the baseline

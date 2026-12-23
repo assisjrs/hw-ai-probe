@@ -6,6 +6,16 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+### Added
+- **`run benchmark custom [device] --expected <file> [--input <file>] -- <program> [arguments]`:** runs your own program once, for example one
+  that runs a real AI model, and says whether it worked, whether its answer matched, how long it took, the RAM and the chip memory it
+  used and the usage of every device meanwhile. The answer is compared as `text`, `words` or `exact`, with a minimum similarity
+  (`--min-similarity-pct`), or by a program of yours (`--checker`) when it is an image or a voice. The program learns the chosen chip
+  by the name each runtime gives it (`{cuda}`, `{openvino}`, or the `HW_AI_PROBE_DEVICE…` variables). In Python: `custom.measure`
+  (ADR-0030).
+- **`usage.sample(inventory)`:** the reading of `usage.read()` with an inventory already collected, without waking up a card that is asleep.
+- **Contract version 3:** the output of `run benchmark custom`. No existing field changed.
+
 ### Changed
 - **The OpenVINO int4 test no longer counts weights the runtime unpacked in RAM (ADR-0025):** on a CPU where the compiled model
   showed the weights in int4 but took about 8× their size in RAM (a Xeon with AMX), the test came out `checked` with a bandwidth

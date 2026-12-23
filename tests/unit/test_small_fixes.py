@@ -54,3 +54,10 @@ def test_openvino_reads_the_gops_without_exec():
 def test_the_other_python_script_is_the_same_function():
     """DRY: the text that runs in another Python comes from the function code, not from a hand-written copy"""
     assert 'def device_gops' in openvino.GOPS_QUERY and 'print(json.dumps(' in openvino.GOPS_QUERY
+
+
+def test_a_process_older_than_the_program_is_not_its_child():
+    """Windows reuses pids and an orphan keeps the pid of its dead parent: an old process would count as a child of the new program"""
+    from hw_ai_probe import processes
+    births = {11: 1000.0, 12: 500.0, 13: 1001.0}
+    assert processes.tree(10, parents={11: 10, 12: 10, 13: 12, 14: 11}, since=1000.0, born=births.get) == {10, 11, 14}

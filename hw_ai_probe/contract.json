@@ -1,6 +1,6 @@
 {
  "about": "The output contract of hw-ai-probe: every field of every machine-readable output (console -o json, files it writes, and the dicts of its Python API), its type and whether it may be null or absent. Naming: English snake_case; the same information has the same name in every output; a measure ends with its unit (see units), or is the pair value + unit when the unit varies (measurements); a count ends with _count; a point in time ends with _at and is ISO 8601 UTC ending in Z; a reference to a device is 'device' (its own id inside the inventory is 'id'); what is wrong is 'problem', what to do is 'hint'. Types: str, bool, count (a non-negative integer without unit: an index, a process id, a code, a level such as a PCIe generation, points such as a score, or a number of items — only the number of items is named *_count), int and num (measures), time (an _at string), raw (an object whose keys follow the naming rule, values free), [spec] (a list), {spec} (an object). '?' after the type: may be null. '*': may be absent. Changing a field changes the fingerprint pinned in the tests: bump version (and the inventory schema when the inventory changes) and migrate stored files.",
- "version": 2,
+ "version": 3,
  "inventory_schema": "hw-ai-probe/inventory/v3",
  "units": [
   "_mb",
@@ -148,7 +148,22 @@
   },
   "temperatures": [
    "temperature"
-  ]
+  ],
+  "usage_peak": {
+   "device": "str",
+   "name": "str?",
+   "memory_mb": "int?",
+   "mean_utilization_pct": "num?",
+   "memory_used_before_mb": "int?",
+   "shared_memory_used_before_mb": "int?",
+   "peak_utilization_pct": "num?",
+   "peak_memory_used_mb": "int?",
+   "peak_shared_memory_used_mb": "int?",
+   "peak_temperature_c": "num?",
+   "peak_clock_mhz": "int?",
+   "pcie_generation": "count?",
+   "pcie_lane_count": "count?"
+  }
  },
  "outputs": {
   "inventory": {
@@ -337,6 +352,34 @@
    "power_profile": "str?",
    "power_profile_source": "str?",
    "checked": "bool"
+  },
+  "run benchmark custom": {
+   "benchmark": "str",
+   "device": "str?",
+   "name": "str?",
+   "status": "str",
+   "exit_code": "count",
+   "error_class": "str?",
+   "problem": "str?",
+   "hint": "str?",
+   "result": {
+    "run_s": "num",
+    "process_memory_mb": "int?",
+    "device_memory_mb": "int?",
+    "similarity_pct": "num?"
+   },
+   "compare": "str",
+   "min_similarity_pct": "num?",
+   "checked": "bool",
+   "check": "str",
+   "usage": [
+    "usage_peak"
+   ],
+   "sample_count": "count",
+   "power_source": "str?",
+   "power_profile": "str?",
+   "power_profile_source": "str?",
+   "elapsed_s": "num"
   }
  },
  "measurements_schema": "hw-ai-probe/measurements/v2"
