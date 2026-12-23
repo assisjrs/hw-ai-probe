@@ -13,8 +13,9 @@ description: Vendor-agnostic inventory and live usage of a machine's AI hardware
 - You need how much AI each chip delivers: declared vs measured TOPS (int8, fp16), memory bandwidth, latency, and a score per chip
   and for the machine.
 - You are watching a long run and need to know if it is ok, failed, stalled or lost.
+- You need to know whether a program of yours (a real model) runs on a chip, gives the right answer, and what it takes.
 
-Not for: choosing where to run a task or running AI models. That is the job of the program that uses the library (a scheduler,
+Not for: choosing where to run a task. That is the job of the program that uses the library (a scheduler,
 for example).
 
 ## Install and check
@@ -42,6 +43,11 @@ Always add `-o json` and read the data; the field names are stable.
   installed in some Python; `run benchmark ai gpu.0 --backend cuda` measures one chip with one runtime. A chip that no runtime
   measures comes with `problem` and a `hint` that says what to install and how to point the library to it.
 - Memory and disk speed: `hw-ai-probe run benchmark memory -o json` · `hw-ai-probe run benchmark disk --folder <folder> -o json`
+- Whether a real program (a model, a script) works on a chip, and at what cost: `hw-ai-probe run benchmark custom gpu.0 --input <file>
+  --expected <file> --compare words --min-similarity-pct 90 -o json -- python <program.py> --device '{cuda}'`. It runs the program once;
+  `checked` is true only when the program ended well and its answer matched. The chip is a request: the program must use the
+  name it gets (`{device}`, `{cuda}`, `{openvino}`…, or the `HW_AI_PROBE_DEVICE…` variables), and the row of the chip in `usage` shows whether
+  it did. Quote the braces in PowerShell.
 - Runs being watched: `hw-ai-probe get runs --log <runs.jsonl> -o json` · `hw-ai-probe get health --log <runs.jsonl> -o json` ·
   `hw-ai-probe logs run <name> --log <runs.jsonl>`
 - Runtimes that live in other Python environments: `hw-ai-probe get config -o json` · `hw-ai-probe set python-search <folder>` ·
@@ -81,7 +87,8 @@ either. Its format and its functions are in `python -c "import hw_ai_probe.measu
 - Ask the user before: installing anything (Python, uv, pipx, PyTorch, OpenVINO, ONNX Runtime with DirectML, `wgpu`), writing
   the library configuration (the two `set` commands), editing the shell profile (Tab completion) and running `run benchmark ai`
   (it heats every chip, one at a time: about 1 min on a current machine, several minutes on a weak GPU; run it with the GPU
-  otherwise idle).
+  otherwise idle). `run benchmark custom` runs the program it is given, with your permissions: ask before running one the user did not
+  give you.
 - Do not paste or store user, host or home-folder names; the output already hides them (`~`).
 - To install this skill for an agent tool, with no network: `hw-ai-probe get skill --file <skills folder>/hw-ai-probe/SKILL.md`
   (it writes only there, and overwrites the file: ask first if it already exists).

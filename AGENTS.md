@@ -58,6 +58,8 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   What it does measure for AI is synthetic and model-free: the declared and measured TOPS (matrix multiplication in int8 and
   fp16), the memory bandwidth (matrix × vector) and the AI score of each chip and of the machine (`hw_ai_probe/ai.py`; each
   runtime's measurement lives in its plugin, `_measure_<backend>.py`, run in that runtime's Python with `-I`).
+  `run benchmark custom` runs a program of the caller, which may run a real model: the program, the input and the expected answer
+  come from the caller, and nothing about a task or a model enters the code (ADR-0030).
 - **Vendor-agnostic.** No brand words ("rtx", "arc", "nvidia" as a role…) in the core logic. Devices are `type.number`
   (`cpu.0`, `gpu.0`, `npu.0`); among GPUs, `gpu.0` has the most dedicated memory. A device the library does not recognise is
   never dropped: it is listed with `identified: false` and the raw system data. Identity comes from the operating system;
@@ -80,8 +82,9 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   tool or module is missing simply does not report, without errors. A backend living in another Python environment is reached
   through the configuration (`backend_python`, `python_search`), never by importing it here.
 - **One responsibility per module** (SOLID): `inventory/` collects devices (one collector per OS, one plugin per backend),
-  `benchmarks.py` measures memory and disk, `ai.py` measures the AI capability and computes the score, `usage.py`/`gpu_usage.py`
-  read live usage, `power.py` reads the power source and profile, `processes.py` reads the system processes, `sentinel.py`
+  `benchmarks.py` measures memory and disk, `ai.py` measures the AI capability and computes the score, `custom.py` runs and measures a program of the caller,
+  `compare.py` compares its answer with the expected one, `usage.py`/`gpu_usage.py`
+  read live usage, `power.py` reads the power source and profile, `processes.py` reads the system processes and their memory, `sentinel.py`
   watches runs, `measurements.py` reads and writes the measurements file, `contract.py` validates the outputs against
   `contract.json`, `console.py` is the generic console, `commands.py` registers the commands. Put new code where
   its responsibility already lives; do not duplicate a reading that another module already does.
