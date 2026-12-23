@@ -1,0 +1,423 @@
+"""Black-box smoke test of an installed hw-ai-probe: is this version sane, and does what the CHANGELOG promised still hold?
+
+This one file is all it takes (Python >= 3.10, standard library only). It runs the commands and the public Python API of the
+installed package from a temporary folder and never touches the source code or the configuration of the user (ADR-0032).
+
+    python blackbox.py                           the hw-ai-probe installed in this Python
+    python blackbox.py --python <python>         the one installed in another environment
+    python blackbox.py --expect 0.5.0            and it must be this version (a deployment)
+    python blackbox.py --heavy                   also every benchmark on every chip (minutes; run it with the chips idle)
+    python blackbox.py --baseline <python>       also list what changed since the version installed in that other environment
+
+Each check belongs to the version whose CHANGELOG promised it (@promise) and runs on that version and on every later one. What
+the machine cannot show (no GPU, no runtime) is SKIP, never FAIL. Exit code: 0 all passed, 1 something failed, 2 it could not start."""
+import argparse, base64, functools, getpass, hashlib, json, os, pathlib, platform, re, socket, subprocess, sys, tempfile, time
+
+PROMISES = []                                                  # (version, what the CHANGELOG says, function), in the order they are written
+NOTHING_TO_SEE = {'0.3.1': 'only the repository and the PyPI page changed, not the package'}   # versions with nothing to check from outside
+COMMAND_TIMEOUT_S, HEAVY_TIMEOUT_S = 180, 1800
+DETAIL_SIZE = 600                                              # characters of a failure shown in the summary
+SMALL_SIZE_MB = 32                                             # the memory and disk benchmarks run only to see that they work
+LOAD_S, BUSY_PCT = 20, 50                                      # a full CUDA load this long must show at least this usage at some reading
+SCREEN_STATES = ('on', 'off', 'changed', 'none', None)
+CHIP_BENCHMARKS = ('concurrency', 'image', 'video', 'vram')
+
+
+class Skip(Exception):
+    """this machine cannot show it; the text says what is missing"""
+
+
+def promise(version, text, heavy=False):
+    """registers a check: what the CHANGELOG of that version promised. The function takes the installed library and raises
+    AssertionError (broken) or Skip"""
+    def register(f): PROMISES.append((version, text, f, heavy)); return f
+    return register
+
+
+def number(version):
+    """'0.5.0rc1' → (0, 5, 0): a release candidate already owes what its version promises"""
+    return tuple(int(n) for n in re.match(r'(\d+)\.(\d+)\.(\d+)', version).groups())
+
+
+def expect(condition, *shown):
+    if not condition: raise AssertionError(' | '.join(x if isinstance(x, str) else json.dumps(x, ensure_ascii=False, default=str) for x in shown))
+
+
+class Library:
+    """the hw-ai-probe installed in one Python: runs its commands from the work folder, with a configuration of its own"""
+    def __init__(self, python, work, config=None):
+        self.python, self.work = os.path.abspath(python), pathlib.Path(work)          # abspath: the Python of a venv is a link, not to be resolved
+        self.work.mkdir(parents=True, exist_ok=True); self.count = 0
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('HW_AI_PROBE', 'PYTHON'))}
+        self.env['HW_AI_PROBE_CONFIG'] = str(self.work / 'config.json')
+        if config: (self.work / 'config.json').write_bytes(pathlib.Path(config).read_bytes())
+
+    def process(self, command, timeout=COMMAND_TIMEOUT_S):
+        """(exit code, stdout, stderr, stdout in bytes)"""
+        p = subprocess.run(command, cwd=self.work, env=self.env, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout)
+        return p.returncode, p.stdout.decode('utf-8', 'replace'), p.stderr.decode('utf-8', 'replace'), p.stdout
+
+    def run(self, *args, timeout=COMMAND_TIMEOUT_S): return self.process([self.python, '-I', '-m', 'hw_ai_probe', *map(str, args)], timeout)
+
+    def data(self, *args, timeout=COMMAND_TIMEOUT_S, code=0):
+        """the JSON of a command that must end with this exit code"""
+        at = args.index('--') if '--' in args else len(args)
+        got, out, err, _ = self.run(*args[:at], '-o', 'json', *args[at:], timeout=timeout)
+        expect(got == code, f'{" ".join(map(str, args))}: exit code {got}, expected {code}', out[-DETAIL_SIZE:], err[-DETAIL_SIZE:])
+        try: return json.loads(out)
+        except ValueError: raise AssertionError(f'{" ".join(map(str, args))}: the output is not JSON: {out[:DETAIL_SIZE]}') from None
+
+    def refuses(self, *args, says=''):
+        """an error of the caller: exit code 2, with what is wrong and what to do next"""
+        d = self.data(*args, code=2)
+        expect(isinstance(d, dict) and d.get('error') and d.get('hint') and says in d['error'], f'{" ".join(map(str, args))}: no clear error', d)
+
+    def api(self, code, *args, timeout=COMMAND_TIMEOUT_S):
+        """what a piece of Python that uses the public API prints as JSON"""
+        got, out, err, _ = self.process([self.python, '-I', '-c', 'import json, sys\n' + code, *map(str, args)], timeout)
+        expect(got == 0, err[-DETAIL_SIZE:]); return json.loads(out.splitlines()[-1])
+
+    def obeys(self, data, output):
+        f = self.new('data.json'); f.write_text(json.dumps(data), encoding='utf-8')
+        wrong = self.api('from hw_ai_probe import contract\nprint(json.dumps(contract.validate(json.load(open(sys.argv[1], encoding="utf-8")), sys.argv[2])))', f, output)
+        expect(not wrong, f'{output} breaks the contract', wrong)
+
+    def new(self, name):
+        """a path in the work folder that does not exist yet"""
+        self.count += 1; return self.work / f'{self.count}-{name}'
+
+    @functools.cached_property
+    def version(self): return self.api('import hw_ai_probe\nprint(json.dumps(hw_ai_probe.VERSION))')
+
+    @functools.cached_property
+    def devices(self): return self.data('get', 'devices')
+
+
+# ---------------- 0.1.0 ----------------
+
+@promise('0.1.0', 'the package is whole and needs no other')
+def package(lib):
+    d = lib.api('import importlib.metadata as m\nd = m.distribution("hw-ai-probe")\n'
+                'print(json.dumps({"requires": d.requires or [], "version": d.version, "files": [[str(f.locate()), f.hash.value] for f in d.files if f.hash]}))')
+    expect(d['version'] == lib.version and not d['requires'], d['version'], d['requires'])
+    bad = [f for f, sha in d['files'] if hashlib.sha256(pathlib.Path(f).read_bytes()).digest() != base64.urlsafe_b64decode(sha + '==')]
+    expect(not bad, 'files that are not the ones published', [os.path.basename(f) for f in bad])
+
+
+@promise('0.1.0', 'inventory: devices as type.number, within the contract')
+def inventory(lib):
+    ids = [d['id'] for d in lib.devices]
+    expect('cpu.0' in ids and len(set(ids)) == len(ids) and all(re.fullmatch(r'[a-z]+\.\d+', i) for i in ids), ids)
+    lib.obeys(lib.devices, 'get devices'); lib.obeys(lib.data('scan', 'devices'), 'inventory')
+    target = lib.new('inventory.json'); d = lib.data('scan', 'devices', '--file', target)
+    expect(d['device_count'] == len(json.loads(target.read_text(encoding='utf-8'))['devices']), d)
+    expect(lib.data('describe', 'device', 'cpu.0')['id'] == 'cpu.0')
+
+
+@promise('0.1.0', 'live usage of the memory, the CPU and each chip')
+def usage(lib):
+    rows = lib.data('get', 'usage'); lib.obeys(rows, 'get usage')
+    expect({'memory', 'cpu.0'} <= {r['device'] for r in rows}, rows)
+    expect(all(0 <= r['utilization_pct'] <= 100 for r in rows if r['utilization_pct'] is not None), rows)
+
+
+@promise('0.1.0', 'memory and disk benchmarks that check themselves')
+def light_benchmarks(lib):
+    folder = lib.new('disk'); folder.mkdir()
+    for name, more in (('memory', ()), ('disk', ('--folder', folder))):
+        d = lib.data('run', 'benchmark', name, '--size-mb', SMALL_SIZE_MB, *more)
+        expect(d['checked'] is True and all(v > 0 for k, v in d['result'].items() if k.endswith('_s')), d); lib.obeys(d, f'run benchmark {name}')
+    expect(not any(folder.iterdir()), 'the disk benchmark left files behind')
+
+
+@promise('0.1.0', 'the declared AI capability of each chip')
+def capability(lib): lib.obeys(lib.data('get', 'capability'), 'get capability')
+
+
+@promise('0.1.0', 'run sentinel: a run that ends well and one that fails')
+def runs(lib):
+    log = lib.new('runs.jsonl'); write_log(lib, log)
+    d = lib.data('get', 'health', '--log', log); lib.obeys(d, 'get health')
+    expect((d['run_count'], d['ok_count'], d['error_count'], d['healthy']) == (2, 1, 1, False), d)
+    rows = lib.data('get', 'runs', '--log', log); lib.obeys(rows, 'get runs')
+    expect({r['run']: r.get('error_class') for r in rows} == {'good': None, 'bad': 'out_of_memory'}, rows)
+    lib.obeys(lib.data('logs', 'run', 'bad', '--log', log), 'logs run')
+
+
+def write_log(lib, log):
+    """a log with the run 'good' and the run 'bad', which ran out of memory"""
+    code = lib.api('from hw_ai_probe import sentinel\nwith sentinel.Run(sys.argv[1], "good", expected_s=30) as run: run.heartbeat("half")\n'
+                   'print(json.dumps(sentinel.watch_process(sys.argv[1], "bad", [sys.executable, "-c", "import sys; print(\'CUDA out of memory\'); sys.exit(3)"], timeout_s=60)))', log)
+    expect(code == 3, f'watch_process returned {code}')
+
+
+@promise('0.1.0', 'the console explains itself')
+def console(lib):
+    pairs = {(r['verb'], r['resource']) for r in lib.data('api-resources')}
+    known = {('get', 'devices'), ('describe', 'device'), ('scan', 'devices'), ('get', 'usage'), ('get', 'capability'), ('run', 'benchmark'), ('get', 'runs'),
+             ('get', 'health'), ('logs', 'run'), ('get', 'config'), ('set', 'backend-python'), ('set', 'python-search')}
+    expect(known <= pairs, 'commands that are gone', sorted(known - pairs))
+    for resource in ('devices', 'usage', 'benchmark', 'runs', 'health', 'config', 'capability'): expect(lib.data('explain', resource)['fields'], resource)
+    code, out, err, _ = lib.run('get', 'devices'); expect(code == 0 and out.startswith('ID') and 'cpu.0' in out, out, err)
+    lib.refuses('get', 'nope', says='nope'); lib.refuses('get', 'devices', 'nope', says='nope')
+
+
+@promise('0.1.0', 'the configuration is written only by set')
+def configuration(lib):
+    folder = lib.new('environments'); folder.mkdir(); file = lib.work / 'config.json'; before = file.read_bytes() if file.exists() else None
+    lib.data('get', 'config'); expect((file.read_bytes() if file.exists() else None) == before, 'get config wrote the file')
+    try:
+        lib.data('set', 'python-search', folder); d = lib.data('get', 'config'); lib.obeys(d, 'get config')
+        expect(any(p.endswith(folder.name) for p in d['python_search']), d['python_search'])
+    finally:
+        if before is None: file.unlink(missing_ok=True)
+        else: file.write_bytes(before)
+
+
+@promise('0.1.0', 'run benchmark ai measures the chips and checks every number', heavy=True)
+def ai(lib):
+    d = lib.data('run', 'benchmark', 'ai', timeout=HEAVY_TIMEOUT_S); lib.obeys(d, 'run benchmark ai'); answers_for_every_chip(d)
+
+
+def answers_for_every_chip(d):
+    """a chip either passed its check or says why not; none measured is a machine without a runtime"""
+    silent = [r for r in d['devices'] if r['checked'] is not True and not (r.get('problem') or r.get('check'))]
+    expect(not silent, 'chips with no number and no reason', silent)
+    if not any(r['checked'] for r in d['devices']): raise Skip(f'no chip was measured: {d["devices"][0].get("problem") or d["devices"][0].get("check")}')
+
+
+# ---------------- 0.2.0 ----------------
+
+@promise('0.2.0', '--version, --help, --option=value and unknown options')
+def options(lib):
+    for args in (('--version',), ('--help',), ('get', 'devices', '--help')): expect(lib.run(*args)[0] == 0, args)
+    target = lib.new('inventory.json'); lib.data('scan', 'devices', f'--file={target}'); expect(target.is_file(), '--file=<file> did not write it')
+    lib.refuses('get', 'devices', '--nope', '1', says='nope')
+
+
+@promise('0.2.0', 'the commands hw-ai-probe and hw, with Tab completion')
+def both_names(lib):
+    for shell in ('bash', 'powershell'):
+        out = lib.run('completion', shell)[1]; expect('hw-ai-probe' in out and re.search(r'\bhw\b(?!-)', out), shell)
+    folder = pathlib.Path(lib.api('import sysconfig\nprint(json.dumps(sysconfig.get_path("scripts")))')); suffix = '.exe' if os.name == 'nt' else ''
+    if not (folder / f'hw{suffix}').exists(): raise Skip('the commands are not in the scripts folder of this Python')
+    for name in ('hw-ai-probe', 'hw'): expect(lib.version in lib.process([str(folder / (name + suffix)), 'version'])[1], name)
+
+
+# ---------------- 0.3.0 ----------------
+
+@promise('0.3.0', 'get skill shows the agent skill and writes it where told')
+def skill(lib):
+    d = lib.data('get', 'skill'); target = lib.new('skill') / 'SKILL.md'; lib.data('get', 'skill', '--file', target)
+    expect(d['name'] == 'hw-ai-probe' and d['content'] and target.read_text(encoding='utf-8').strip() == d['content'].strip(), 'the file is not the skill shown')
+
+
+@promise('0.3.0', 'the redirected output is UTF-8 and its JSON is ASCII')
+def encoding(lib):
+    lib.run('explain', 'devices')[3].decode('utf-8'); expect(lib.run('explain', 'devices')[0] == 0)
+    expect(lib.run('get', 'devices', '-o', 'json')[3].isascii(), 'the JSON is not ASCII')
+
+
+@promise('0.3.0', '"checks passed 10/12" is not a timeout')
+def error_class(lib): expect(lib.api('from hw_ai_probe import sentinel\nprint(json.dumps(sentinel.classify("checks passed 10/12")))') != 'timeout')
+
+
+# ---------------- 0.4.0 ----------------
+
+@promise('0.4.0', 'what used to answer nothing is now an error with a hint')
+def refusals(lib):
+    log = lib.new('runs.jsonl'); write_log(lib, log); missing = lib.new('missing.jsonl')
+    for args in (('get', 'runs', 'nope', '--log', log), ('get', 'usage', 'gpu.99'), ('get', 'runs', '--log', missing), ('get', 'health', '--log', missing), ('logs', 'run', 'good', '--log', missing),
+                 ('describe', 'device', 'cpu.0', 'cpu.0'), ('run', 'benchmark', 'memory', 'cpu.0'), ('run', 'benchmark', 'memory', '--seconds', '3'), ('run', 'benchmark', 'memory', '--size-mb', '-5'),
+                 ('run', 'benchmark', 'memory', '--size-mb', '99999999'), ('run', 'benchmark', 'ai', '--backend', 'nope'), ('set', 'backend-python', 'nope', lib.python)): lib.refuses(*args)
+    expect(lib.run('get', 'devices', '--', 'ls')[0] == 2, 'a command after -- was dropped')
+
+
+@promise('0.4.0', 'run benchmark disk creates the folder; --file writes the result')
+def files(lib):
+    folder, target = lib.new('new') / 'folder', lib.new('result.json')
+    d = lib.data('run', 'benchmark', 'disk', '--size-mb', SMALL_SIZE_MB, '--folder', folder, '--file', target); raw = target.read_bytes()
+    expect(folder.is_dir() and json.loads(raw) == d, 'the file is not the result shown'); expect(b'\r' not in raw, 'the lines do not end with LF')
+
+
+@promise('0.4.0', 'dates in the measurements file carry seconds')
+def dates(lib):
+    d = lib.api('from hw_ai_probe import measurements as m\nd = m.load(sys.argv[1])\n'
+                'm.register(d, "task", "cpu.0", {"value": 1.5, "unit": "s", "quality": None, "checked": True, "measured_at": m.now(), "source": "blackbox"})\n'
+                'm.write(sys.argv[1], d)\nprint(json.dumps(m.load(sys.argv[1])))', lib.new('measurements.json'))
+    lib.obeys(d, 'measurements file'); row = d['tasks']['task']['cpu.0']
+    expect(all(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', t) for t in (d['updated_at'], row['measured_at'])) and row['value'] == 1.5, d)
+
+
+# ---------------- 0.5.0 ----------------
+
+PROGRAM = '''import os, sys, time
+mode, answer = sys.argv[1:3]
+if mode == 'fail': print('CUDA out of memory'); sys.exit(3)
+if mode == 'slow': time.sleep(60)
+time.sleep(1)
+with open(os.environ['HW_AI_PROBE_WORK_TIME_FILE'], 'w') as f: f.write('0.5')
+with open(answer, 'w') as f: f.write('the quick  brown fox' if mode == 'right' else 'something else')
+'''
+
+
+@promise('0.5.0', 'run benchmark custom runs a program and checks its answer')
+def custom(lib):
+    program, right = lib.new('program.py'), lib.new('expected.txt'); program.write_text(PROGRAM, encoding='utf-8'); right.write_text('The quick brown fox.', encoding='utf-8')
+    def run(mode, *more, compare='words'):
+        return lib.data('run', 'benchmark', 'custom', 'cpu.0', '--expected', right, '--answer', lib.new('answer.txt'), '--compare', compare, *more, '--', lib.python, program, mode, '{answer}')
+    d = run('right'); lib.obeys(d, 'run benchmark custom')
+    expect(d['status'] == 'ok' and d['checked'] is True and d['result']['similarity_pct'] == 100, 'a right answer', d)
+    expect(d['result']['reported_work_s'] == 0.5 and d['result']['run_s'] >= 1, 'the time of the work', d['result'])
+    expect(run('right', compare='exact')['checked'] is False, 'exact accepted another spacing'); expect(run('wrong')['checked'] is False, 'a wrong answer passed')
+    d = run('fail'); expect((d['status'], d['exit_code'], d['error_class'], d['checked']) == ('error', 3, 'out_of_memory', False), 'a program that fails', d)
+    d = run('slow', '--timeout-s', '2'); expect(d['error_class'] == 'timeout' and d['result']['run_s'] < 30, 'the time limit', d)
+    lib.refuses('run', 'benchmark', 'custom', '--expected', right, '--', 'program-that-does-not-exist')
+
+
+@promise('0.5.0', 'screen_state in every benchmark')
+def screen(lib):
+    d = lib.data('run', 'benchmark', 'memory', '--size-mb', SMALL_SIZE_MB); expect(d.get('screen_state', 'absent') in SCREEN_STATES, d)
+
+
+@promise('0.5.0', 'usage.sample reads the usage with an inventory already collected')
+def sample(lib):
+    rows = lib.api('from hw_ai_probe import usage\nfrom hw_ai_probe.inventory import collect\nprint(json.dumps(usage.sample(collect())))')
+    lib.obeys(rows, 'get usage'); expect({'memory', 'cpu.0'} <= {r['device'] for r in rows}, rows)
+
+
+@promise('0.5.0', 'concurrency, vram, image and video are there and refuse a wrong option')
+def chip_benchmarks(lib):
+    hint = lib.data('run', 'benchmark', 'nope', code=2)['hint']; expect(all(b in hint for b in (*CHIP_BENCHMARKS, 'custom')), hint)
+    fields = lib.data('explain', 'benchmark')['fields']; wanted = {'useful_copy_count', 'usable_memory_mb', 'image_fps', 'encode_fps', 'similarity_pct', 'screen_state'}
+    expect(wanted <= fields.keys(), 'not explained', sorted(wanted - fields.keys()))
+    for args in (('concurrency', '--copies', '0'), ('concurrency', '--backend', 'nope'), ('vram', 'gpu.99'), ('image', '--seconds', 'x'), ('video',)): lib.refuses('run', 'benchmark', *args)
+
+
+def heavy_benchmark(lib, name, *more):
+    d = lib.data('run', 'benchmark', name, *more, timeout=HEAVY_TIMEOUT_S); lib.obeys(d, f'run benchmark {name}')
+    expect(d['screen_state'] in SCREEN_STATES, d['screen_state']); answers_for_every_chip(d)
+
+
+@promise('0.5.0', 'run benchmark concurrency', heavy=True)
+def concurrency(lib): heavy_benchmark(lib, 'concurrency', '--copies', '2')
+
+
+@promise('0.5.0', 'run benchmark vram', heavy=True)
+def vram(lib):
+    if all(d['type'] != 'gpu' or d['shared_memory'] for d in lib.devices): raise Skip('no card with memory of its own')
+    heavy_benchmark(lib, 'vram')
+
+
+@promise('0.5.0', 'run benchmark image', heavy=True)
+def image(lib): heavy_benchmark(lib, 'image')
+
+
+@promise('0.5.0', 'run benchmark video', heavy=True)
+def video(lib):
+    folder = lib.new('video')
+    try: heavy_benchmark(lib, 'video', '--folder', folder)
+    except AssertionError as e:
+        if 'ffmpeg' in str(e) and '"error"' in str(e): raise Skip('no ffmpeg in the PATH') from None
+        raise
+    expect(not any(folder.iterdir()), 'the video benchmark left files behind')
+
+
+@promise('0.5.0', 'get usage shows the CUDA work of an NVIDIA card', heavy=True)
+def cuda_usage(lib):
+    card = next((d['id'] for d in lib.devices if any(b['name'] == 'cuda' for b in d['backends'])), None)
+    if not card: raise Skip('no card with CUDA')
+    command = [lib.python, '-I', '-m', 'hw_ai_probe', 'run', 'benchmark', 'concurrency', card, '--backend', 'cuda', '--copies', '1', '--seconds', str(LOAD_S), '-o', 'json']
+    load = subprocess.Popen(command, cwd=lib.work, env=lib.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL); highest = 0
+    while load.poll() is None: highest = max(highest, lib.data('get', 'usage', card)[0]['utilization_pct'] or 0)
+    try: measured = json.loads(load.stdout.read())['devices'][0]['checked']
+    except (ValueError, KeyError, IndexError): measured = False
+    if not measured: raise Skip('no Python with PyTorch and CUDA measured the card (pass --config)')
+    expect(highest >= BUSY_PCT, f'{card} was at most {highest}% busy under a full CUDA load')
+
+
+# ---------------- what changed since another version ----------------
+
+def differences(old, new, where):
+    """the paths where two values differ; numbers that vary by themselves are not compared, only that they are there"""
+    if isinstance(old, dict) and isinstance(new, dict):
+        gone, came = [f'{where}.{k}: gone' for k in old if k not in new], [f'{where}.{k}: new' for k in new if k not in old]
+        return gone + came + [d for k in old if k in new for d in differences(old[k], new[k], f'{where}.{k}')]
+    if isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
+        return [d for i, (a, b) in enumerate(zip(old, new)) for d in differences(a, b, f'{where}[{i}]')]
+    return [] if old == new else [f'{where}: {shown(old)} -> {shown(new)}']
+
+
+def shown(value): text = json.dumps(value, ensure_ascii=False); return text if len(text) <= 80 else text[:77] + '...'
+
+
+def changes(old, new):
+    """what differs between two installed versions, to be read next to the CHANGELOG. A number that moves between two readings of the
+    same version (usage) is not a change, so of get usage only the fields are compared; the wording of explain is not compared either"""
+    out = []
+    for args in (('get', 'devices'), ('get', 'capability'), ('api-resources',)):
+        out += differences(old.data(*args), new.data(*args), ' '.join(args))
+    a, b = ({r['device']: sorted(r) for r in lib.data('get', 'usage')} for lib in (old, new)); out += differences(a, b, 'get usage')
+    a, b = (lib.api('from hw_ai_probe import contract\nprint(json.dumps(contract.load()))') for lib in (old, new)); a.pop('about', None); b.pop('about', None)
+    return out + differences(a, b, 'contract')
+
+
+# ---------------- the run ----------------
+
+def cleaner(*folders):
+    """removes from a text what identifies the person or the machine, so that the summary can be pasted anywhere"""
+    names = [(str(f), '<folder>') for f in folders] + [(os.path.expanduser('~'), '~'), (socket.gethostname(), '<host>'), (getpass.getuser(), '<user>')]
+    def clean(text):
+        for name, instead in names:
+            for form in {name, name.replace('\\', '\\\\'), name.replace('\\', '/')}:
+                if len(form) > 2: text = re.sub(rf'(?<!\w){re.escape(form)}(?!\w)', lambda _: instead, text, flags=re.IGNORECASE)
+        return text
+    return clean
+
+
+def judge(function, lib):
+    """(status, detail) of a check"""
+    try: function(lib); return 'PASS', ''
+    except Skip as e: return 'SKIP', str(e)
+    except AssertionError as e: return 'FAIL', str(e) or 'the check failed'
+    except Exception as e: return 'FAIL', f'{type(e).__name__}: {e}'              # a command that hangs, a field that is gone…
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--python', default=sys.executable, help='the Python that has hw-ai-probe installed (default: this one)')
+    p.add_argument('--expect', help='the version that must be installed; its promises are the ones checked')
+    p.add_argument('--heavy', action='store_true', help='also every benchmark on every chip')
+    p.add_argument('--config', help='a hw-ai-probe config.json to copy, so that the heavy benchmarks find your runtimes (never changed)')
+    p.add_argument('--baseline', help='the Python of another version, to list what changed since it')
+    p.add_argument('--file', help='write the result here as JSON too')
+    o = p.parse_args(argv); start = time.time()
+    for stream in (sys.stdout, sys.stderr): stream.reconfigure(encoding='utf-8', errors='replace')     # redirected on Windows, it would be cp1252
+    with tempfile.TemporaryDirectory(prefix='hw-ai-probe-blackbox-', ignore_cleanup_errors=True) as work:
+        work = os.path.realpath(work); clean = cleaner(work, os.path.dirname(os.path.abspath(o.python))); lib = Library(o.python, os.path.join(work, 'new'), o.config)
+        try: version = lib.version
+        except (AssertionError, OSError) as e:
+            print(f'error: no hw-ai-probe in this Python\n  {clean(str(e)).strip()}\n  hint: install it there (pip install hw-ai-probe) or pass --python <python>', file=sys.stderr); return 2
+        owed = number(o.expect or version); results = []
+        def add(since, text, status, detail=''):
+            results.append({'since': since, 'check': text, 'status': status, 'detail': clean(detail)}); print(f'{status}  {since}  {text}' + (f'\n      {clean(detail)[:DETAIL_SIZE]}' if detail else ''), flush=True)
+        if o.expect: add(o.expect, 'this is the version installed', 'PASS' if version == o.expect else 'FAIL', '' if version == o.expect else f'found {version}')
+        for since, text, function, heavy in PROMISES:
+            if number(since) <= owed and (o.heavy or not heavy): add(since, text, *judge(function, lib))
+        changed = None
+        if o.baseline:
+            old = Library(o.baseline, os.path.join(work, 'old'), o.config); changed = [clean(c) for c in changes(old, lib)]
+            print(f'\nChanged since {old.version} (each line should be explained by the CHANGELOG):'); print('\n'.join(f'  {c}' for c in changed) or '  nothing')
+        try: chips = ', '.join(f'{d["id"]} {d["name"]}' for d in lib.devices)
+        except AssertionError: chips = 'unknown'
+    count = {s: sum(r['status'] == s for r in results) for s in ('PASS', 'FAIL', 'SKIP')}
+    summary = {'version': version, 'system': f'{platform.system()} {platform.release()} {platform.machine()}', 'python': platform.python_version(), 'chips': clean(chips), 'heavy': o.heavy,
+               'passed': count['PASS'], 'failed': count['FAIL'], 'skipped': count['SKIP'], 'elapsed_s': round(time.time() - start)}
+    print('\n----- hw-ai-probe black-box summary -----'); print('\n'.join(f'{k}: {v}' for k, v in summary.items()))
+    for r in results:
+        if r['status'] != 'PASS': print(f'{r["status"]} ({r["since"]}) {r["check"]}: {r["detail"][:DETAIL_SIZE]}')
+    if o.file: pathlib.Path(o.file).write_text(json.dumps({**summary, 'results': results, 'changed': changed}, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+    return 1 if count['FAIL'] else 0
+
+
+if __name__ == '__main__': sys.exit(main())

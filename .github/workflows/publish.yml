@@ -18,12 +18,15 @@ jobs:
   build:
     needs: tests
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - name: Take the version from the release tag
+        id: version
         env:
           TAG: ${{ github.event.release.tag_name }}
           PRE: ${{ github.event.release.prerelease }}
@@ -33,6 +36,7 @@ jobs:
           version="${TAG#v}"
           sed -i "s/^VERSION = '[^']*'/VERSION = '$version'/" hw_ai_probe/__init__.py
           grep -q "^VERSION = '$version'" hw_ai_probe/__init__.py
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: python -m pip install build twine
       - run: python -m build
       - run: twine check dist/*
@@ -70,3 +74,34 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  # What was published, installed from the index in a new environment and tested from outside (ADR-0032). The index may take minutes to
+  # show a new version. --no-deps and one index only: the package needs no other, and a mix of indexes could bring a stranger's.
+  smoke:
+    needs: [build, testpypi, pypi]
+    if: ${{ !cancelled() && (needs.testpypi.result == 'success' || needs.pypi.result == 'success') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Install the published version in a new environment and run the black-box smoke test
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          INDEX: ${{ github.event.release.prerelease && 'https://test.pypi.org/simple/' || 'https://pypi.org/simple/' }}
+        run: |
+          mkdir "$RUNNER_TEMP/outside" && cp tests/blackbox/blackbox.py "$RUNNER_TEMP/outside" && cd "$RUNNER_TEMP/outside"
+          python -m venv venv
+          if [ -d venv/Scripts ]; then PY=venv/Scripts/python; else PY=venv/bin/python; fi
+          for attempt in $(seq 20); do
+            if "$PY" -m pip install --no-cache-dir --no-deps --index-url "$INDEX" "hw-ai-probe==$VERSION"
+            then break; fi
+            echo "attempt $attempt: not in the index yet"; sleep 30
+          done
+          "$PY" blackbox.py --expect "$VERSION"

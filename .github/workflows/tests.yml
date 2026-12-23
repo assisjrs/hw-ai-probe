@@ -37,11 +37,12 @@ jobs:
         env:
           PYTHONUTF8: '1'
 
-  # Every pull request, the pushes to main and publishing; not the other pushes. The condition is on the job (it cannot read the
+  # Every pull request and the pushes to main; not the other pushes, nor publishing: a job cancelled in the queue counts as a failure
+  # of the workflow even with continue-on-error, and publish.yml would not build. The condition is on the job (it cannot read the
   # matrix), so a job that is skipped asks for no runner.
   macos:
     name: tests (macos-latest, 3.13)
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: macos-latest
     continue-on-error: true   # without official support, as above
     env:
@@ -86,3 +87,4 @@ jobs:
               assert root.joinpath('inventory', 'backends', name).is_file(), name
           print('package ok:', root)
           "
+          cp "$GITHUB_WORKSPACE/tests/blackbox/blackbox.py" . && "$BIN/python" blackbox.py      # the same smoke test that checks each deployment

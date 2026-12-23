@@ -5,6 +5,9 @@ When something is not covered there, ask in the issue or the PR instead of guess
 
 **Tests.** From the repository root, `python -m pytest tests -q -p no:cacheprovider` runs everything, in this order: guards, unit
 and integration. All new code starts from a test that fails first (TDD); read the results before opening the PR.
+To check an installed version, without a clone, download
+[blackbox.py](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/tests/blackbox/blackbox.py) and run `python blackbox.py`: a
+smoke test that uses only the installed package and ends with a summary to paste in an issue.
 
 **Branches and pull requests.** One branch per change, created from the updated `main` and named in English by its kind
 (`fix/…`, `feat/…`, `docs/…`). `main` takes no direct commit: a change reaches it only through a PR with CI green.

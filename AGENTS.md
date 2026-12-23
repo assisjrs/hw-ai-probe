@@ -41,7 +41,9 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
     `VERSION` to the same number (so a clone answers the version it is at), and publish a GitHub Release whose tag is `vX.Y.Z`
     (a pre-release with `vX.Y.ZrcN` is a TestPyPI rehearsal) and whose notes are that CHANGELOG section. The published number
     comes from the tag: `.github/workflows/publish.yml` writes it into `VERSION` before building, whatever the file says. It
-    publishes only when the repository variable `PUBLISH_PYPI` is `true` and the suite passes.
+    publishes only when the repository variable `PUBLISH_PYPI` is `true` and the suite passes, and then installs what it published and
+    runs the black-box smoke test on it. Before the release, `tests/blackbox/blackbox.py` gets one check (`@promise`) for each item of
+    the new CHANGELOG section that can be seen from outside; the checks of the older versions stay (ADR-0032).
   - `tests/guards/test_adrs.py` checks only what something else relies on (unique numbers, title, status, date, index,
     references); the sections follow `0000-modelo.md`. The content rules above (no conversation, no personal data) have no
     test: the agent checks them before each commit (see Privacy and safety).
@@ -117,6 +119,7 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
 - **Tests live in three folders:** `tests/guards/` (guardrails, they run first; what each one protects is in the docstring of
   its file), `tests/unit/` (fake system data; most tests go here) and `tests/integration/` (the real machine; check format and
   self-checks only). A new test goes to the folder of its kind.
+  `tests/blackbox/blackbox.py` is not part of the suite: it is one script that anyone runs against an installed version (ADR-0032).
   A guard protects a promise that a machine can decide, that an innocent change elsewhere can break, and that nothing else
   catches (a behaviour test, the build, a CI job). A test that copies the text of a doc, the YAML or `pyproject.toml` is not a
   guard: wording and headings are reviewed, not tested.
