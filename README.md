@@ -287,7 +287,7 @@ python -m pytest tests/guards -q          # só as guardas
 ```bash
 python smoke.py                        # o que já funcionava continua, e o que entrou funciona
 python smoke.py --python <python>      # a lib instalada em outro ambiente
-python smoke.py --heavy                # também os benchmarks de cada chip (minutos)
+python smoke.py --heavy                # também os benchmarks: cada chip com runtime precisa dar resultado (minutos)
 ```
 
 Como contribuir e as regras do projeto: [CONTRIBUTING.md](https://github.com/assisjrs/hw-ai-probe/blob/main/CONTRIBUTING.md) · [AGENTS.md](https://github.com/assisjrs/hw-ai-probe/blob/main/AGENTS.md) · [Decisões de arquitetura (ADRs)](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/README.md) · [CHANGELOG.md](https://github.com/assisjrs/hw-ai-probe/blob/main/CHANGELOG.md) · [SECURITY.md](https://github.com/assisjrs/hw-ai-probe/blob/main/SECURITY.md)

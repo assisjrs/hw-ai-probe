@@ -147,7 +147,8 @@ def test_two_cards_of_one_engine_on_windows_are_not_measured_one_as_the_other(tm
     inv = {'os': {'system': 'Windows'}, 'devices': [_intel(0, dxgi_index=2), _intel(1, dxgi_index=0)]}
     fake = FakeFfmpeg(tmp_path); r, rows = measure(fake, None, inv)
     assert all(rows[d]['backend'] is None and 'which card' in rows[d]['problem'] and 'two' in rows[d]['hint'] for d in ('gpu.0', 'gpu.1'))
-    assert not any('qsv' in a for c, _ in fake.calls for a in c)
+    of_the_engine = {'qsv', *(f'{c}_qsv' for c in video.CODECS)}              # whole arguments: the random name of the folder may have these letters
+    assert not any(of_the_engine & set(c) for c, _ in fake.calls)
 
 
 def test_the_frame_goes_to_the_encoder_from_the_ram(tmp_path):
@@ -171,4 +172,5 @@ def test_a_card_the_system_does_not_place_is_not_measured_as_another(tmp_path):
     inv = {'os': {'system': 'Linux'}, 'devices': [_intel(0)]}
     fake = FakeFfmpeg(tmp_path); r, rows = measure(fake, None, inv)
     assert rows['gpu.0']['backend'] is None and 'which card' in rows['gpu.0']['problem'] and rows['gpu.0']['hint']
-    assert not any('qsv' in a for c, _ in fake.calls for a in c)
+    of_the_engine = {'qsv', *(f'{c}_qsv' for c in video.CODECS)}              # whole arguments: the random name of the folder may have these letters
+    assert not any(of_the_engine & set(c) for c, _ in fake.calls)

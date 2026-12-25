@@ -12,7 +12,8 @@ installed package from a temporary folder (a black box) and never touches the so
     python smoke.py --baseline <python>       also list what changed since the version installed in that other environment
 
 Each check belongs to the version that brought what it checks (@promise) and runs on that version and on every later one. What
-the machine cannot show (no GPU, no runtime) is SKIP, never FAIL. Exit code: 0 all passed, 1 something failed, 2 it could not start."""
+the machine cannot show (no GPU, no runtime) is SKIP, never FAIL; with --heavy, each chip that has a runtime must give a
+result. Exit code: 0 all passed, 1 something failed, 2 it could not start."""
 import argparse, base64, csv, functools, getpass, hashlib, io, json, os, pathlib, platform, re, socket, subprocess, sys, tempfile, time, zipfile
 import urllib.error, urllib.request
 
@@ -26,6 +27,9 @@ LOAD_S, BUSY_PCT = 20, 50                                      # a full CUDA loa
 SCREEN_STATES = ('on', 'off', 'changed', 'none', None)
 PACKAGE = 'hw_ai_probe/'                                       # the files of the library inside the package
 CHIP_BENCHMARKS = ('concurrency', 'image', 'video', 'vram')
+CHIP_TYPES = ('cpu', 'gpu', 'npu')
+MACHINE_LACKS = ('not enough free memory', 'lacks the module')      # the problems of a chip whose runtime is there and still cannot start
+NO_ENCODER = 'this ffmpeg was built without it'
 
 
 class Skip(Exception):
@@ -243,16 +247,37 @@ def configuration(lib):
         else: file.write_bytes(before)
 
 
-@promise('0.1.0', 'run benchmark ai measures the chips and checks every number', heavy=True)
+@promise('0.1.0', 'run benchmark ai measures each chip and checks every number', heavy=True)
 def ai(lib):
-    d = lib.data('run', 'benchmark', 'ai', timeout=HEAVY_TIMEOUT_S); lib.obeys(d, 'run benchmark ai'); answers_for_every_chip(d)
+    d = lib.data('run', 'benchmark', 'ai', timeout=HEAVY_TIMEOUT_S); lib.obeys(d, 'run benchmark ai')
+    answers_for_every_chip(d, chips_of('ai', lib.devices))
 
 
-def answers_for_every_chip(d):
-    """a chip either passed its check or says why not; none measured is a machine without a runtime"""
-    silent = [r for r in d['devices'] if r['checked'] is not True and not (r.get('problem') or r.get('check'))]
-    expect(not silent, 'chips with no number and no reason', silent)
-    if not any(r['checked'] for r in d['devices']): raise Skip(f'no chip was measured: {d["devices"][0].get("problem") or d["devices"][0].get("check")}')
+def chips_of(benchmark, devices):
+    """the ids of the chips this benchmark must give a row to: an NPU has no video engine, and only a card has memory of its own"""
+    about = {'video': lambda d: d['type'] != 'npu', 'vram': lambda d: d['type'] == 'gpu' and not d['shared_memory'] and d['memory_mb']}
+    return [d['id'] for d in devices if d['type'] in CHIP_TYPES and about.get(benchmark, lambda d: True)(d)]
+
+
+def lacking(row, tests):
+    """True when what the row says is missing is of the machine, not of the library: a runtime for the chip, free memory, a module, or
+    every encoder of its video engine in the installed ffmpeg"""
+    problem = row.get('problem') or ''
+    return bool(problem) and (not row.get('backend') or any(x in problem for x in MACHINE_LACKS)
+                              or 0 < len(tests) == (row.get('check') or '').count(NO_ENCODER))
+
+
+def answers_for_every_chip(d, wanted):
+    """every chip wanted has at least one result that passed its check, in the runtime its row counts. A chip that gave none fails, even
+    with a reason; one that this machine has no way to measure makes the check a SKIP that names it, and is never a silent pass"""
+    rows = {r['device']: r for r in d['devices']}; failed, unsupported = [f'{i}: not in the answer' for i in wanted if i not in rows], []
+    for i, row in rows.items():
+        tests = [t for t in d['tests'] if t['device'] == i and t['backend'] == row.get('backend')]
+        if any(t['checked'] for t in tests): continue
+        why = '; '.join(row[k] for k in ('problem', 'check', 'hint') if row.get(k)) or 'no result and no reason'
+        (unsupported if lacking(row, tests) else failed).append(f'{i}: {why}')
+    expect(not failed, 'chips that gave no result', *failed)
+    if unsupported: raise Skip(' | '.join(['chips this machine cannot measure', *unsupported]))
 
 
 # ---------------- 0.2.0 ----------------
@@ -384,7 +409,7 @@ def programs(lib):
 
 def heavy_benchmark(lib, name, *more):
     d = lib.data('run', 'benchmark', name, *more, timeout=HEAVY_TIMEOUT_S); lib.obeys(d, f'run benchmark {name}')
-    expect(d['screen_state'] in SCREEN_STATES, d['screen_state']); answers_for_every_chip(d)
+    expect(d['screen_state'] in SCREEN_STATES, d['screen_state']); answers_for_every_chip(d, chips_of(name, lib.devices))
 
 
 @promise('0.5.0', 'run benchmark concurrency', heavy=True)
@@ -393,7 +418,7 @@ def concurrency(lib): heavy_benchmark(lib, 'concurrency', '--copies', '2')
 
 @promise('0.5.0', 'run benchmark vram', heavy=True)
 def vram(lib):
-    if all(d['type'] != 'gpu' or d['shared_memory'] for d in lib.devices): raise Skip('no card with memory of its own')
+    if not chips_of('vram', lib.devices): raise Skip('no card with memory of its own')
     heavy_benchmark(lib, 'vram')
 
 

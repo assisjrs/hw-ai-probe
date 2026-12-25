@@ -30,6 +30,8 @@ not something the library computes.
 
 Start with the smoke test, which covers the basics of the steps below by itself: `python tests/smoke/smoke.py --heavy`
 (`--python <python>` when the library is in another environment, `--config <config.json>` for it to find your AI runtimes).
+Every chip must give a result in each benchmark. A SKIP names the chips that this machine cannot measure and why: where their runtime
+is installed, find out the reason before you accept it.
 
 Run each command and compare the output with the expected behaviour; keep the writes in a scratch folder
 (`HW_AI_PROBE_CONFIG=<scratch>/config.json`, so the `set` commands do not touch the real configuration).
