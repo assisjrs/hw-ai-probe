@@ -82,6 +82,6 @@ Open:
   in RAM (512 MB of weights: the process went from 0.6 to 4.7 GB) while the compiled model showed them in `i4`, so the
   9.6 GB/s above is counted at half a byte per weight. On a similar virtual machine
   (Xeon family 6, model 207, also with AMX and AVX-512 FP16; OpenVINO 2026.5.1; 2026-12-25) the cause was the fp16 the test asks for,
-  not AMX: the test now repeats in fp32, where the weights stay in int4 (ADR-0034), and gave 34.9 and 35.6 GB/s there, checked, with
+  not AMX: the test now repeats in fp32, where the weights stay in int4 (ADR-0036), and gave 34.9 and 35.6 GB/s there, checked, with
   1024 MB of weights. Expected here on the next run: the same, with a note giving the RAM the fp16 try took. Not run again on this
   machine yet.

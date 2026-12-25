@@ -31,7 +31,7 @@ não é óbvia pela leitura.
 | [0022](0022-gpu-integrada-no-linux-pela-topologia-pci.md) | No Linux, a GPU integrada é reconhecida pela topologia PCI | Aceito |
 | [0023](0023-telemetria-dos-runtimes-desligada.md) | A telemetria própria dos runtimes de IA sai desligada | Aceito |
 | [0024](0024-banda-pelo-vulkan.md) | O Vulkan mede só a banda de memória das GPUs | Aceito |
-| [0025](0025-int4-conferido-pela-ram.md) | O teste int4 também se confere pela RAM que o modelo compilado ocupa | Substituído por ADR-0034 |
+| [0025](0025-int4-conferido-pela-ram.md) | O teste int4 também se confere pela RAM que o modelo compilado ocupa | Substituído por ADR-0036 |
 | [0026](0026-trabalhos-juntos-no-mesmo-chip.md) | Quantos trabalhos cabem juntos num chip se mede com cópias em processos próprios | Aceito |
 | [0027](0027-limite-real-da-memoria-da-placa.md) | O limite da memória da placa é onde a leitura cai, não onde a alocação falha | Aceito |
 | [0028](0028-imagem-sem-ia-por-chip.md) | O trabalho de imagem sem IA conta a ida e a volta do quadro | Aceito |
@@ -40,4 +40,4 @@ não é óbvia pela leitura.
 | [0031](0031-estado-da-tela-na-medida.md) | O resultado de cada benchmark diz se a tela estava ligada | Aceito |
 | [0032](0032-smoke-test-da-versao-instalada.md) | A versão instalada passa por um smoke test, que cresce a cada versão | Aceito |
 | [0033](0033-memoria-que-o-sistema-ainda-promete.md) | A memória livre inclui o que o sistema ainda pode prometer aos programas | Aceito |
-| [0034](0034-int4-em-fp32-quando-o-fp16-desempacota.md) | O teste int4 tenta o cálculo em fp32 quando em fp16 o runtime desempacota os pesos | Aceito |
+| [0036](0036-int4-em-fp32-quando-o-fp16-desempacota.md) | O teste int4 tenta o cálculo em fp32 quando em fp16 o runtime desempacota os pesos | Aceito |

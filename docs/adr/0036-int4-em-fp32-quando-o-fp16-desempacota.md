@@ -1,4 +1,4 @@
-# ADR-0034: O teste int4 tenta o cálculo em fp32 quando em fp16 o runtime desempacota os pesos
+# ADR-0036: O teste int4 tenta o cálculo em fp32 quando em fp16 o runtime desempacota os pesos
 
 Data: 2026-12-25
 

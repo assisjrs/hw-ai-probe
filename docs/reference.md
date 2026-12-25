@@ -51,7 +51,7 @@ A chip with no backend that measures keeps only its declared capability (`get ca
     DirectML tests include neither attention nor int4. Vulkan only has the bandwidth tests, in fp32 (`runs_as: fp32`). The int4
     LLM test (outside the score) uses 4-bit weights on OpenVINO (`runs_as` = `int4` when the compiled model shows the weights in
     int4); it does not count when compiling took more than twice the int4 weights in RAM (the runtime unpacked them). It asks for
-    fp16 and, only where that unpacks the weights, for fp32 (ADR-0034).
+    fp16 and, only where that unpacks the weights, for fp32 (ADR-0036).
 - **Tokens/s (`llm_<N>b_int4_tok_s`, only in `run benchmark ai`):** `best checked bandwidth (the higher of memory_bandwidth_gb_s
   and the checked int4 LLM decode test of that runtime) ÷ (N × 0.5 byte × 1.1)`, requiring 1 GB free in the memory of the chip.
 - **Score:** the formula and the memory scale are in the
