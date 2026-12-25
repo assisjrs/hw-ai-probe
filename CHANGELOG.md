@@ -20,6 +20,10 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
   - **ONNX Runtime tried to send usage data to Microsoft when the library probed it** (seen with 1.32 on Linux), and kept a device id
     in the user's cache folder. The library now turns this off with `ORT_DISABLE_TELEMETRY=1`, as it already did for OpenVINO. A value
     the environment already sets is kept.
+- Python API:
+  - **`ai.declared(inventory)` left out the TOPS that OpenVINO declares** (integrated GPU and NPU) when it was called without `ctx`,
+    with no error, and **`ai.measure(inventory)` stopped with an `AttributeError`**. `ctx` is now really optional in both: without it,
+    they use this machine.
 
 ## [0.5.0] - 2026-12-23
 
