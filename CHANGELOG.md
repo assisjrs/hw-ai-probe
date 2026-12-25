@@ -6,6 +6,15 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+### Fixed
+**AI runtimes**
+- **OpenVINO or ONNX Runtime sometimes failed to load on Linux:** with both in the same Python as the library, they were loaded at the
+  same time, and now and then NumPy broke ("cannot load module more than once per process") and the backends went missing from the
+  inventory. They are now loaded one at a time.
+- **ONNX Runtime tried to send usage data to Microsoft when the library probed it** (seen with 1.32 on Linux), and kept a device id in the user's cache folder: the
+  library now turns this off with `ORT_DISABLE_TELEMETRY=1`, as it already did for OpenVINO. A value the environment already sets is
+  kept.
+
 ## [0.5.0] - 2026-12-23
 
 This version answers more about each chip than its AI speed: how many jobs fit together, how much memory a card really gives, how

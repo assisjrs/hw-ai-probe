@@ -9,6 +9,12 @@ _NPU_NAME = re.compile(r'\b(npu|vpu|tpu|neural|inference)\b', re.I)
 _WINDOWS_TOOLS_FOLDER = ('System32',)
 
 
+# one runtime import at a time in this process: the collectors run in threads and several runtimes load NumPy, each by another of its
+# modules. Two at once and Python, to avoid a deadlock, hands one of them NumPy half loaded: both imports fail, and NumPy, a C
+# extension, cannot be loaded again in the process. The import system is one per process, so this lock is too
+IMPORT_LOCK = threading.Lock()
+
+
 def quiet_env():
     """the variables that turn off the runtimes' own telemetry: each plugin's QUIET_ENV (ADR-0023). Read on every call, not
     cached: a plugin that failed to load once must not leave its runtime with telemetry for the rest of the process"""
@@ -29,10 +35,12 @@ def _default_run_cmd(cmd, timeout=DEFAULT_TIMEOUT_S):
 
 
 def _default_import(name):
-    """the module, or None. The runtimes read their telemetry variable when imported: it is set first (unless already set)"""
+    """the module, or None. The runtimes read their telemetry variable when imported: it is set first (unless already set). One import
+    at a time (IMPORT_LOCK)"""
     import importlib
     for k, v in quiet_env().items(): os.environ.setdefault(k, v)
-    try: return importlib.import_module(name)
+    try:
+        with IMPORT_LOCK: return importlib.import_module(name)
     except Exception: return None                                  # noqa: BLE001 — missing or broken module: the plugin disappears
 
 

@@ -5,6 +5,8 @@ The API alone CANNOT tell: FMA, F16C, AVX-VNNI, AVX512-VNNI/BF16/FP16, AMX, BMI.
 The names follow a single form on both systems (lowercase: sse4_1, avx2, avx512f, amx_tile, neon…)."""
 import os
 
+from hw_ai_probe.inventory import common
+
 PF_WINDOWS = ((3, 'mmx'), (6, 'sse'), (10, 'sse2'), (13, 'sse3'), (36, 'ssse3'), (37, 'sse4_1'), (38, 'sse4_2'), (39, 'avx'),
               (40, 'avx2'), (41, 'avx512f'), (19, 'neon'), (43, 'dotprod'))
 FLAGS_LINUX = {'mmx': 'mmx', 'sse': 'sse', 'sse2': 'sse2', 'pni': 'sse3', 'ssse3': 'ssse3', 'sse4_1': 'sse4_1', 'sse4_2': 'sse4_2',
@@ -30,11 +32,13 @@ def from_flags(flags):
 
 
 def from_numpy():
-    """what NumPy detected (canonical names); [] if it does not exist or something looks odd. Imports only when called."""
+    """what NumPy detected (canonical names); [] if it does not exist or something looks odd. Imports only when called, and never
+    while a runtime is being imported (common.IMPORT_LOCK)."""
     try:
         import importlib
         for module_name in ('numpy._core._multiarray_umath', 'numpy.core._multiarray_umath'):   # 2.x, then 1.x
-            try: features = importlib.import_module(module_name).__cpu_features__
+            try:
+                with common.IMPORT_LOCK: features = importlib.import_module(module_name).__cpu_features__
             except (ImportError, AttributeError): continue
             return [FLAGS_NUMPY[k] for k, v in features.items() if v is True and k in FLAGS_NUMPY]
     except Exception: pass                                   # any defect: as if NumPy did not exist
