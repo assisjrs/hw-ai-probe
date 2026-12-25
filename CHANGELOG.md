@@ -13,6 +13,10 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
     the numbers of its cores (`ARM 0x41:0xd49`). `get usage` shows the same name.
   - **On Android (Termux) the processor came out as `unknown CPU`** with Python 3.13 or newer: Android is now read as Linux, which also
     gives the memory, the instructions and the disks that the system lets a program see.
+- Python API:
+  - **`ai.declared(inventory)` left out the TOPS that OpenVINO declares** (integrated GPU and NPU) when it was called without `ctx`,
+    with no error, and **`ai.measure(inventory)` stopped with an `AttributeError`**. `ctx` is now really optional in both: without it,
+    they use this machine.
 
 ## [0.5.0] - 2026-12-23
 
