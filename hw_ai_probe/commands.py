@@ -363,9 +363,20 @@ def register(con, collect):
         return _measured(r, target)
 
 
+def warning_line(w):
+    """one line, even when the text (of an exception, for example) has several"""
+    return ' | '.join(l.strip() for l in f"warning: {w['source']}: {str(w['problem']).strip()} (hint: {w['hint']})".splitlines() if l.strip())
+
+
+def read_warning(line):
+    """the {'source', 'problem', 'hint'} of a warning_line, or None when the line is not one"""
+    m = re.fullmatch(r'warning: (.+?): (.*?) \(hint: (.*)\)', line)
+    return m and {'source': m[1], 'problem': m[2], 'hint': None if m[3] == 'None' else m[3]}
+
+
 def _warn(w):
     """a system-source warning on stderr: 'warning: source: problem (hint: what to do)'; the JSON of the output does not change"""
-    print(f"warning: {w['source']}: {w['problem']} (hint: {w['hint']})", file=sys.stderr)
+    print(warning_line(w), file=sys.stderr)
 
 
 def read_skill():

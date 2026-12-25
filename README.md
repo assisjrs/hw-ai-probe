@@ -227,7 +227,7 @@ O nome da execução (`job-01` no exemplo) é escolhido por quem a inicia e vai 
 Tudo o que o console oferece também pode ser importado direto em Python (e `python -m hw_ai_probe` equivale ao comando `hw-ai-probe`):
 
 ```python
-from hw_ai_probe import benchmarks, custom, measurements, run_memory, sentinel, usage
+from hw_ai_probe import benchmark_process, benchmarks, custom, measurements, run_memory, sentinel, usage
 from hw_ai_probe.inventory import collect
 
 inv = collect()                                      # dicionário completo (schema hw-ai-probe/inventory/v3)
@@ -239,6 +239,9 @@ ram = benchmarks.memory(size_mb=64)                  # cópia em RAM validada po
 # Rodar um programa seu num chip e conferir a resposta (os campos: hw-ai-probe explain benchmark):
 # r = custom.measure(inv, ["python", "transcrever.py", "--device", "{openvino}"], "texto.txt", device="gpu.1", input="audio.wav",
 #                    compare="words", min_similarity_pct=90, timeout_s=300)   # r["status"], r["checked"], r["result"]["run_s"]…
+
+# Qualquer benchmark em um processo separado: se o chip travar, o seu programa não trava junto. Mesmos nomes e opções do comando:
+# r = benchmark_process.run("ai", ["gpu.0"], {"seconds": 1}, timeout_s=900)   # o dicionário do -o json; erro ou tempo esgotado: Error com hint
 
 # Vigiar um comando externo ou bloco Python no log auditável:
 # sentinel.watch_process("runs.jsonl", "job-01", ["python", "train.py"], expected_s=60, timeout_s=600)

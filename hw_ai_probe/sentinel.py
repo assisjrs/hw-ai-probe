@@ -29,6 +29,7 @@ TIMEOUT_EXIT_CODE = 124       # the same code as coreutils timeout
 LINES_TO_CLASSIFY = 40      # the last output lines that explain the error
 MESSAGE_SIZE = 300
 SENSORS_EVERY_S = 10.0       # the temperatures go with a heartbeat at most this often (the start and the end always have them)
+END_WAIT_S = 5.0             # after a process is ended, how long to wait for it to go: one stuck inside a driver may never go
 PS_TIMEOUT_S = 10            # macOS: ps answers in milliseconds; past this it is stuck and the start time stays unknown
 MEMORY_PEAKS = ('process_memory_mb', 'device_memory_mb')
 MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')   # as ps writes them in the C locale
@@ -164,43 +165,59 @@ def _end_tree(pid):
     if os.name == 'nt': subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True)
     else:
         import signal
-        try: os.killpg(os.getpgid(pid), signal.SIGKILL)
+        try: group = os.getpgid(pid)
+        except OSError: group = pid                    # it already ended; its session, which has its pid, may still have children in it
+        try: os.killpg(group, signal.SIGKILL)
         except OSError: pass
 
 
 def watch_process(log, run, cmd, task=None, device=None, expected_s=None, timeout_s=None, heartbeat_max_s=None, cwd=None, env=None,
-                    heartbeat_every_s=0.0, echo=None, output_file=None, sensors=None, sensors_every_s=SENSORS_EVERY_S, memory=None):
+                    heartbeat_every_s=0.0, echo=None, output_file=None, sensors=None, sensors_every_s=SENSORS_EVERY_S, memory=None, end_tree=None):
     """runs the watched command: each output line is a sign of life (at most one per heartbeat_every_s); past timeout_s,
-    it ends the tree by PID and returns TIMEOUT_EXIT_CODE; a nonzero code becomes an error classified from the output.
+    it ends the tree by PID and returns TIMEOUT_EXIT_CODE, also when the system could not end it (the message says so) and when the command
+    ended and a child of it still holds the output; a nonzero code becomes an error classified from the output. An exception here (Ctrl+C, an
+    echo that fails) ends the tree too, and propagates.
     echo: a function that receives each line (without the line ending), so the output keeps showing up for the caller (e.g. print)
     output_file: stdout goes whole to this file (the program RESULT, e.g. a JSON) and stderr is what gets watched
-    sensors: the temperatures of the run; memory: its memory peaks (see the top of this module)"""
+    sensors: the temperatures of the run; memory: its memory peaks (see the top of this module)
+    end_tree(pid, since): what ends the command, started at 'since' (None: it and the children in its session; in the library:
+    hw_ai_probe.processes.end_tree, which also reaches those in a session of their own)"""
     ex = Run(log, run, task=task, device=device, expected_s=expected_s, heartbeat_max_s=heartbeat_max_s, sensors=sensors,
              sensors_every_s=sensors_every_s, memory=memory); ex.__enter__()
-    try: return _watch(ex, cmd, timeout_s, cwd, env, heartbeat_every_s, echo, output_file)
+    try: return _watch(ex, cmd, timeout_s, cwd, env, heartbeat_every_s, echo, output_file, end_tree or (lambda pid, since: _end_tree(pid)))
     finally: ex.stop_memory()
 
 
-def _watch(ex, cmd, timeout_s, cwd, env, heartbeat_every_s, echo, output_file):
+def _watch(ex, cmd, timeout_s, cwd, env, heartbeat_every_s, echo, output_file, end_tree):
     """starts the command of a run already open and follows it to its end; gives its exit code"""
     extra = {} if os.name == 'nt' else {'start_new_session': True}
-    result = open(output_file, 'w', encoding='utf-8') if output_file else None
+    result, since = open(output_file, 'w', encoding='utf-8') if output_file else None, time.time()
     try:
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=result or subprocess.PIPE, stderr=subprocess.PIPE if result else subprocess.STDOUT,
                              text=True, encoding='utf-8', errors='replace', bufsize=1, **extra)
-    except BaseException:
+    except BaseException as e:
         if result: result.close()
-        raise
-    ex.process(p.pid)
+        ex.error(f'{type(e).__name__}: {e}'); raise
+    born = process_start(p.pid)
     watched = p.stderr if result else p.stdout
     lines, tail = queue.Queue(), collections.deque(maxlen=LINES_TO_CLASSIFY)
-    reader = threading.Thread(target=lambda: [lines.put(l) for l in watched] and None, daemon=True); reader.start()
-    try: return _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s)
+    reader = threading.Thread(target=lambda: [lines.put(l) for l in watched] and None, daemon=True)
+    def end():
+        """ends the command and says whether it is gone. After it ended by itself its pid may already belong to another program"""
+        now = process_start(p.pid)
+        if None in (born, now) or abs(now - born) <= START_DIFFERENCE_S: end_tree(p.pid, since)
+        try: p.wait(END_WAIT_S); return True
+        except subprocess.TimeoutExpired: return False
+    try:
+        ex.process(p.pid); reader.start()
+        return _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s, end)
+    except BaseException as e:                                      # Ctrl+C reaches only this process: the command is in its own session
+        end(); ex.error(f'{type(e).__name__}: {e}'); raise
     finally:
         if result: result.close()
 
 
-def _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s):
+def _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s, end):
     """the watcher loop: signs of life from the watched output, the time limit and the end (ok or a classified error)"""
     t0, last = time.time(), 0.0
     while True:
@@ -211,9 +228,9 @@ def _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s):
             if echo: echo(l.rstrip('\r\n'))
             if time.time() - last >= heartbeat_every_s: ex.heartbeat(l.strip()); last = time.time()
         elif p.poll() is not None and not reader.is_alive() and lines.empty(): break
-        if timeout_s is not None and time.time() - t0 > timeout_s and p.poll() is None:
-            _end_tree(p.pid); p.wait()
-            ex.error(f'TimeoutError: passed {timeout_s} s; stopped pid {p.pid} and its children', klass='timeout')
+        if timeout_s is not None and time.time() - t0 > timeout_s and (p.poll() is None or reader.is_alive()):
+            how = f'stopped pid {p.pid} and its children' if end() else f'pid {p.pid} was asked to end and is still running'
+            ex.error(f'TimeoutError: passed {timeout_s} s; {how}', klass='timeout')
             return TIMEOUT_EXIT_CODE
     code = p.wait()
     if code == 0: ex.tail()

@@ -207,6 +207,16 @@ def run_memory_peak(lib):
     expect(code == 0 and (sys.platform == 'darwin' or (peak or 0) >= 150), rows)
 
 
+@promise('0.6.0', 'a benchmark in a process of its own answers, refuses a wrong option and stops at its limit')
+def benchmark_apart(lib):
+    r, wrong, late = lib.api('from hw_ai_probe import benchmark_process as b\nfrom hw_ai_probe.console import Error\n'
+                             'def call(*a, **k):\n    try: return b.run(*a, warn=lambda w: None, **k)\n    except Error as e: return [e.message, e.hint]\n'
+                             'print(json.dumps([call("memory", options={"size_mb": 8}, timeout_s=120), call("memory", options={"copies": 2}), '
+                             'call("memory", timeout_s=0.01)]))')
+    lib.obeys(r, 'run benchmark memory'); expect(r['checked'] is True, r)
+    expect('--copies' in wrong[0] and wrong[1], wrong); expect('0.01 s' in late[0] and late[1], late)
+
+
 def write_log(lib, log):
     """a log with the run 'good' and the run 'bad', which ran out of memory"""
     code = lib.api('from hw_ai_probe import sentinel\nwith sentinel.Run(sys.argv[1], "good", expected_s=30) as run: run.heartbeat("half")\n'

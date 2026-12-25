@@ -77,6 +77,9 @@ program's environment (`from hw_ai_probe import sentinel`).
 - To keep the memory peak of the run, add `memory=run_memory.watcher(inventory.collect())` to either one (`from hw_ai_probe import
   inventory, run_memory`): `process_memory_mb` (RAM) and `device_memory_mb` (the chip given in `device`).
 
+To run a benchmark from a Python program that must not hang with the chip, use `benchmark_process.run("ai", ["gpu.0"], {"seconds": 1},
+timeout_s=900)` (`from hw_ai_probe import benchmark_process`): the result of `-o json`, or an `Error` with a hint, also past the limit.
+
 Then read it with `get runs`, `get health` and `logs run`.
 
 The same API keeps a file of measurements per task and device (`measurements.load`, `register`, `write`); it has no command

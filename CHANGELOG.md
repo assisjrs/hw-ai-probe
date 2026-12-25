@@ -28,6 +28,14 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
   the memory the system can promise to programs, so with little of it left the benchmark could make other programs fail. The card is
   now left out, with how much is needed and how much is free in `problem`. Nothing changes where the system has no such
   limit (macOS, and Linux unless `vm.overcommit_memory` is 2). In Python, `usage.commit_available_mb()` reads that number alone.
+- **`benchmark_process.run(benchmark, devices, options, timeout_s=…)` in Python:** runs any `run benchmark` in a process of its own and gives
+  the dict of its `-o json`. Past the time limit (30 minutes, if you give none) it ends that process and its children, so a chip that
+  hangs no longer holds your program. A wrong option, a failure and the time limit raise `Error` with a hint; the warnings, such as a machine on
+  battery, go to `warn`; with `log`, the run is in the sentinel log like any other (ADR-0037).
+
+### Changed
+- **`sentinel.watch_process` ends the command when the program that watches it stops with an exception** (Ctrl+C, an `echo` that fails). It used to
+  leave the command running and the run without an end in the log. A command that does not start is now an `error` in the log too.
 
 ### Fixed
 - AI benchmark:
@@ -49,6 +57,8 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
   - **`ai.declared(inventory)` left out the TOPS that OpenVINO declares** (integrated GPU and NPU) when it was called without `ctx`,
     with no error, and **`ai.measure(inventory)` stopped with an `AttributeError`**. `ctx` is now really optional in both: without it,
     they use this machine.
+  - **`sentinel.watch_process` could wait forever past `timeout_s`**: when the system could not end the command (one stuck inside a driver), and when
+    the command had ended and a child of it still held its output. It now gives up in both cases, and the log says if the process is still running.
 
 ## [0.5.0] - 2026-12-23
 
