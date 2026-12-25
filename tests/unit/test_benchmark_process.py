@@ -1,6 +1,6 @@
 """A benchmark in a process of its own: its result, its errors, its warnings and its time limit. The child is a small script here (fake), so no chip
 is needed; tests/integration/test_benchmark_process_real.py runs the real command."""
-import json, os, signal, sys, time, types
+import json, os, signal, sys, tempfile, time, types
 
 import pytest
 
@@ -160,7 +160,7 @@ def test_the_log_is_the_one_of_the_sentinel(child, tmp_path):
 
 
 def test_without_a_log_nothing_is_left_behind(child, tmp_path, monkeypatch):
-    child("print('{}')"); monkeypatch.setattr(bp.tempfile, 'tempdir', str(tmp_path)); monkeypatch.chdir(tmp_path)
+    child("print('{}')"); monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path)); monkeypatch.chdir(tmp_path)
     bp.run('ai'); assert os.listdir(tmp_path) == []
 
 

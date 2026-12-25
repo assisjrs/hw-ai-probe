@@ -65,6 +65,8 @@ which adds two fields to the runs and changes none of the existing ones.
 - Custom benchmark:
   - **On Windows, a program of `run benchmark custom` that passed `--timeout-s` could go on running,** and the command stopped now and then with an
     `ArgumentError`: the reading of its memory and the end of the program got in each other's way. The program and its children are now ended.
+  - **A program that could not be ended left a temporary folder behind on Windows:** a later benchmark now removes it, a day after the
+    program that made it ended (ADR-0039).
 - Python API:
   - **`ai.declared(inventory)` left out the TOPS that OpenVINO declares** (integrated GPU and NPU) when it was called without `ctx`,
     with no error, and **`ai.measure(inventory)` stopped with an `AttributeError`**. `ctx` is now really optional in both: without it,

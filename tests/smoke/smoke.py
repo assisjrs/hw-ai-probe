@@ -486,6 +486,19 @@ def benchmark_apart(lib):
     expect('--copies' in wrong[0] and wrong[1], wrong); expect('0.01 s' in late[0] and late[1], late)
 
 
+@promise('0.6.0', 'a benchmark removes the old temporary folder of a program that ended, and no other')
+def leftovers(lib):
+    root = lib.new('temporary'); root.mkdir()
+    old, recent, alive, left = lib.api('import os, subprocess, tempfile\nfrom hw_ai_probe import benchmark_process\n'
+                                       'p = subprocess.Popen([sys.executable, "-c", ""]); p.wait(); tempfile.tempdir = root = sys.argv[1]\n'
+                                       'names = [f"hw-ai-probe-{p.pid}-old", f"hw-ai-probe-{p.pid}-recent", f"hw-ai-probe-{os.getpid()}-old"]\n'
+                                       'for n in names: os.mkdir(os.path.join(root, n))\n'
+                                       'for n in names[::2]: os.utime(os.path.join(root, n), (1, 1))\n'
+                                       'benchmark_process.run("memory", options={"size_mb": 8}, warn=lambda w: None, timeout_s=120)\n'
+                                       'print(json.dumps([*names, os.listdir(root)]))', root)
+    expect(sorted(left) == sorted([recent, alive]), 'left', left, 'had', [old, recent, alive])
+
+
 @promise('0.6.0', 'run benchmark vram does not fill a card when the system has little memory left to promise')
 def vram_with_little_commit(lib):
     free = lib.api('from hw_ai_probe import usage\nprint(json.dumps([usage.commit_available_mb(), usage.system_memory()["commit_available_mb"]]))')

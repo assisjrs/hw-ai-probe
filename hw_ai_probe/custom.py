@@ -9,9 +9,9 @@ where the program writes its answer; without one, the answer is what it prints o
 backend, {cuda} or {openvino}: the name of the chip in that runtime (0, GPU.1). The program also gets HW_AI_PROBE_DEVICE and
 HW_AI_PROBE_DEVICE_<BACKEND> in its environment, and HW_AI_PROBE_WORK_TIME_FILE: a file where it may write, in seconds, how long the work
 took without the loading. A wrong call raises Error before anything runs; a program that fails is a result."""
-import contextlib, math, os, re, subprocess, tempfile, time
+import contextlib, math, os, re, subprocess, time
 
-from hw_ai_probe import compare as _compare, power, processes, run_memory, screen, sentinel
+from hw_ai_probe import compare as _compare, power, processes, run_memory, screen, sentinel, temporary
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import backends as _backends, common
 
@@ -256,7 +256,7 @@ def measure(inventory, command, expected, device=None, input=None, answer=None, 
     def watch(pid, since):
         with run_memory.Sampler(read, usage_every_s) as u, run_memory.Sampler(lambda: processes.tree_memory_mb(pid, since), run_memory.MEMORY_EVERY_S) as m: yield
         readings.extend(u.readings); memory.extend(m.readings)
-    with tempfile.TemporaryDirectory(prefix='hw-ai-probe-', ignore_cleanup_errors=True) as scratch:
+    with temporary.folder() as scratch:
         work_file = os.path.join(scratch, 'work_s')
         done = _run(command, timeout_s, cwd, {**env, WORK_TIME_VARIABLE: work_file}, watch)
         reported, note = _reported_work(work_file, done['run_s'])

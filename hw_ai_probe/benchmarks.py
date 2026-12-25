@@ -221,9 +221,12 @@ def given_folder(folder, hint, home=None):
     return shown
 
 
+SCRATCH_START = 'hw-ai-probe-'
+
+
 def scratch_prefix(pid=None):
     """how the name of every temporary file or folder that a benchmark makes in the folder given starts: it says which process made it"""
-    return f'hw-ai-probe-{pid or os.getpid()}-'
+    return f'{SCRATCH_START}{pid or os.getpid()}-'
 
 
 def remove_scratch(folder, pid):

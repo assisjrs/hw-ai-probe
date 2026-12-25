@@ -45,3 +45,4 @@ não é óbvia pela leitura.
 | [0036](0036-int4-em-fp32-quando-o-fp16-desempacota.md) | O teste int4 tenta o cálculo em fp32 quando em fp16 o runtime desempacota os pesos | Aceito |
 | [0037](0037-benchmark-em-processo-separado.md) | Um benchmark pode rodar em um processo separado, com tempo-limite | Aceito |
 | [0038](0038-commit-livre-antes-de-encher-a-placa.md) | O commit livre é conferido antes de encher a placa | Aceito |
+| [0039](0039-sobras-de-pastas-temporarias.md) | O próximo benchmark remove as pastas temporárias que um anterior não conseguiu remover | Aceito |
