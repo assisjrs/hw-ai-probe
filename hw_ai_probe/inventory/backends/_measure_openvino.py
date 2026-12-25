@@ -23,7 +23,7 @@ INT4_K = 16384                 # matrix × vector with int4 weights, like an LLM
 INT4_BLOCKS = 16               # the int4 weights and their NumPy reference are built in this many blocks of rows: the whole matrix in
                                # int8 or float32 never sits in RAM (it took ~20x the weights: 1024 MB of weights passed 13 GB)
 INT4_RAM_FACTOR = 2            # a compiled model that takes more RAM than this many times the int4 weights holds them unpacked (bf16
-                               # is 4x, fp32 8x), even when it shows them in i4: its bandwidth is not half a byte per weight (ADR-0025)
+                               # is 4x, fp32 8x), even when it shows them in i4: its bandwidth is not half a byte per weight (ADR-0034)
 # the bandwidth: several sizes the library picks above twice the cache, and the best counts (on the integrated GPU, the runtime
 # switches path with giant weights and the 'bandwidth' drops because of software — in one measurement, 128 MB → 45 GB/s and
 # 512 MB → 7 GB/s —, so a single size will not do)
@@ -331,6 +331,23 @@ def _int4_data(rng, n, k, vv):
     return packed, scale, ref
 
 
+def _int4_compiled(core, dev, model, mb, label, notes):
+    """(the compiled int4 model, what _int4_weights says of it), or (None, None) when the runtime unpacks the weights. It is asked for in
+    fp16 and, only if that unpacks them, in fp32: on a CPU with AVX-512 FP16, OpenVINO 2026.5 unpacks the weights to compute in fp16 and
+    keeps them packed in fp32 (ADR-0034). The RAM is always compared with what the process held before the first try: RAM that did not
+    come back would hide what the second one takes"""
+    ram_before = _rss_mb()
+    for precision, config in (('fp16', {'INFERENCE_PRECISION_HINT': 'f16'}), ('fp32', F32_OUTPUT)):
+        cm = core.compile_model(model, dev, {'PERFORMANCE_HINT': 'LATENCY', **config}); ram_after = _rss_mb(); weights = _int4_weights(cm)
+        if weights is False: notes.append(f'{label}: weights unpacked by the runtime in {precision} (not counted)')
+        elif weights and None not in (ram_before, ram_after) and ram_after - ram_before > INT4_RAM_FACTOR * mb:
+            notes.append(f'{label}: the model compiled in {precision} took {ram_after - ram_before} MB of RAM for {mb} MB of int4 weights '
+                         '(weights unpacked by the runtime, not counted)')
+        else: return cm, weights
+        cm = None; gc.collect()                                             # its RAM comes back before the next try
+    return None, None
+
+
 def _int4(core, dev, rng, seconds, out, mb):
     """the generation of an LLM with int4 weights (matrix × vector; the weight compression pattern OpenVINO recognizes: i4
     constant → convert → × per-channel scale); measures the GB/s of the compressed weights and the TOPS; checked against NumPy. Outside the score"""
@@ -345,13 +362,9 @@ def _int4(core, dev, rng, seconds, out, mb):
         packed, scale, ref = _int4_data(rng, n, k, vv)
         w = op.multiply(op.convert(op.constant(ov.Tensor(packed, [n, k], ov.Type.i4)), ov.Type.f16), op.constant(scale.astype(np.float16)))
         v = op.parameter([1, k], ov.Type.f32, name='v')
-        model = ov.Model([op.matmul(v, op.convert(w, ov.Type.f32), False, True)], [v]); ram_before = _rss_mb()
-        cm = core.compile_model(model, dev, {'PERFORMANCE_HINT': 'LATENCY', 'INFERENCE_PRECISION_HINT': 'f16'})
-        ram_after = _rss_mb(); weights = _int4_weights(cm)
-        if weights is False: out['check'].append(f'{label}: weights unpacked by the runtime (not counted)'); return
-        if weights and None not in (ram_before, ram_after) and ram_after - ram_before > INT4_RAM_FACTOR * mb:
-            out['check'].append(f'{label}: the compiled model took {ram_after - ram_before} MB of RAM for {mb} MB of int4 weights '
-                                '(weights unpacked by the runtime, not counted)'); return
+        model = ov.Model([op.matmul(v, op.convert(w, ov.Type.f32), False, True)], [v])
+        cm, weights = _int4_compiled(core, dev, model, mb, label, out['check'])
+        if cm is None: return
         t['runs_as'] = 'int4' if weights else None                            # the weights precision; None: the runtime does not show it
         if weights is None: out['check'].append(f'{label}: this runtime does not show the weights format')
         r = cm.create_infer_request(); t0 = time.perf_counter(); y = r.infer({0: vv})[0]; first_s = time.perf_counter() - t0

@@ -172,6 +172,47 @@ def test_int4_weights_the_runtime_unpacked_in_ram_are_not_counted(mod, monkeypat
     assert out['tests'][0]['checked'] is True
 
 
+def _int4_by_precision(monkeypatch, mod, growth_mb, released=True, factor=1):
+    """the int4 test (1 MB of weights) on a runtime whose compiled model takes growth_mb[precision asked for] of RAM; 'released': whether that RAM
+    comes back when the model is dropped. Returns the test, the notes and the precisions asked for, in order"""
+    np = pytest.importorskip('numpy'); core, _ = _int4_runtime(monkeypatch, mod, factor); answer = core.compile_model().answer
+    asked, ram = [], {'mb': 600}
+    class Compiled(_Measured):
+        def __init__(self, grown):
+            super().__init__(answer); self.ops = [_Op(layerType='Const', runtimePrecision='i4')]; self.grown = grown; ram['mb'] += grown
+        def __del__(self): ram['mb'] -= self.grown if released else 0
+    def compile_model(model, dev, config):
+        asked.append(config['INFERENCE_PRECISION_HINT']); return Compiled(growth_mb[asked[-1]])
+    core.compile_model = compile_model; monkeypatch.setattr(mod, '_rss_mb', lambda: ram['mb'])
+    out = {'tests': [], 'check': []}
+    mod._int4(core, 'CPU', np.random.default_rng(0), 0.01, out, 1)
+    return out['tests'][0], out['check'], asked
+
+
+def test_int4_weights_unpacked_for_fp16_are_measured_in_fp32(mod, monkeypatch):
+    """OpenVINO 2026.5 on a CPU with AVX-512 FP16 unpacks the int4 weights when asked to compute in fp16 (8x their size in RAM) and keeps them
+    packed in fp32: the test gave up at the first and such a CPU had no int4 measure"""
+    test, notes, asked = _int4_by_precision(monkeypatch, mod, {'f16': 8, 'f32': 1})
+    assert asked == ['f16', 'f32']
+    assert test['checked'] is True and test['runs_as'] == 'int4' and test['bandwidth_gb_s'] is not None, notes
+    assert any('8 MB of RAM for 1 MB of int4 weights' in n and 'fp16' in n for n in notes), notes      # why it was not measured in fp16
+    test, _, _ = _int4_by_precision(monkeypatch, mod, {'f16': 8, 'f32': 1}, factor=2)
+    assert test['checked'] is False                                        # a wrong answer in fp32 does not count either
+
+
+def test_int4_weights_kept_packed_in_fp16_are_not_measured_again(mod, monkeypatch):
+    """fp32 is only for a runtime that unpacked the weights: the chips that keep them packed go on being measured as before"""
+    test, _, asked = _int4_by_precision(monkeypatch, mod, {'f16': 1, 'f32': 1})
+    assert asked == ['f16'] and test['checked'] is True
+
+
+def test_the_fp32_try_does_not_hide_weights_unpacked_again(mod, monkeypatch):
+    """if the RAM of the first model did not come back, the second reuses it and seems to take nothing: the RAM is compared with what
+    the process held before the first one, so that unpacked weights never count"""
+    test, _, asked = _int4_by_precision(monkeypatch, mod, {'f16': 8, 'f32': 0}, released=False)
+    assert asked == ['f16', 'f32'] and test['checked'] is False
+
+
 def test_the_bandwidth_matrix_is_not_copied_on_the_host(mod, monkeypatch):
     """the bandwidth matrix used to be drawn and then scaled into a second array (twice its size in RAM at once)"""
     np = pytest.importorskip('numpy')
