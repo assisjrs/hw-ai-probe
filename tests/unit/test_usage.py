@@ -354,3 +354,10 @@ def test_a_sample_does_not_wake_a_card_that_sleeps(monkeypatch):
         assert [r['device'] for r in rows] == ['memory', 'cpu.0', 'gpu.0']
     usage.sample(inv, device='gpu.0', read_sys=lambda rel: 'suspended' if rel.endswith('runtime_status') else None)
     assert asked == [False, True, True]                     # the chip about to be used is read: its memory before the job is the baseline
+
+
+def test_outside_windows_the_cpu_name_is_the_one_of_the_inventory():
+    """get usage read /proc/cpuinfo on its own, and on ARM its cpu.0 had no name while the inventory's had one"""
+    inv = {'devices': [{'type': 'cpu', 'id': 'cpu.0', 'name': 'Neoverse-N2'}]}
+    rows = usage.read(system='Linux', inventory=lambda: inv, readings=lambda: [], cpu=lambda: {})
+    assert next(r for r in rows if r['device'] == 'cpu.0')['name'] == 'Neoverse-N2'

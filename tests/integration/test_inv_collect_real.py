@@ -20,6 +20,14 @@ def test_smoke_real_inventory_only_checks_the_shape():
     json.dumps(inv)
 
 
+def test_the_real_linux_processor_is_one_and_has_a_name():
+    """on 64-bit ARM /proc/cpuinfo gives no name, and the processor came out without one, or twice when OpenVINO is installed"""
+    import platform, pytest
+    if platform.system() != 'Linux': pytest.skip('the reading of /proc/cpuinfo is Linux-only')
+    cpus = [d for d in inventory.collect()['devices'] if d['type'] == 'cpu']
+    assert len(cpus) == 1 and cpus[0]['name'] and cpus[0]['name'] != 'unknown CPU', cpus
+
+
 def test_real_pcie_link_only_checks_the_shape():
     """the real device manager (Windows) or nothing; each link with the generation and the lanes, integers or null"""
     import os, pytest

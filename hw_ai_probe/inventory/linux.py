@@ -1,5 +1,6 @@
 """Linux: /proc/cpuinfo (the flags are the instructions), /proc/meminfo, /sys/class/drm, /sys/class/accel, /sys/block,
-/proc/asound/cards and, if present, lspci (names and vendors; accelerators and audio without a driver). The memory modules come from the DMI table
+/proc/asound/cards and, if present, lspci (names and vendors; accelerators and audio without a driver) and lscpu (the name of a CPU that
+/proc/cpuinfo does not name, as on 64-bit ARM). The memory modules come from the DMI table
 that systemd's udev reads and leaves readable by everyone (no root, no dmidecode); without udev, 'modules' stays empty; without lspci, GPU/NPU
 come in with the PCI ids in place of the name.
 Paths are read starting from ctx.root, so tests can use a fake tree."""
@@ -34,6 +35,27 @@ def in_virtual_machine(flags):
     return 'hypervisor' in flags
 
 
+LSCPU = ['env', 'LC_ALL=C', 'lscpu']                                 # its labels are translated in other languages
+
+
+def _name_from_lscpu(ctx):
+    """the CPU name lscpu knows, one for each kind of core ('Cortex-A55 + Cortex-A76'); None without lscpu or when it does not know ('-')"""
+    text = (ctx.run_cmd(LSCPU) or '') if ctx.find('lscpu') else ''
+    names = re.findall(r'^\s*Model name:[ \t]*(\S.*?)\s*$', text, re.M)
+    return ' + '.join(dict.fromkeys(n for n in names if n != '-')) or None
+
+
+def _name_from_ids(txt):
+    """'ARM 0x41:0xd05 + 0x41:0xd0b': the implementer and part numbers of each kind of core (only ARM has them); None without them"""
+    ids = re.findall(r'^CPU implementer\s*:\s*(\S+)(?:\n.+)*?\nCPU part\s*:\s*(\S+)', txt, re.M)
+    return 'ARM ' + ' + '.join(dict.fromkeys(f'{i}:{p}' for i, p in ids)) if ids else None
+
+
+def _cpu_name(ctx, txt, d):
+    """the name /proc/cpuinfo gives (d: its first processor); where it gives none, as on 64-bit ARM, lscpu's, else the ids"""
+    return d.get('model name') or _name_from_lscpu(ctx) or d.get('Hardware') or d.get('Processor') or _name_from_ids(txt)
+
+
 def _cpu(ctx):
     txt = ctx.read('proc/cpuinfo')
     if not txt: return basic_cpu(ctx)
@@ -41,7 +63,7 @@ def _cpu(ctx):
     threads = len(re.findall(r'^processor\s*:', txt, re.M)) or None
     instruction_set = instructions.from_flags(flags)
     model = f"Family {d['cpu family']} Model {d.get('model', '?')} Stepping {d.get('stepping', '?')}" if 'cpu family' in d else None
-    return new_device('cpu', name=d.get('model name') or d.get('Hardware') or d.get('Processor'), vendor=d.get('vendor_id') or d.get('CPU implementer'),
+    return new_device('cpu', name=_cpu_name(ctx, txt, d), vendor=d.get('vendor_id') or d.get('CPU implementer'),
                        model=model, instructions=instruction_set, precisions=instructions.cpu_precisions(instruction_set),
                        raw={'core_count': int(d['cpu cores']) if d.get('cpu cores', '').isdigit() else None, 'thread_count': threads,
                             'base_clock_mhz': _base_clock(ctx, d, flags), 'cache_mb': largest_cache_mb(ctx.read, ctx.list_all), **_hybrid(ctx)})

@@ -139,16 +139,12 @@ def linux_cpu_temperature(root='/'):
     return round(max(temps), 1) if temps else None
 
 
-def _cpu_name():
-    if os.name == 'nt': return common._default_registry(r'HARDWARE\DESCRIPTION\System\CentralProcessor\0', 'ProcessorNameString')
-    try:
-        with open('/proc/cpuinfo', encoding='utf-8') as f:
-            return next((l.split(':', 1)[1].strip() for l in f if l.lower().startswith('model name')), None)
-    except OSError: return None
+def _windows_cpu_name():
+    return common._default_registry(r'HARDWARE\DESCRIPTION\System\CentralProcessor\0', 'ProcessorNameString')
 
 
-def _cpu_row(c):
-    return {'device': 'cpu.0', 'name': (_cpu_name() or '').strip() or None, 'utilization_pct': c.get('utilization_pct'), 'memory_used_mb': None,
+def _cpu_row(c, name):
+    return {'device': 'cpu.0', 'name': (name or '').strip() or None, 'utilization_pct': c.get('utilization_pct'), 'memory_used_mb': None,
             'shared_memory_used_mb': None, 'memory_mb': None, 'temperature_c': c.get('temperature_c'), 'clock_mhz': c.get('clock_mhz'),
             'pcie_generation': None, 'pcie_lane_count': None, **NO_COMMIT}
 _LUID = re.compile(r'luid_(0x[0-9a-f]+_0x[0-9a-f]+)', re.I)
@@ -394,7 +390,9 @@ def read(dxgi=None, system=None, dxcore=None, inventory=None, readings=None, cou
     device_readings = (readings or gpu_usage.read_devices)()
     if system != 'Windows':
         c = (cpu or (linux_cpu if system == 'Linux' else (lambda: {})))()
-        return out + [_cpu_row(c)] + _by_plugins((inventory or _process_inventory)(), device_readings, read_sys)
+        inv = (inventory or _process_inventory)()
+        name = next((d.get('name') for d in inv.get('devices') or [] if d['type'] == 'cpu'), None)
+        return out + [_cpu_row(c, name)] + _by_plugins(inv, device_readings, read_sys)
     samples = (counters or pdh_counters)() or []
     if not samples and warn:                                     # without counters (sandbox, service turned off), usage comes out null
         warn({'source': 'pdh', 'problem': 'the performance counters gave no data: utilization of CPU, GPU and NPU is unknown (null)',
@@ -407,4 +405,4 @@ def read(dxgi=None, system=None, dxcore=None, inventory=None, readings=None, cou
     try: links = (pcie or _win.pcie_links)() or {}
     except Exception: links = {}                                # noqa: BLE001 — without the link, the other numbers still hold
     rows = _with_link(devices(adapters(samples), dxgi_adapters, core), dxgi_adapters, links)
-    return out + [_cpu_row(windows_cpu(samples))] + _with_card_tool(rows, device_readings)
+    return out + [_cpu_row(windows_cpu(samples), _windows_cpu_name())] + _with_card_tool(rows, device_readings)
