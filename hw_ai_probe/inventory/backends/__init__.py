@@ -39,11 +39,22 @@ def run_all(ctx):
 
 
 # ---------------- who measures each chip (the inventory hint and run benchmark ai use the same rule) ----------------
+def accepts(mod, d):
+    """whether this plugin's runtime was made for this chip: its type is in MEASURED_TYPES (without it, every AI type) and, when the
+    plugin has can_measure(d), the plugin accepts it (the vendor a runtime runs on is known only by its plugin)"""
+    return d['type'] in getattr(mod, 'MEASURED_TYPES', AI_TYPES) and (not hasattr(mod, 'can_measure') or mod.can_measure(d))
+
+
 def measuring(d, plugins=None):
-    """the backends whose plugin can measure this chip: its type is in MEASURED_TYPES (without it, every AI type) and, when the plugin
-    has can_measure(d), the plugin accepts this chip (the vendor a runtime runs on is known only by its plugin)"""
-    return [name for name, mod in (plugins if plugins is not None else discover()) if hasattr(mod, 'measure')
-            and d['type'] in getattr(mod, 'MEASURED_TYPES', AI_TYPES) and (not hasattr(mod, 'can_measure') or mod.can_measure(d))]
+    """the backends whose plugin can measure this chip"""
+    return [name for name, mod in (plugins if plugins is not None else discover()) if hasattr(mod, 'measure') and accepts(mod, d)]
+
+
+def usable(d, plugins=None):
+    """the 'backends' entries of the chip without the runtimes that list it but were not made for it, which never measure it
+    (ADR-0034); an entry with no plugin here stays"""
+    known = dict(plugins if plugins is not None else discover())
+    return [b for b in d.get('backends') or [] if b['name'] not in known or accepts(known[b['name']], d)]
 
 
 def measure_hints(plugins=None):
@@ -78,7 +89,7 @@ def compute_hint(d, hints=None, measured=(), plugins=None):
     plugins = plugins if plugins is not None else discover()
     hints = hints if hints is not None else measure_hints(plugins)
     bw_only = bandwidth_only(plugins)
-    listed = [b['name'] for b in d.get('backends') or [] if b['name'] in hints and b['name'] not in bw_only and b['name'] not in measured]
+    listed = [b['name'] for b in usable(d, plugins) if b['name'] in hints and b['name'] not in bw_only and b['name'] not in measured]
     if listed: return 'for TOPS and score: ' + hint_text(d, hints, listed)
     compute = [n for n in measuring(d, plugins) if n not in bw_only]
     return 'for TOPS and score, ' + install_text(compute) if compute else None

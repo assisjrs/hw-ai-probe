@@ -18,8 +18,7 @@ def job_plugins(job):
 
 def runtimes_of(d, plugins):
     """[(backend, target, plugin)] of the runtimes of this chip that can run the job, in the chip's backend order"""
-    return [(b['name'], ai._target(b), plugins[b['name']]) for b in d.get('backends') or [] if b['name'] in plugins
-            and (not hasattr(plugins[b['name']], 'can_measure') or plugins[b['name']].can_measure(d))]
+    return [(b['name'], ai._target(b), plugins[b['name']]) for b in _backends.usable(d, plugins.items()) if b['name'] in plugins]
 
 
 def no_runtime(d, plugins, backends=None):

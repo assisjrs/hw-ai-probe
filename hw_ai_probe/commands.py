@@ -4,7 +4,7 @@ import contextlib, errno, json, os, re, shlex, signal, sys, tempfile, threading
 
 from hw_ai_probe import ai, benchmarks, chips, compare, concurrency, custom, image, screen, sentinel, video, vram
 from hw_ai_probe.console import Error
-from hw_ai_probe.inventory import common
+from hw_ai_probe.inventory import backends, common
 
 COLUMNS = ('id', 'type', 'name', 'memory_mb', 'backends')
 DEVICE_FIELDS = {
@@ -408,7 +408,7 @@ def _measured_by(inv, ids, runtimes, ai):
     is; otherwise an error before measuring (the chip used to vanish from the result, with exit 0 and no reason)"""
     chips = [d for d in inv.get('devices') or [] if d['type'] in ai.AI_TYPES and (not ids or d['id'] in ids)]
     known = set(ai.plugin_meters())
-    own = lambda d: sorted({b['name'] for b in d.get('backends') or [] if b['name'] in known})
+    own = lambda d: sorted({b['name'] for b in backends.usable(d) if b['name'] in known})
     asked = ', '.join(runtimes)
     if ids:
         for d in chips:
@@ -572,7 +572,6 @@ def register_config(con):
 
     @con.command('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', fields=CONFIG_FIELDS, options=())
     def _backend_python(names, options, rest):
-        from hw_ai_probe.inventory import backends
         plugins = {n: m for n, m in backends.discover() if getattr(m, 'MODULE', None)}
         modules = {n: m.MODULE for n, m in plugins.items()}
         with_module = ', '.join(sorted(modules))

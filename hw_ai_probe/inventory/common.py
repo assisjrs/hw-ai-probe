@@ -294,7 +294,8 @@ def integrate(devs, findings):
 def give_hints(devs, plugins):
     """an accelerator (gpu, npu) with no backend gets the hint of what to install, from the first plugin that knows (the vendor lives in the plugin).
     When that runtime already answered for another device, it is installed: the hint says it does not list this one instead. One listed
-    only by runtimes that measure no compute (Vulkan, ADR-0024) gets what would give it TOPS and a score; its backends stay"""
+    only by runtimes that measure no compute (Vulkan, ADR-0024), or that were made for other chips (ADR-0034), gets what would give it
+    TOPS and a score; its backends stay"""
     answered = {b['name'] for x in devs for b in x['backends']}
     for d in devs:
         if d['type'] not in ('gpu', 'npu') or d['backends'] or d['hint']: continue
@@ -307,8 +308,8 @@ def give_hints(devs, plugins):
             if h: d['hint'] = h; break
     from hw_ai_probe.inventory import backends                          # the rule of who measures each chip (here: hints only)
     bw_only = backends.bandwidth_only(plugins)
-    for d in devs:                                                       # listed only by a runtime that measures no compute (Vulkan)
-        if d['type'] in ('gpu', 'npu') and d['backends'] and not d['hint'] and {b['name'] for b in d['backends']} <= bw_only:
+    for d in devs:                                                       # no runtime that measures its compute (only Vulkan, or one not made for it)
+        if d['type'] in ('gpu', 'npu') and d['backends'] and not d['hint'] and {b['name'] for b in backends.usable(d, plugins)} <= bw_only:
             d['hint'] = backends.compute_hint(d, plugins=plugins)
 
 
