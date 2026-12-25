@@ -79,6 +79,7 @@ def test_the_reading_stops_when_the_run_ends(tmp_path):
     with s.Run(log, 'a', memory=watcher(series((1, 1)))): pass
     s.watch_process(log, 'b', [sys.executable, '-c', 'pass'], memory=watcher(series((1, 1))))
     with pytest.raises(OSError): s.watch_process(log, 'c', [str(tmp_path / 'missing')], memory=watcher(series((1, 1))))
+    with pytest.raises(OSError): s.watch_process(log, 'e', [sys.executable, '-c', 'pass'], output_file=str(tmp_path / 'no folder' / 'out'), memory=watcher(series((1, 1))))
     def interrupted(line): raise KeyboardInterrupt
     with pytest.raises(KeyboardInterrupt): s.watch_process(log, 'd', [sys.executable, '-c', 'print(1)'], echo=interrupted, memory=watcher(series((1, 1))))
     deadline = time.time() + 5
