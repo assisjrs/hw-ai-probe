@@ -112,6 +112,24 @@ def test_the_source_says_when_the_bandwidth_is_the_system_ram():
     assert r['gpu.0']['declared_source'] is None and r['gpu.0']['declared_memory_bandwidth_gb_s'] is None   # discrete, no entry: nothing declared
 
 
+def test_declared_without_a_context_still_asks_the_runtimes(monkeypatch):
+    """without ctx, a plugin that needs one (OpenVINO) reported nothing: the declared TOPS of the integrated GPU and of the NPU came
+    out as None, with no error, for whoever called ai.declared(inventory) from Python. A given context is used as it is"""
+    class FakeCtx: pass
+    received = []
+
+    def capability(ctx):
+        received.append(ctx)
+        return [{'backend': 'openvino', 'device': 'NPU', 'declared_int8_tops': 11.5, 'declared_fp16_tops': 5.7,
+                 'declared_memory_bandwidth_gb_s': None, 'declared_source': 'fake'}] if ctx else []
+    monkeypatch.setattr(ai._backends, 'discover', lambda: [('fake', types.SimpleNamespace(capability=capability))])
+    monkeypatch.setattr(common, 'Ctx', FakeCtx)
+    r = {x['device']: x for x in ai.declared(_inventory())}
+    assert r['npu.0']['declared_int8_tops'] == 11.5 and isinstance(received[0], FakeCtx)
+    mine = object(); ai.declared(_inventory(), ctx=mine)
+    assert received[1] is mine
+
+
 # ---------------- score ----------------
 def test_the_reference_is_worth_1000_and_the_score_grows_without_a_cap():
     ref = ai.REFERENCE
