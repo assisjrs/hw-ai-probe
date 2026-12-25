@@ -1,7 +1,7 @@
 """Sentinel: sensors of the time spent in a run that say whether it got stuck, the errors it had and logs an AI can audit
 (health check). An isolated module of the library: each run becomes
 events in a JSONL log in English (start, heartbeat, end, error), in the file the caller points to; health comes from reading the log."""
-import json, subprocess, sys
+import json, subprocess, sys, time
 
 import pytest
 
@@ -266,3 +266,23 @@ def test_on_macos_ps_is_asked_in_utc_and_in_the_c_locale(monkeypatch):
     assert s._lstart(77) == 'Tue Dec 15 02:31:23 2026\n'
     cmd, kw = calls[0]
     assert cmd == ['ps', '-p', '77', '-o', 'lstart='] and kw['env']['TZ'] == 'UTC' and kw['env']['LC_ALL'] == 'C' and kw['timeout']
+
+
+def test_a_child_of_an_ended_command_that_holds_the_output_does_not_escape_the_limit(tmp_path):
+    """the command ended and its child kept the output open: the limit was not looked at and the watcher waited for that child"""
+    log = str(tmp_path / 'l'); t0 = time.time()
+    command = "import subprocess, sys; print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']).pid)"; pids = []
+    code = s.watch_process(log, 'r', [sys.executable, '-c', command], timeout_s=3, echo=pids.append)
+    assert code == s.TIMEOUT_EXIT_CODE and time.time() - t0 < 40
+    if sys.platform != 'win32':                                      # there, processes.end_tree reaches it (hw_ai_probe.benchmark_process)
+        while s.process_alive(int(pids[0])) and time.time() - t0 < 40: time.sleep(.05)        # the system collects it when it can
+        assert not s.process_alive(int(pids[0]))
+
+
+def test_an_exception_in_the_watcher_ends_the_command(tmp_path):
+    """Ctrl+C reaches only the watcher: the command, in a session of its own, went on with no one watching it"""
+    log, pids = str(tmp_path / 'l'), []
+    def stop(line): pids.append(int(line)); raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        s.watch_process(log, 'r', [sys.executable, '-c', 'import os, time; print(os.getpid(), flush=True); time.sleep(60)'], echo=stop)
+    assert not s.process_alive(pids[0]) and s.health(log)[0]['error_class'] == 'interrupted'

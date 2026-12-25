@@ -105,6 +105,30 @@ with the chips idle.
   does not exist is an error (exit code 2). A program that leaves a child behind holding its output runs until that child ends or the
   time limit. Ending the command itself (Ctrl+C, `SIGTERM`) ends the program too, except on Windows when the command is killed.
 
+## A benchmark in a process of its own
+
+`benchmark_process.run(benchmark, devices, options, ...)` is `run benchmark` for a Python program that cannot afford to hang with a chip
+(ADR-0037). It gives the dict of `-o json`.
+
+```python
+from hw_ai_probe import benchmark_process
+from hw_ai_probe.console import Error
+
+try:
+    r = benchmark_process.run('ai', ['gpu.0'], {'seconds': 1, 'backend': 'cuda'}, timeout_s=900, warn=print,
+                              log='runs.jsonl', run='bench-01', device='gpu.0', expected_s=300)
+except Error as e: print(e.message, e.hint)          # a wrong option, a failure or the time limit
+```
+
+- **`options`** are those of the command, with `_` or `-` (`{'size_mb': 64}`); `command` is the program of `run benchmark custom`, a list. That
+  benchmark has a limit of its own for the program (`{'timeout_s': 600}` in `options`), which has to fit in the `timeout_s` of the call.
+- **`timeout_s`** covers the whole benchmark: the inventory, every chip and every test. Past it, the process and its descendants are ended by
+  PID. If the system cannot end one (stuck inside a driver), the error says that it is still running, with its pid.
+- **`warn`** gets each warning as `{source, problem, hint}` (stderr without it), and `echo` each line of stderr.
+- **`env`** adds variables to those of the caller, such as `HW_AI_PROBE_PYTHON_CUDA`; `cwd` is where the relative paths of the options count from.
+- **`log`** and `run` record it in a sentinel log. Everything else `sentinel.watch_process` takes goes through: `task`, `device`, `expected_s`,
+  `sensors`, `memory`… Without `log`, nothing is written.
+
 ## Where the data comes from
 
 - **Windows:** the CPU from the registry and the API (performance and efficient cores; instructions through

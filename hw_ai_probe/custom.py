@@ -108,15 +108,6 @@ def _environment(chip, extra):
 
 
 # ---------------- the run ----------------
-def _stop(pid, since):
-    """ends the program and its descendants, by PID: also the ones in a session of their own, and the ones left by a program that already ended (on
-    Windows). since: when the program started (see processes.tree); a pid that now belongs to another process is left alone"""
-    born = {p: sentinel.process_start(p) for p in processes.tree(pid, since=since) if p != pid}
-    sentinel._end_tree(pid)
-    for p, start in born.items():
-        if start is not None and sentinel.process_alive(p, start): sentinel._end_tree(p)
-
-
 def _run(command, timeout_s, cwd, env, watch=lambda pid, since: contextlib.nullcontext()):
     """runs the command to its end or to the time limit, which ends its whole tree: {stdout, stderr, exit_code (None past the limit), run_s}.
     watch(pid, since): a context that is open while the program runs; since: when it started"""
@@ -132,12 +123,12 @@ def _run(command, timeout_s, cwd, env, watch=lambda pid, since: contextlib.nullc
             return {'stdout': out, 'stderr': err, 'exit_code': p.returncode, 'run_s': time.perf_counter() - t0}
         except subprocess.TimeoutExpired:
             run_s = time.perf_counter() - t0
-            _stop(p.pid, since)
+            processes.end_tree(p.pid, since)
             try: out, err = p.communicate(timeout=END_WAIT_S)
             except subprocess.TimeoutExpired as e: out, err = e.stdout or b'', e.stderr or b''       # something outside the tree holds the pipe
             return {'stdout': out, 'stderr': err, 'exit_code': None, 'run_s': run_s}
         except BaseException:                                       # Ctrl+C reaches only this process: the program is in its own session
-            _stop(p.pid, since); p.wait(); raise
+            processes.end_tree(p.pid, since); p.wait(); raise
 
 
 def _failure(done, timeout_s):

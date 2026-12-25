@@ -41,3 +41,4 @@ não é óbvia pela leitura.
 | [0032](0032-smoke-test-da-versao-instalada.md) | A versão instalada passa por um smoke test, que cresce a cada versão | Aceito |
 | [0033](0033-memoria-que-o-sistema-ainda-promete.md) | A memória livre inclui o que o sistema ainda pode prometer aos programas | Aceito |
 | [0034](0034-pico-de-memoria-das-execucoes.md) | Cada execução vigiada pode guardar o seu pico de memória | Aceito |
+| [0037](0037-benchmark-em-processo-separado.md) | Um benchmark pode rodar em um processo separado, com tempo-limite | Aceito |
