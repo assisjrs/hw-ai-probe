@@ -92,6 +92,11 @@ MUTANTS = [
     Mutant('hw_ai_probe/console.py', "e.message, e.hint = sanitize(e.message), sanitize(e.hint)", "pass", 'an error message shows the folder of the user', (UNIT + 'test_regressions_inventory_console.py',)),
     Mutant('hw_ai_probe/contract.py', "for k in value if k not in spec]", "for k in ()]", 'a field outside the contract goes unnoticed', (UNIT + 'test_contract_validator.py',)),
     Mutant('hw_ai_probe/measurements.py', "    os.replace(tmp, path)\n", "", 'the measurements are never written to their file', (UNIT + 'test_measurements.py',)),
+    # the smoke test: a version that broke a chip is not approved
+    Mutant('tests/smoke/smoke.py', "expect(not failed, 'chips that gave no result', *failed)", "expect(len(failed) < len(rows), 'chips that gave no result', *failed)",
+           'one chip that works approves a version that broke another', (UNIT + 'test_smoke_script.py',)),
+    Mutant('tests/smoke/smoke.py', "if unsupported: raise Skip(", "if len(unsupported) == len(rows): raise Skip(",
+           'a chip that nothing measured passes in silence', (UNIT + 'test_smoke_script.py',)),
 ]
 
 
