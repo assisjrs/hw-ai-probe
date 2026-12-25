@@ -369,7 +369,9 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
     declared values and the score. backends: only these runtimes measure, and a chip without any of them is left out (None = all);
     measure_hints: {backend: what to install, a text or a function of the device} for a chip none of whose runtimes could measure
     (None = plugin_measure_hints()); temperatures_fn: the sensors read while each chip is measured
-    ([{'device', 'temperature_c'}]; None = usage.temperatures with this inventory)"""
+    ([{'device', 'temperature_c'}]; None = usage.temperatures with this inventory); ctx: how the runtimes reach the system
+    (None = a new common.Ctx(), this machine)"""
+    ctx = ctx or common.Ctx()
     lit, t0 = screen.state(), time.perf_counter()
     meters = meters if meters is not None else plugin_meters()
     hints = measure_hints if measure_hints is not None else plugin_measure_hints()

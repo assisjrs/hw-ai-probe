@@ -15,7 +15,8 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
     gives the memory, the instructions and the disks that the system lets a program see.
 - Python API:
   - **`ai.declared(inventory)` left out the TOPS that OpenVINO declares** (integrated GPU and NPU) when it was called without `ctx`,
-    with no error. `ctx` is now really optional: without it, the function reads this machine.
+    with no error, and **`ai.measure(inventory)` stopped with an `AttributeError`**. `ctx` is now really optional in both: without it,
+    they use this machine.
 
 ## [0.5.0] - 2026-12-23
 

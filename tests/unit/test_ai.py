@@ -130,6 +130,25 @@ def test_declared_without_a_context_still_asks_the_runtimes(monkeypatch):
     assert received[1] is mine
 
 
+def test_measure_without_a_context_gives_one_to_the_runtimes(monkeypatch):
+    """ai.measure(inventory) without ctx stopped with an AttributeError: the runtime that measures uses the context to find its
+    Python. The declared values and the measurement get the same one, and a given context is used as it is"""
+    class FakeCtx: pass
+    received = []
+    monkeypatch.setattr(ai._backends, 'discover', lambda: [('fake', types.SimpleNamespace(capability=lambda c: received.append(c)))])
+    monkeypatch.setattr(common, 'Ctx', FakeCtx)
+
+    def run(**k):
+        received.clear()
+        ai.measure(_inventory(), devices=['npu.0'], meters={'openvino': lambda c, t, s: received.append(c)}, measure_hints={},
+                   power_source_fn=lambda: None, power_profile_fn=lambda: None, temperatures_fn=lambda: [], **k)
+        return received
+    declared_ctx, measure_ctx = run()
+    assert isinstance(measure_ctx, FakeCtx) and declared_ctx is measure_ctx
+    mine = object()
+    assert run(ctx=mine) == [mine, mine]
+
+
 # ---------------- score ----------------
 def test_the_reference_is_worth_1000_and_the_score_grows_without_a_cap():
     ref = ai.REFERENCE
