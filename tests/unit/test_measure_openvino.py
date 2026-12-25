@@ -172,6 +172,47 @@ def test_int4_weights_the_runtime_unpacked_in_ram_are_not_counted(mod, monkeypat
     assert out['tests'][0]['checked'] is True
 
 
+def _int4_by_precision(monkeypatch, mod, growth_mb, released=True, factor=1):
+    """the int4 test (1 MB of weights) on a runtime whose compiled model takes growth_mb[precision asked for] of RAM; 'released': whether that RAM
+    comes back when the model is dropped. Returns the test, the notes and the precisions asked for, in order"""
+    np = pytest.importorskip('numpy'); core, _ = _int4_runtime(monkeypatch, mod, factor); answer = core.compile_model().answer
+    asked, ram = [], {'mb': 600}
+    class Compiled(_Measured):
+        def __init__(self, grown):
+            super().__init__(answer); self.ops = [_Op(layerType='Const', runtimePrecision='i4')]; self.grown = grown; ram['mb'] += grown
+        def __del__(self): ram['mb'] -= self.grown if released else 0
+    def compile_model(model, dev, config):
+        asked.append(config['INFERENCE_PRECISION_HINT']); return Compiled(growth_mb[asked[-1]])
+    core.compile_model = compile_model; monkeypatch.setattr(mod, '_rss_mb', lambda: ram['mb'])
+    out = {'tests': [], 'check': []}
+    mod._int4(core, 'CPU', np.random.default_rng(0), 0.01, out, 1)
+    return out['tests'][0], out['check'], asked
+
+
+def test_int4_weights_unpacked_for_fp16_are_measured_in_fp32(mod, monkeypatch):
+    """OpenVINO 2026.5 on a CPU with AVX-512 FP16 unpacks the int4 weights when asked to compute in fp16 (8x their size in RAM) and keeps them
+    packed in fp32: the test gave up at the first and such a CPU had no int4 measure"""
+    test, notes, asked = _int4_by_precision(monkeypatch, mod, {'f16': 8, 'f32': 1})
+    assert asked == ['f16', 'f32']
+    assert test['checked'] is True and test['runs_as'] == 'int4' and test['bandwidth_gb_s'] is not None, notes
+    assert any('8 MB of RAM for 1 MB of int4 weights' in n and 'fp16' in n for n in notes), notes      # why it was not measured in fp16
+    test, _, _ = _int4_by_precision(monkeypatch, mod, {'f16': 8, 'f32': 1}, factor=2)
+    assert test['checked'] is False                                        # a wrong answer in fp32 does not count either
+
+
+def test_int4_weights_kept_packed_in_fp16_are_not_measured_again(mod, monkeypatch):
+    """fp32 is only for a runtime that unpacked the weights: the chips that keep them packed go on being measured as before"""
+    test, _, asked = _int4_by_precision(monkeypatch, mod, {'f16': 1, 'f32': 1})
+    assert asked == ['f16'] and test['checked'] is True
+
+
+def test_the_fp32_try_does_not_hide_weights_unpacked_again(mod, monkeypatch):
+    """if the RAM of the first model did not come back, the second reuses it and seems to take nothing: the RAM is compared with what
+    the process held before the first one, so that unpacked weights never count"""
+    test, _, asked = _int4_by_precision(monkeypatch, mod, {'f16': 8, 'f32': 0}, released=False)
+    assert asked == ['f16', 'f32'] and test['checked'] is False
+
+
 def test_the_bandwidth_matrix_is_not_copied_on_the_host(mod, monkeypatch):
     """the bandwidth matrix used to be drawn and then scaled into a second array (twice its size in RAM at once)"""
     np = pytest.importorskip('numpy')
@@ -251,3 +292,64 @@ def test_only_a_run_far_longer_than_the_test_is_timed_alone(mod):
     timed alone; one just above it goes through the windows, which cost a few runs"""
     assert mod.SLOW_RUN_FACTOR == 5
     assert not mod._slow(2.1, 0.5) and not mod._slow(2.1, 2.0) and mod._slow(40.0, 2.0) and mod._slow(10.1, 2.0)
+
+
+def _runtime_error(reason):
+    """an error as OpenVINO writes it: first where in its source the exception went by, then what happened"""
+    return RuntimeError(f'Exception from src/inference/src/cpp/core.cpp:117:\nException from src/inference/src/dev/plugin.cpp:54:\n{reason}\n\n')
+
+
+def _bandwidth_runtime(monkeypatch, mod, refuse, factor=1):
+    """a runtime that computes the matrix x vector it is given, times 'factor'; refuse(matrix_first, hint) says which ones it does not
+    compile. Returns the core and the (matrix_first, hint) of each compile"""
+    np = pytest.importorskip('numpy'); compiled = []
+    core, _ = _fake_runtime(monkeypatch, mod, None)
+    monkeypatch.setattr(mod.op, 'parameter', lambda *a, **k: 'v')
+    monkeypatch.setattr(mod.op, 'matmul', lambda a, b, ta, tb: (a, b, ta, tb)); monkeypatch.setattr(mod.ov, 'Model', lambda out, *a: out[0])
+    def compile_model(model, dev, config):
+        a, b, ta, tb = model; first, hint = not isinstance(a, str), config['INFERENCE_PRECISION_HINT']
+        compiled.append((first, hint))
+        if refuse(first, hint): raise _runtime_error('could not create a primitive descriptor for the matmul primitive.')
+        turn = lambda m, t: m.T if t else m
+        m = _Measured(lambda v: factor * (turn(a, ta) @ v if first else v @ turn(b, tb)))
+        m.get_property = lambda key: types.SimpleNamespace(get_type_name=lambda: hint)
+        return m
+    core.compile_model = compile_model
+    return core, compiled
+
+
+def test_the_bandwidth_is_measured_where_the_runtime_has_no_fp16_matrix_x_vector(mod, monkeypatch):
+    """OpenVINO 2026.5 on an ARM64 CPU does not compile matrix x vector in fp16 with the matrix first: every size failed, the chip had
+    no bandwidth, no score, and came out not checked. The same product with the vector first, in fp32, is measured there, and its bytes
+    are the fp32 ones (4 per value)"""
+    np = pytest.importorskip('numpy')
+    core, compiled = _bandwidth_runtime(monkeypatch, mod, refuse=lambda first, hint: first and hint == 'f16')
+    monkeypatch.setattr(mod, '_slow', lambda first_s, seconds: False); monkeypatch.setattr(mod, '_time_windows', lambda run, seconds: 1000.0)
+    out = {'tests': [], 'checked': {}, 'check': []}
+    mod._bandwidth(core, 'CPU', np.random.default_rng(0), 0.01, [2], out)
+    t = out['tests'][0]
+    assert t['checked'] is True and out['checked']['bandwidth'] is True, out['check']
+    assert t['runs_as'] == 'fp32' and t['bandwidth_gb_s'] == out['memory_bandwidth_gb_s'] == 4.2     # 1024 x 1024 x 4 bytes x 1000 per s
+    assert compiled == [(True, 'f16'), (False, 'f32')]
+
+
+def test_the_other_matrix_x_vector_is_only_for_a_runtime_that_does_not_compile_the_first(mod, monkeypatch):
+    """the second form must not change what is measured on the chips that run the first one, nor give a second chance to a wrong result"""
+    np = pytest.importorskip('numpy')
+    for factor, checked in ((1, True), (2, False)):
+        core, compiled = _bandwidth_runtime(monkeypatch, mod, refuse=lambda first, hint: False, factor=factor)
+        out = {'tests': [], 'checked': {}, 'check': []}
+        mod._bandwidth(core, 'GPU.0', np.random.default_rng(0), 0.01, [1], out)
+        assert compiled == [(True, 'f16')] and out['checked']['bandwidth'] is checked, out['check']
+
+
+def test_a_runtime_error_says_what_happened_not_where(mod, monkeypatch):
+    """the note of a test that failed kept the first line of the error, which in OpenVINO is only a place in its source ('Exception from
+    src/inference/src/cpp/core.cpp:117:'): nobody could tell why the bandwidth was missing"""
+    np = pytest.importorskip('numpy')
+    core, _ = _bandwidth_runtime(monkeypatch, mod, refuse=lambda first, hint: True)
+    out = {'tests': [], 'checked': {}, 'check': []}
+    mod._bandwidth(core, 'CPU', np.random.default_rng(0), 0.01, [1], out)
+    assert out['checked']['bandwidth'] is False
+    assert 'failed (could not create a primitive descriptor for the matmul primitive.)' in out['check'][0]
+    assert mod._reason(RuntimeError('')) == 'RuntimeError' and mod._reason(ValueError('one line')) == 'one line'

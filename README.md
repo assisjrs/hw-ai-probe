@@ -204,7 +204,7 @@ Os pontos absolutos não são idênticos aos do Geekbench AI (que executa modelo
 | Arc integrada | 18.713 → `1,40` | 6,86 TOPS → `1,44` | 12.396 → `1,43` | 3,21 TOPS → `1,13` |
 | CPU | 6.421 → `0,48` | 2,51 TOPS → `0,53` | 2.668 → `0,31` | 0,75 TOPS → `0,27` |
 
-A ferramenta também evidencia o peso do runtime no mesmo chip: uma RTX medida pelo caminho genérico do OpenVINO rende fração do que entrega via CUDA — exatamente como acontece no Geekbench ao comparar caminhos genéricos/DirectML contra CUDA nativo.
+A ferramenta também evidencia o peso do runtime no mesmo chip: uma placa NVIDIA medida pelo caminho genérico do DirectML rende fração do que entrega via CUDA — exatamente como acontece no Geekbench ao comparar caminhos genéricos/DirectML contra CUDA nativo. Pelo OpenVINO, que é feito para GPUs Intel, ela só é medida se você pedir com `--backend openvino`, e o resultado avisa que não representa a placa ([ADR-0035](docs/adr/0035-runtime-so-mede-chip-para-o-qual-foi-feito.md)).
 
 ### Dúvidas rápidas sobre os números
 
@@ -218,14 +218,16 @@ A ferramenta também evidencia o peso do runtime no mesmo chip: uma RTX medida p
 
 ## Sentinela de execuções e biblioteca Python
 
-Para pipelines, agendadores ou treinos demorados, a **Sentinela** grava eventos auditáveis em JSONL (`start`, `process`, `heartbeat`, `end`, `error`), confere se o PID original ainda está vivo (validando a hora de nascimento do processo para evitar falsos positivos quando o Windows reaproveita PIDs) e classifica erros comuns pela saída.
+Para pipelines, agendadores ou treinos demorados, a **Sentinela** grava eventos auditáveis em JSONL (`start`, `process`, `heartbeat`, `end`, `error`), confere se o PID original ainda está vivo (validando a hora de nascimento do processo para evitar falsos positivos quando o Windows reaproveita PIDs) e classifica erros comuns pela saída. Com `memory=run_memory.watcher(inv)`, guarda também o pico de memória de cada execução: a RAM do programa (`process_memory_mb`) e a memória do chip (`device_memory_mb`), em `get runs -o json` ([ADR-0034](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0034-pico-de-memoria-das-execucoes.md)).
 
 ![Sentinela de execuções e benchmark de memória](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/docs/img/sentinela-benchmark.png)
+
+O nome da execução (`job-01` no exemplo) é escolhido por quem a inicia e vai em todos os eventos, inclusive o de erro: use-o para ligar os seus registros aos do log. Cada execução precisa de um nome próprio, por exemplo um UUID: dois usos do mesmo nome no mesmo log viram uma execução só.
 
 Tudo o que o console oferece também pode ser importado direto em Python (e `python -m hw_ai_probe` equivale ao comando `hw-ai-probe`):
 
 ```python
-from hw_ai_probe import benchmarks, custom, measurements, sentinel, usage
+from hw_ai_probe import benchmark_process, benchmarks, custom, measurements, run_memory, sentinel, usage
 from hw_ai_probe.inventory import collect
 
 inv = collect()                                      # dicionário completo (schema hw-ai-probe/inventory/v3)
@@ -238,13 +240,18 @@ ram = benchmarks.memory(size_mb=64)                  # cópia em RAM validada po
 # r = custom.measure(inv, ["python", "transcrever.py", "--device", "{openvino}"], "texto.txt", device="gpu.1", input="audio.wav",
 #                    compare="words", min_similarity_pct=90, timeout_s=300)   # r["status"], r["checked"], r["result"]["run_s"]…
 
+# Qualquer benchmark em um processo separado: se o chip travar, o seu programa não trava junto. Mesmos nomes e opções do comando:
+# r = benchmark_process.run("ai", ["gpu.0"], {"seconds": 1}, timeout_s=900)   # o dicionário do -o json; erro ou tempo esgotado: Error com hint
+
 # Vigiar um comando externo ou bloco Python no log auditável:
 # sentinel.watch_process("runs.jsonl", "job-01", ["python", "train.py"], expected_s=60, timeout_s=600)
 with sentinel.Run("runs.jsonl", "job-01", task="embed", device="gpu.0", expected_s=30,
-                  sensors=lambda: usage.temperatures(inventory=inv)) as run:   # opcional: temperaturas no log e o pico no health
+                  sensors=lambda: usage.temperatures(inventory=inv),           # opcional: temperaturas no log e o pico no health
+                  memory=run_memory.watcher(inv)) as run:                      # opcional: pico de RAM e de memória do chip
     run.heartbeat("batch 1/4")
 
 runs = sentinel.health("runs.jsonl")                 # ok, error, running, stalled ou lost
+one = sentinel.state(sentinel.events("runs.jsonl", "job-01"))   # uma execução só (no console: get runs job-01 --log runs.jsonl)
 history = measurements.load("measurements.json")     # lê/registra histórico por tarefa (measurements/v2)
 ```
 

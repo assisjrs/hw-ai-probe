@@ -2,9 +2,9 @@
 (injectable in tests); nothing is written except where the caller says so (--file)."""
 import contextlib, errno, json, os, re, shlex, signal, sys, tempfile, threading
 
-from hw_ai_probe import ai, benchmarks, chips, compare, concurrency, custom, image, screen, sentinel, video, vram
+from hw_ai_probe import ai, benchmarks, chips, compare, concurrency, custom, image, run_memory, screen, sentinel, video, vram
 from hw_ai_probe.console import Error
-from hw_ai_probe.inventory import common
+from hw_ai_probe.inventory import backends, common
 
 COLUMNS = ('id', 'type', 'name', 'memory_mb', 'backends')
 DEVICE_FIELDS = {
@@ -88,7 +88,8 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
              'up to 8 GB and then 1 point each time it doubles (16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5); compute is the geometric '
              'mean of the checked int8 and fp16; no ceiling (older chips below 1000, newer above); null without measures',
     'checked': 'true when every measured number passed its check', 'check': 'what was checked and the errors found',
-    'problem': 'why the chip was not measured', 'hint': 'what to do about it; on a chip measured by a runtime that measures no compute '
+    'problem': 'why the chip was not measured', 'hint': 'what to do about it; on a chip measured, because --backend asked, by a runtime made for other chips: that the numbers do not '
+                                                          'represent it; on a chip measured by a runtime that measures no compute '
                                                         '(vulkan: bandwidth only), what gives it TOPS and a score',
     'peak_temperature_c': 'the hottest reading of the sensor of the chip itself while it was measured; null when the library does not read '
                           'its sensor (today, the cards a runtime plugin reads usage from) or the chip has none: an integrated GPU '
@@ -157,7 +158,7 @@ CUSTOM_FIELDS = {
     'reported_work_s': 'custom: seconds of the work alone, without loading the model, as the program itself wrote them in the file named by '
                        f'{custom.WORK_TIME_VARIABLE}; the library only checks that they fit in run_s; null when the program wrote none (or see note)',
     'process_memory_mb': 'custom: the most RAM the program and its children used together, read every '
-                         f'{custom.MEMORY_EVERY_S:g} s (memory they share counts once for each; null on macOS)',
+                         f'{run_memory.MEMORY_EVERY_S:g} s (memory they share counts once for each; null on macOS)',
     'device_memory_mb': 'custom: how much more memory of the chosen chip (its own plus the shared) was in use at the peak than before the '
                         'program started; another program on the chip counts too; null without a chosen chip or where it is not read',
     'similarity_pct': 'custom: how close the answer is to the expected one, rounded down (null with compare exact, or when nothing was compared)',
@@ -166,7 +167,7 @@ CUSTOM_FIELDS = {
     'min_similarity_pct': 'custom: the similarity asked for (100 when not given; null with compare exact)',
     'usage': 'custom: one row per device (the RAM, the CPU, each GPU and NPU) with what get usage read while the program ran, by any program; a chosen chip that '
              'stayed idle was not used by the program', 'sample_count': 'custom: how many usage readings were taken (one about every '
-    f'{custom.USAGE_EVERY_S:g} s; with few, the peaks may have been missed)',
+    f'{run_memory.USAGE_EVERY_S:g} s; with few, the peaks may have been missed)',
     'mean_utilization_pct': 'usage: the mean % in use', 'peak_utilization_pct': 'usage: the highest % in use',
     'memory_used_before_mb': 'usage: memory in use just before the program started', 'peak_memory_used_mb': 'usage: the most memory in use',
     'shared_memory_used_before_mb': 'usage: system memory the GPU/NPU was using before', 'peak_shared_memory_used_mb': 'usage: the most system memory the GPU/NPU used',
@@ -362,9 +363,20 @@ def register(con, collect):
         return _measured(r, target)
 
 
+def warning_line(w):
+    """one line, even when the text (of an exception, for example) has several"""
+    return ' | '.join(l.strip() for l in f"warning: {w['source']}: {str(w['problem']).strip()} (hint: {w['hint']})".splitlines() if l.strip())
+
+
+def read_warning(line):
+    """the {'source', 'problem', 'hint'} of a warning_line, or None when the line is not one"""
+    m = re.fullmatch(r'warning: (.+?): (.*?) \(hint: (.*)\)', line)
+    return m and {'source': m[1], 'problem': m[2], 'hint': None if m[3] == 'None' else m[3]}
+
+
 def _warn(w):
     """a system-source warning on stderr: 'warning: source: problem (hint: what to do)'; the JSON of the output does not change"""
-    print(f"warning: {w['source']}: {w['problem']} (hint: {w['hint']})", file=sys.stderr)
+    print(warning_line(w), file=sys.stderr)
 
 
 def read_skill():
@@ -408,7 +420,8 @@ def _measured_by(inv, ids, runtimes, ai):
     is; otherwise an error before measuring (the chip used to vanish from the result, with exit 0 and no reason)"""
     chips = [d for d in inv.get('devices') or [] if d['type'] in ai.AI_TYPES and (not ids or d['id'] in ids)]
     known = set(ai.plugin_meters())
-    own = lambda d: sorted({b['name'] for b in d.get('backends') or [] if b['name'] in known})
+    names = lambda d, asked: sorted({b['name'] for b in backends.usable(d, asked=asked) if b['name'] in known})
+    own = lambda d: names(d, runtimes) or names(d, known)             # one not made for the chip counts when asked, or as the only one
     asked = ', '.join(runtimes)
     if ids:
         for d in chips:
@@ -455,7 +468,7 @@ def _seconds(options, default):
 
 
 # ---------------- sentinel: runs, health and the auditable log ----------------
-RUN_FIELDS = {'run': 'the run name or id', 'status': 'ok, error, running, stalled or lost (stalled: no heartbeat for more than heartbeat_max_s, or running for more than '
+RUN_FIELDS = {'run': 'the id of the run, chosen by the program that starts it and written in every event; two runs with the same id in a log are shown as one', 'status': 'ok, error, running, stalled or lost (stalled: no heartbeat for more than heartbeat_max_s, or running for more than '
                         f'{sentinel.SLOW_FACTOR:g} times expected_s; lost: its process is gone without an end event; in logs run, only the end '
                         'event has it: ok)', 'task': 'what kind of job', 'device': 'where it ran',
                    'started_at': 'start time (ISO 8601 UTC)', 'elapsed_s': 'seconds so far, or in total (in logs run: since the start, at that event)', 'expected_s': 'seconds it was expected to take',
@@ -465,6 +478,12 @@ RUN_FIELDS = {'run': 'the run name or id', 'status': 'ok, error, running, stalle
                    'peak_temperatures': 'the hottest reading of each device during the run, [{device, temperature_c}]; only when the '
                                         'program that runs it gave the sentinel its sensors (e.g. sensors=lambda: '
                                         'usage.temperatures(inventory=inv))',
+                   'process_memory_mb': 'the most RAM the program of the run and its children used together (in logs run: until that event); a run inside a '
+                                        'program (sentinel.Run) counts the whole program; only when the run was given memory=run_memory.watcher(inventory), '
+                                        'and never on macOS',
+                   'device_memory_mb': 'how much more memory of the device of the run (its own plus the shared) was in use at the peak than before the run (in '
+                                       'logs run: until that event); another program on that device counts too; only with memory, as above, and where the '
+                                       'memory of the device is read',
                    'temperature_c': 'the temperature of one device, in degrees Celsius'}
 HEALTH_FIELDS = {'log': 'the log read', 'run_count': 'runs in the log', 'ok_count': 'finished well', 'error_count': 'finished with an error',
                 'running_count': 'running and alive', 'stalled_count': 'no heartbeat for too long, or far beyond the expected time', 'lost_count': 'its process is gone without an end event',
@@ -478,6 +497,7 @@ EVENT_FIELDS = {'event_at': 'time of the event (ISO 8601 UTC)', 'run': 'the run'
                  'heartbeat_max_s': 'start event: seconds without a heartbeat before the run counts as stalled',
                  'temperatures': 'start, end, error and some heartbeats (at most one reading every sensors_every_s): the temperature of '
                                  'each device with a sensor, [{device, temperature_c}]; only when the run was given sensors',
+                 'process_memory_mb': RUN_FIELDS['process_memory_mb'], 'device_memory_mb': RUN_FIELDS['device_memory_mb'],
                  'temperature_c': RUN_FIELDS['temperature_c']}
 
 
@@ -572,7 +592,6 @@ def register_config(con):
 
     @con.command('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', fields=CONFIG_FIELDS, options=())
     def _backend_python(names, options, rest):
-        from hw_ai_probe.inventory import backends
         plugins = {n: m for n, m in backends.discover() if getattr(m, 'MODULE', None)}
         modules = {n: m.MODULE for n, m in plugins.items()}
         with_module = ', '.join(sorted(modules))

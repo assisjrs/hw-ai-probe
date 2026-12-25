@@ -209,6 +209,11 @@ def system_memory():
     return _memory()
 
 
+def commit_available_mb():
+    """how much the system can still promise to programs now, in MB; None where it has no such limit (see system_memory)"""
+    return _memory()['commit_available_mb']
+
+
 def free_for_programs_mb(memory=None):
     """how much a new program can take now without going past the free RAM or the free commit, in MB: the smaller of the two that are
     known, None if none is. memory: a system_memory() already read"""

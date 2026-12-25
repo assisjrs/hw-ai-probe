@@ -14,11 +14,11 @@ def _inventory():
     cpu = common.new_device('cpu', id='cpu.0', name='Fake CPU', instructions=['sse', 'avx2', 'fma', 'avx_vnni'],
                             raw={'core_count': 16, 'thread_count': 22, 'base_clock_mhz': 3000})
     cpu['backends'] = [{'name': 'openvino', 'device': 'CPU'}]
-    rtx = common.new_device('gpu', id='gpu.0', name='Fake Discrete 8G', memory_mb=8188)
-    rtx['backends'] = [{'name': 'cuda', 'index': 0}, {'name': 'openvino', 'device': 'GPU.1'}]
-    igpu = common.new_device('gpu', id='gpu.1', name='Fake iGPU', memory_mb=128, shared_memory=True)
+    rtx = common.new_device('gpu', id='gpu.0', name='Fake Discrete 8G', vendor='NVIDIA', memory_mb=8188)
+    rtx['backends'] = [{'name': 'cuda', 'index': 0}, {'name': 'directml', 'index': 1}]
+    igpu = common.new_device('gpu', id='gpu.1', name='Fake iGPU', vendor='Intel Corporation', memory_mb=128, shared_memory=True)
     igpu['backends'] = [{'name': 'openvino', 'device': 'GPU.0'}]
-    npu = common.new_device('npu', id='npu.0', name='Fake NPU')
+    npu = common.new_device('npu', id='npu.0', name='Fake NPU', vendor='Intel')
     npu['backends'] = [{'name': 'openvino', 'device': 'NPU'}]
     return {'devices': [cpu, rtx, igpu, npu], 'memory': {'memory_mb': 32000, 'modules': [
         {'memory_mb': 16000, 'speed_mhz': 7467, 'type': 'LPDDR5'}, {'memory_mb': 16000, 'speed_mhz': 7467, 'type': 'LPDDR5'}]}}
@@ -204,9 +204,9 @@ def test_a_card_with_two_runtimes_is_measured_by_both_and_keeps_the_one_that_mea
                                                                   'transfer_gb_s': 12.0, 'compile_s': 0.5, 'startup_s': 3.0,
                                                                   'release_s': 0.1, 'memory_released': True, 'precision': 'f16',
                                                                   'checked': {'int8': True, 'fp16': True, 'bandwidth': True}, 'check': 'ok'}
-    def ov(ctx, target, s): calls.append(('openvino', target)); return None
-    r = ai.measure(inv, None, ['gpu.0'], meters={'cuda': cuda, 'openvino': ov}, declared_from=lambda inv: [])
-    assert calls == [('cuda', 0), ('openvino', 'GPU.1')] and r['devices'][0]['backend'] == 'cuda' and r['devices'][0]['checked'] is True
+    def dml(ctx, target, s): calls.append(('directml', target)); return None
+    r = ai.measure(inv, None, ['gpu.0'], meters={'cuda': cuda, 'directml': dml}, declared_from=lambda inv: [])
+    assert calls == [('cuda', 0), ('directml', 1)] and r['devices'][0]['backend'] == 'cuda' and r['devices'][0]['checked'] is True
 
 
 def test_the_ai_benchmark_output_follows_the_contract():
@@ -358,14 +358,14 @@ def test_every_test_appears_and_the_chip_keeps_the_best_runtime():
     """the chip is measured by every runtime that can measure; it keeps the one with the highest score, and every test of every
     runtime appears"""
     t_cuda = [{'test': 'matmul 4096', 'precision': 'fp16', 'throughput_tops': 24.0, 'error_pct': 0.04, 'checked': True}]
-    t_ov = [{'test': 'matmul 4096', 'precision': 'fp16', 'throughput_tops': 9.0, 'error_pct': 0.2, 'checked': True},
+    t_dml = [{'test': 'matmul 4096', 'precision': 'fp16', 'throughput_tops': 9.0, 'error_pct': 0.2, 'checked': True},
             {'test': 'conv3x3 512ch 28x28', 'precision': 'int8', 'throughput_tops': None, 'error_pct': None, 'checked': False}]
-    meters = {'cuda': lambda c, a, s: _m(21.0, 24.0, 246.0, t_cuda), 'openvino': lambda c, a, s: _m(8.0, 9.0, 200.0, t_ov) if a == 'GPU.1' else None}
+    meters = {'cuda': lambda c, a, s: _m(21.0, 24.0, 246.0, t_cuda), 'directml': lambda c, a, s: _m(8.0, 9.0, 200.0, t_dml) if a == 1 else None}
     r = ai.measure(_inventory(), None, ['gpu.0'], meters=meters, declared_from=lambda inv: [])
     g = r['devices'][0]
     assert g['backend'] == 'cuda' and g['fp16_tops'] == 24.0
     assert [(t['device'], t['backend'], t['test'], t['precision']) for t in r['tests']] == [
-        ('gpu.0', 'cuda', 'matmul 4096', 'fp16'), ('gpu.0', 'openvino', 'matmul 4096', 'fp16'), ('gpu.0', 'openvino', 'conv3x3 512ch 28x28', 'int8')]
+        ('gpu.0', 'cuda', 'matmul 4096', 'fp16'), ('gpu.0', 'directml', 'matmul 4096', 'fp16'), ('gpu.0', 'directml', 'conv3x3 512ch 28x28', 'int8')]
     assert contract.validate(r, 'run benchmark ai') == []
 
 
@@ -384,17 +384,17 @@ def test_the_fully_checked_runtime_beats_a_partial_one_with_a_higher_score():
     partial = {**_m(None, 30.0, 300.0, []), 'checked': {'int8': False, 'fp16': True, 'bandwidth': True}}
     whole = _m(20.0, 20.0, 240.0, [])
     r = ai.measure(_inventory(), None, ['gpu.0'], meters={'cuda': lambda c, a, s: partial,
-                                                       'openvino': lambda c, a, s: whole if a == 'GPU.1' else None},
+                                                       'directml': lambda c, a, s: whole if a == 1 else None},
                  declared_from=lambda inv: [])
     g = r['devices'][0]
-    assert g['backend'] == 'openvino' and g['checked'] is True
+    assert g['backend'] == 'directml' and g['checked'] is True
 
 
 def test_the_other_runtimes_problem_stays_in_the_report():
     r = ai.measure(_inventory(), None, ['gpu.0'], meters={'cuda': lambda c, a, s: {'problem': 'the CUDA measurement failed: out of memory'},
-                                                       'openvino': lambda c, a, s: _m(1.0, 1.0, 50.0, []) if a == 'GPU.1' else None},
+                                                       'directml': lambda c, a, s: _m(1.0, 1.0, 50.0, []) if a == 1 else None},
                  declared_from=lambda inv: [])
-    assert r['devices'][0]['backend'] == 'openvino' and 'out of memory' in r['devices'][0]['check']
+    assert r['devices'][0]['backend'] == 'directml' and 'out of memory' in r['devices'][0]['check']
 
 
 def test_the_precision_used_is_spelled_like_the_tests():
@@ -844,15 +844,15 @@ def test_the_cuda_hint_of_a_card_too_old_for_pytorch_does_not_suggest_pytorch():
     """current PyTorch builds start at compute capability 5.0: the hint for a GT 740M (sm_35) suggested the cu126 build, which does
     not run on it. Below 5.0 the hint says so, and points to DirectML when the card has it"""
     from hw_ai_probe.inventory.backends import cuda
-    kepler = {'id': 'gpu.0', 'instructions': ['sm_35'], 'backends': [{'name': 'cuda'}, {'name': 'directml'}]}
+    kepler = {'id': 'gpu.0', 'type': 'gpu', 'instructions': ['sm_35'], 'backends': [{'name': 'cuda'}, {'name': 'directml'}]}
     h = cuda.measure_hint(kepler)
     assert 'cu126' not in h and 'sm_35' in h and '5.0' in h and '--backend directml' in h
     alone = cuda.measure_hint({**kepler, 'backends': [{'name': 'cuda'}]})
     assert 'cu126' not in alone and 'directml' not in alone
     for current in ('sm_50', 'sm_86', 'sm_120'):                       # the limit itself and a two-digit major are current cards
-        assert cuda.measure_hint({'id': 'gpu.0', 'instructions': [current], 'backends': [{'name': 'cuda'}]}) == cuda.MEASURE_HINT, current
-    assert 'cu126' not in cuda.measure_hint({'id': 'gpu.0', 'instructions': ['sm_37'], 'backends': []})
-    assert cuda.measure_hint({'id': 'gpu.0', 'instructions': [], 'backends': []}) == cuda.MEASURE_HINT
+        assert cuda.measure_hint({'id': 'gpu.0', 'type': 'gpu', 'instructions': [current], 'backends': [{'name': 'cuda'}]}) == cuda.MEASURE_HINT, current
+    assert 'cu126' not in cuda.measure_hint({'id': 'gpu.0', 'type': 'gpu', 'instructions': ['sm_37'], 'backends': []})
+    assert cuda.measure_hint({'id': 'gpu.0', 'type': 'gpu', 'instructions': [], 'backends': []}) == cuda.MEASURE_HINT
     assert ai.plugin_measure_hints()['cuda'] is cuda.measure_hint
 
 
@@ -940,12 +940,12 @@ def test_an_old_nvidia_card_without_fp16_units_counts_its_fp32_rate():
 
 
 def test_the_benchmark_can_be_limited_to_one_runtime():
-    """a chip with two runtimes (cuda and openvino) can be measured by one of them only (--backend): a runtime that is unsafe on
+    """a chip with two runtimes (cuda and directml) can be measured by one of them only (--backend): a runtime that is unsafe on
     that chip is never started"""
-    inv = _inventory(); inv['devices'][1]['backends'] = [{'name': 'cuda', 'index': 0}, {'name': 'openvino', 'device': 'GPU.1'}]
+    inv = _inventory(); inv['devices'][1]['backends'] = [{'name': 'cuda', 'index': 0}, {'name': 'directml', 'index': 1}]
     called = []
     meter = lambda name: (lambda ctx, target, seconds: called.append(name))
-    ai.measure(inv, None, [inv['devices'][1]['id']], meters={'cuda': meter('cuda'), 'openvino': meter('openvino')},
+    ai.measure(inv, None, [inv['devices'][1]['id']], meters={'cuda': meter('cuda'), 'directml': meter('directml')},
                declared_from=lambda inv: [], backends=['cuda'])
     assert called == ['cuda']
 
@@ -991,16 +991,16 @@ def test_a_chip_without_native_int8_still_checks_and_says_why():
 
 
 def test_the_hint_without_a_runtime_names_only_the_runtimes_asked_for():
-    """--backend cuda on a GPU that cuda could not measure answered 'install PyTorch ...; or install OpenVINO ... set backend-python
-    openvino', though OpenVINO was configured and left out by the option: the hint names only the runtimes the run could use"""
-    hints = {'cuda': 'install PyTorch with CUDA', 'openvino': 'install OpenVINO'}
-    r = ai.measure(_inventory(), None, ['gpu.0'], meters={'cuda': lambda c, a, s: None, 'openvino': lambda c, a, s: None},
+    """--backend cuda on a GPU that cuda could not measure answered 'install PyTorch ...; or install DirectML ... set backend-python
+    directml', though DirectML was configured and left out by the option: the hint names only the runtimes the run could use"""
+    hints = {'cuda': 'install PyTorch with CUDA', 'directml': 'install DirectML'}
+    r = ai.measure(_inventory(), None, ['gpu.0'], meters={'cuda': lambda c, a, s: None, 'directml': lambda c, a, s: None},
                    declared_from=lambda inv: [], measure_hints=hints, backends=['cuda'])
     g = r['devices'][0]
     assert g['problem'] and g['hint'] == 'install PyTorch with CUDA'
-    r = ai.measure(_inventory(), None, ['gpu.0'], meters={'cuda': lambda c, a, s: None, 'openvino': lambda c, a, s: None},
+    r = ai.measure(_inventory(), None, ['gpu.0'], meters={'cuda': lambda c, a, s: None, 'directml': lambda c, a, s: None},
                    declared_from=lambda inv: [], measure_hints=hints)
-    assert 'PyTorch' in r['devices'][0]['hint'] and 'OpenVINO' in r['devices'][0]['hint']      # without --backend, every runtime of the chip
+    assert 'PyTorch' in r['devices'][0]['hint'] and 'DirectML' in r['devices'][0]['hint']      # without --backend, every runtime of the chip
 
 
 def test_each_chip_has_its_peak_temperature_and_the_cpu_one_while_it_was_measured():

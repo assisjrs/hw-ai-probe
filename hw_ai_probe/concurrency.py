@@ -134,7 +134,7 @@ def _measure_chip(ctx, d, plugins, backends, copies, seconds, memory_mb, job, av
 
 
 def measure(inv, ctx, devices=None, copies=DEFAULT_COPIES, seconds=SECONDS_PER_LEVEL, memory_mb=0, backends=None, plugins=None,
-            job=chips.Job, available_mb=usage.memory_available_mb, commit_mb=lambda: usage.system_memory()['commit_available_mb'], **conditions):
+            job=chips.Job, available_mb=usage.memory_available_mb, commit_mb=usage.commit_available_mb, **conditions):
     """1 to 'copies' jobs together on each chip, 'seconds' per level; memory_mb: what each copy keeps in use on the chip, with what
     its runtime takes (0: the matrices of the job alone), to answer whether that many jobs of that size fit together"""
     plugins = plugins if plugins is not None else chips.job_plugins('load')

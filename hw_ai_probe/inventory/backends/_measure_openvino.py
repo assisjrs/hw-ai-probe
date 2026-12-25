@@ -23,7 +23,7 @@ INT4_K = 16384                 # matrix × vector with int4 weights, like an LLM
 INT4_BLOCKS = 16               # the int4 weights and their NumPy reference are built in this many blocks of rows: the whole matrix in
                                # int8 or float32 never sits in RAM (it took ~20x the weights: 1024 MB of weights passed 13 GB)
 INT4_RAM_FACTOR = 2            # a compiled model that takes more RAM than this many times the int4 weights holds them unpacked (bf16
-                               # is 4x, fp32 8x), even when it shows them in i4: its bandwidth is not half a byte per weight (ADR-0025)
+                               # is 4x, fp32 8x), even when it shows them in i4: its bandwidth is not half a byte per weight (ADR-0036)
 # the bandwidth: several sizes the library picks above twice the cache, and the best counts (on the integrated GPU, the runtime
 # switches path with giant weights and the 'bandwidth' drops because of software — in one measurement, 128 MB → 45 GB/s and
 # 512 MB → 7 GB/s —, so a single size will not do)
@@ -49,6 +49,12 @@ def _error(y, ref):
     y = np.asarray(y, dtype=np.float64).ravel(); ref = np.asarray(ref, dtype=np.float64).ravel()
     if not np.all(np.isfinite(y)): return float('inf')
     return float(np.linalg.norm(y - ref) / max(np.linalg.norm(ref), 1e-12))
+
+
+def _reason(e, size=100):
+    """what happened, in one line: OpenVINO starts its errors with the places in its source the exception went by"""
+    lines = [line.strip() for line in str(e).splitlines() if line.strip()]
+    return next((line for line in lines if not line.startswith('Exception from ')), lines[0] if lines else type(e).__name__)[:size]
 
 
 def _precision(cm):
@@ -246,7 +252,7 @@ def _compute(core, dev, rng, seconds, out):
                 t = time.perf_counter()
                 try: cm = core.compile_model(_model(A, W, compute, axes, int8), dev, {'PERFORMANCE_HINT': 'THROUGHPUT', **extra})
                 except Exception as e:                                      # noqa: BLE001
-                    notes.append(f'{prec} {format_name}: could not compile ({str(e).splitlines()[0][:80]})'); continue
+                    notes.append(f'{prec} {format_name}: could not compile ({_reason(e)})'); continue
                 tc = time.perf_counter() - t
                 t = time.perf_counter(); r = cm.create_infer_request().infer({0: X}); first_s = time.perf_counter() - t
                 error = max(_error(r[0], ref_max), _error(r[1], ref_sum))
@@ -281,6 +287,20 @@ def _compute(core, dev, rng, seconds, out):
                         'maxima and sums); ' + '; '.join(notes))
 
 
+def _matrix_x_vector(core, dev, W):
+    """(the compiled matrix x vector, the shape its input takes). OpenVINO 2026.5 has no fp16 matrix x vector on ARM64 CPUs with the
+    matrix first: a runtime that does not compile it gets the same product with the vector first, in fp32 (there, its fp16 reads the
+    same GB/s, but its error grows with the size: 1.9% at 512 MB, against a tolerance of 2%)"""
+    k = len(W)
+    def compiled(shape, precision, product):
+        v = op.parameter(shape, ov.Type.f32, name='v')
+        return core.compile_model(ov.Model([product(v)], [v], 'gemv'), dev,
+                                  {'PERFORMANCE_HINT': 'LATENCY', 'INFERENCE_PRECISION_HINT': precision}), shape
+    try: return compiled([k, 1], 'f16', lambda v: op.matmul(op.constant(W), v, False, False))
+    except Exception: pass                                                  # noqa: BLE001
+    return compiled([1, k], 'f32', lambda v: op.matmul(v, op.constant(W), False, True))
+
+
 def _bandwidth(core, dev, rng, seconds, sizes, out):
     """the bandwidth at each size (MB, the library picks above the cache), matrix × vector checked against NumPy; the best that checked counts"""
     best, notes = None, []
@@ -294,14 +314,12 @@ def _bandwidth(core, dev, rng, seconds, sizes, out):
         r = cm = None
         try:
             Wb = rng.standard_normal((k, k), dtype=np.float32); Wb *= 0.01   # scaled in place: one copy of the matrix in RAM
-            v = op.parameter([k, 1], ov.Type.f32, name='v')
-            cm = core.compile_model(ov.Model([op.matmul(op.constant(Wb), v, False, False)], [v], 'gemv'), dev,
-                                    {'PERFORMANCE_HINT': 'LATENCY', 'INFERENCE_PRECISION_HINT': 'f16'})
+            cm, shape = _matrix_x_vector(core, dev, Wb)
             test['runs_as'] = _execution(cm) or _precision(cm)
             n_bytes = k * k * (2 if test['runs_as'] in ('fp16', 'bf16') else 4)
-            vv = rng.standard_normal((k, 1), dtype=np.float32); r = cm.create_infer_request()
+            vv = rng.standard_normal(shape, dtype=np.float32); r = cm.create_infer_request()
             t = time.perf_counter(); y = r.infer({0: vv})[0]; first_s = time.perf_counter() - t
-            error = _error(y, Wb @ vv); test['error_pct'] = round(error * 100, 3) if np.isfinite(error) else None
+            error = _error(y, Wb @ vv.ravel()); test['error_pct'] = round(error * 100, 3) if np.isfinite(error) else None
             if error > TOLERANCE['bandwidth']: notes.append(f'{label}: relative error {error:.4f}'); continue
             if _slow(first_s, seconds): rate = 1 / first_s; notes.append(_slow_note(label, first_s, seconds))
             else: rate = _time_windows(lambda: (r.infer({0: vv}), 1)[1], seconds)   # only what checked is timed
@@ -309,7 +327,7 @@ def _bandwidth(core, dev, rng, seconds, sizes, out):
             test.update(bandwidth_gb_s=gb_s, checked=True); notes.append(f'{label}: {gb_s} GB/s, relative error {error:.4f}')
             if best is None or gb_s > best[0]: best = (gb_s, label)
         except Exception as e:                                              # noqa: BLE001
-            notes.append(f'{label}: failed ({str(e).splitlines()[0][:100]})')
+            notes.append(f'{label}: failed ({_reason(e)})')
         finally:                                                            # also frees the size that failed midway
             t = time.perf_counter(); r = cm = None; gc.collect()
             out['release_s'] = round(time.perf_counter() - t, 3)
@@ -331,6 +349,23 @@ def _int4_data(rng, n, k, vv):
     return packed, scale, ref
 
 
+def _int4_compiled(core, dev, model, mb, label, notes):
+    """(the compiled int4 model, what _int4_weights says of it), or (None, None) when the runtime unpacks the weights. It is asked for in
+    fp16 and, only if that unpacks them, in fp32: on a CPU with AVX-512 FP16, OpenVINO 2026.5 unpacks the weights to compute in fp16 and
+    keeps them packed in fp32 (ADR-0036). The RAM is always compared with what the process held before the first try: RAM that did not
+    come back would hide what the second one takes"""
+    ram_before = _rss_mb()
+    for precision, config in (('fp16', {'INFERENCE_PRECISION_HINT': 'f16'}), ('fp32', F32_OUTPUT)):
+        cm = core.compile_model(model, dev, {'PERFORMANCE_HINT': 'LATENCY', **config}); ram_after = _rss_mb(); weights = _int4_weights(cm)
+        if weights is False: notes.append(f'{label}: weights unpacked by the runtime in {precision} (not counted)')
+        elif weights and None not in (ram_before, ram_after) and ram_after - ram_before > INT4_RAM_FACTOR * mb:
+            notes.append(f'{label}: the model compiled in {precision} took {ram_after - ram_before} MB of RAM for {mb} MB of int4 weights '
+                         '(weights unpacked by the runtime, not counted)')
+        else: return cm, weights
+        cm = None; gc.collect()                                             # its RAM comes back before the next try
+    return None, None
+
+
 def _int4(core, dev, rng, seconds, out, mb):
     """the generation of an LLM with int4 weights (matrix × vector; the weight compression pattern OpenVINO recognizes: i4
     constant → convert → × per-channel scale); measures the GB/s of the compressed weights and the TOPS; checked against NumPy. Outside the score"""
@@ -345,13 +380,9 @@ def _int4(core, dev, rng, seconds, out, mb):
         packed, scale, ref = _int4_data(rng, n, k, vv)
         w = op.multiply(op.convert(op.constant(ov.Tensor(packed, [n, k], ov.Type.i4)), ov.Type.f16), op.constant(scale.astype(np.float16)))
         v = op.parameter([1, k], ov.Type.f32, name='v')
-        model = ov.Model([op.matmul(v, op.convert(w, ov.Type.f32), False, True)], [v]); ram_before = _rss_mb()
-        cm = core.compile_model(model, dev, {'PERFORMANCE_HINT': 'LATENCY', 'INFERENCE_PRECISION_HINT': 'f16'})
-        ram_after = _rss_mb(); weights = _int4_weights(cm)
-        if weights is False: out['check'].append(f'{label}: weights unpacked by the runtime (not counted)'); return
-        if weights and None not in (ram_before, ram_after) and ram_after - ram_before > INT4_RAM_FACTOR * mb:
-            out['check'].append(f'{label}: the compiled model took {ram_after - ram_before} MB of RAM for {mb} MB of int4 weights '
-                                '(weights unpacked by the runtime, not counted)'); return
+        model = ov.Model([op.matmul(v, op.convert(w, ov.Type.f32), False, True)], [v])
+        cm, weights = _int4_compiled(core, dev, model, mb, label, out['check'])
+        if cm is None: return
         t['runs_as'] = 'int4' if weights else None                            # the weights precision; None: the runtime does not show it
         if weights is None: out['check'].append(f'{label}: this runtime does not show the weights format')
         r = cm.create_infer_request(); t0 = time.perf_counter(); y = r.infer({0: vv})[0]; first_s = time.perf_counter() - t0
@@ -362,7 +393,7 @@ def _int4(core, dev, rng, seconds, out, mb):
         t.update(bandwidth_gb_s=round(n * k / 2 * rate / 1e9, 1), throughput_tops=round(2 * n * k * rate / 1e12, 3), checked=True)
         out['check'].append(f'{label}: {t["bandwidth_gb_s"]} GB/s of int4 weights, relative error {error:.4f}')
     except Exception as e:                                                  # noqa: BLE001 — runtime or chip without int4
-        out['check'].append(f'{label}: not available ({str(e).splitlines()[0][:100]})')
+        out['check'].append(f'{label}: not available ({_reason(e)})')
     finally: cm = r = None; gc.collect()                                    # also frees on failure midway
 
 
@@ -380,4 +411,4 @@ if __name__ == '__main__':
     sizes = [int(x) for x in sys.argv[3].split(',')] if len(sys.argv) > 3 else [128]
     budget = float(sys.argv[4]) if len(sys.argv) > 4 else None             # the time limit the plugin gives (ADR-0020)
     try: print(json.dumps(main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 2.0, sizes, budget)))
-    except Exception as e: print(json.dumps({'problem': f'the OpenVINO measurement failed: {str(e).splitlines()[0][:200]}'}))  # noqa: BLE001
+    except Exception as e: print(json.dumps({'problem': f'the OpenVINO measurement failed: {_reason(e, 200)}'}))  # noqa: BLE001

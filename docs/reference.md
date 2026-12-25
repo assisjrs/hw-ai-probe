@@ -14,7 +14,7 @@ A backend appears in the `backends` of a device when what it needs is installed 
 | Backend | Appears with | Measures AI (`run benchmark ai`) with |
 |---|---|---|
 | `cuda` (NVIDIA) | the NVIDIA driver (it brings `nvidia-smi`; old Windows drivers put it outside PATH, in `Program Files\NVIDIA Corporation\NVSMI`, which is searched too); PyTorch is **not** needed for it to appear | PyTorch with CUDA (an old card needs a build that still supports it: Maxwell, `sm_50`, runs on `cu126`); below compute capability 5.3 the chip has no fp16, and fp16 runs in fp32 (`fp16_runs_as: fp32`) |
-| `openvino` (Intel CPU, GPU and NPU) | the `openvino` module | OpenVINO itself |
+| `openvino` (CPUs, Intel GPUs and NPUs) | the `openvino` module | OpenVINO itself. It may also list an NVIDIA card, through OpenCL: it stays in `backends`, but the library measures a GPU that is not from Intel with it only when you ask (`--backend openvino`), and the `hint` says that the numbers do not represent the card (ADR-0035) |
 | `directml` (GPUs on Windows) | `onnxruntime` with the `DmlExecutionProvider` | ONNX Runtime with DirectML, NumPy and ONNX (`pip install onnxruntime-directml numpy onnx`): it reaches old GPUs that current PyTorch and OpenVINO no longer support (e.g. Haswell, Kepler). Each test runs on the GPU only (the fallback to the CPU is refused); without fp16 on the chip, fp16 runs in fp32 (`fp16_runs_as: fp32`) |
 | `vulkan` (GPUs of any vendor) | `vulkaninfo` (Vulkan SDK or driver) | the memory bandwidth only, with `wgpu` and NumPy (`pip install wgpu numpy`): matrix × vector in a compute shader, checked against NumPy; no TOPS, so no score, but with the tokens/s ceiling (ADR-0024) |
 | `rocm` (AMD) | `rocm-smi` | — |
@@ -30,7 +30,7 @@ A chip with no backend that measures keeps only its declared capability (`get ca
   AVX-512, AMX; efficient cores count half; on Linux the base clock comes from `cpufreq`, from the `@ N GHz` of the name or, in a
   virtual machine, from the fixed `cpu MHz`). Declared bandwidth: a discrete card (memory clock × bus) or the RAM (speed ×
   8 bytes per module) for the CPU, an integrated GPU and an NPU.
-- **Measured** (`run benchmark ai`): with each runtime of the chip that can measure (today PyTorch with CUDA, OpenVINO, ONNX
+- **Measured** (`run benchmark ai`): with each runtime made for the chip that can measure (another only with `--backend`; today PyTorch with CUDA, OpenVINO, ONNX
   Runtime with DirectML and, for the bandwidth only, Vulkan through `wgpu`); the chip keeps the runtime that measured compute,
   **fully checked** and with the best score. A runtime that only measures the bandwidth (Vulkan) does not fail the chip for what
   it does not try: int8 and fp16 are `null`, `check` says it does not measure them, and `hint` says what would give the chip TOPS
@@ -42,7 +42,8 @@ A chip with no backend that measures keeps only its declared capability (`get ca
     accumulation (the default of the frameworks); the mode that accumulates in fp16, which the declared number of consumer cards
     assumes, appears only in `tests`.
   - **Bandwidth:** matrix × vector above twice the largest cache, only at the sizes whose measurement fits the free RAM and commit
-    (otherwise the chip carries `problem` and `hint`).
+    (otherwise the chip carries `problem` and `hint`). On an ARM64 CPU, where OpenVINO has no fp16 matrix × vector, it is measured
+    in fp32 (`runs_as: fp32`).
   - **Check:** each result is checked against a reference on the CPU (fp16 and bandwidth by relative error; int8 exactly on
     CUDA, by quantization error on OpenVINO and by the maximum and the sum of each row on DirectML); what does not pass is
     `null`.
@@ -50,7 +51,8 @@ A chip with no backend that measures keeps only its declared capability (`get ca
     folding; a GPU without fp16 measures in fp32, and `int8_runs_as` is `null` (DirectML does not report it) (ADR-0015); the
     DirectML tests include neither attention nor int4. Vulkan only has the bandwidth tests, in fp32 (`runs_as: fp32`). The int4
     LLM test (outside the score) uses 4-bit weights on OpenVINO (`runs_as` = `int4` when the compiled model shows the weights in
-    int4); it does not count when compiling took more than twice the int4 weights in RAM (the runtime unpacked them, ADR-0025).
+    int4); it does not count when compiling took more than twice the int4 weights in RAM (the runtime unpacked them). It asks for
+    fp16 and, only where that unpacks the weights, for fp32 (ADR-0036).
 - **Tokens/s (`llm_<N>b_int4_tok_s`, only in `run benchmark ai`):** `best checked bandwidth (the higher of memory_bandwidth_gb_s
   and the checked int4 LLM decode test of that runtime) ÷ (N × 0.5 byte × 1.1)`, requiring 1 GB free in the memory of the chip.
 - **Score:** the formula and the memory scale are in the
@@ -74,6 +76,8 @@ with the chips idle.
   finished with every result right. `slowest_copy_tops` far from `fastest_copy_tops` means one program starves the other. To test two
   jobs of 3 GB: `--copies 2 --memory-mb 3000`. Its TOPS only compare one level with the other; the TOPS of the chip come from `ai`.
 - **`vram`:** `limited_by` says what ended it: `spill` (the system moved part to the RAM), `refused`, `size`, `time` or `wrong data`.
+  Where the system limits the commit (Windows, and Linux with `vm.overcommit_memory=2`), it first checks that the size of the card plus
+  about 3 GB is free in `commit_available_mb`; without it, the card is not filled and `problem` says how much is missing (ADR-0038).
 - **`image`:** with OpenVINO, an effect that does not compile within 60 s on a chip is left out, with the reason in `check`; the others
   are still measured, and the chip comes out not `checked`.
 - **`video`:** the engine is NVENC, Quick Sync, AMF or VA-API, by the vendor of the GPU, and the software encoders on the CPU. A codec
@@ -104,6 +108,30 @@ with the chips idle.
 - **Limits:** a program with status `error` is a result (exit code 0 of the command); a wrong option, a missing file or a program that
   does not exist is an error (exit code 2). A program that leaves a child behind holding its output runs until that child ends or the
   time limit. Ending the command itself (Ctrl+C, `SIGTERM`) ends the program too, except on Windows when the command is killed.
+
+## A benchmark in a process of its own
+
+`benchmark_process.run(benchmark, devices, options, ...)` is `run benchmark` for a Python program that cannot afford to hang with a chip
+(ADR-0037). It gives the dict of `-o json`.
+
+```python
+from hw_ai_probe import benchmark_process
+from hw_ai_probe.console import Error
+
+try:
+    r = benchmark_process.run('ai', ['gpu.0'], {'seconds': 1, 'backend': 'cuda'}, timeout_s=900, warn=print,
+                              log='runs.jsonl', run='bench-01', device='gpu.0', expected_s=300)
+except Error as e: print(e.message, e.hint)          # a wrong option, a failure or the time limit
+```
+
+- **`options`** are those of the command, with `_` or `-` (`{'size_mb': 64}`); `command` is the program of `run benchmark custom`, a list. That
+  benchmark has a limit of its own for the program (`{'timeout_s': 600}` in `options`), which has to fit in the `timeout_s` of the call.
+- **`timeout_s`** covers the whole benchmark: the inventory, every chip and every test. Past it, the process and its descendants are ended by
+  PID. If the system cannot end one (stuck inside a driver), the error says that it is still running, with its pid. The temporary files it left in the `folder` of the options are removed.
+- **`warn`** gets each warning as `{source, problem, hint}` (stderr without it), and `echo` each line of stderr.
+- **`env`** adds variables to those of the caller, such as `HW_AI_PROBE_PYTHON_CUDA`; `cwd` is where the relative paths of the options count from.
+- **`log`** and `run` record it in a sentinel log. Everything else `sentinel.watch_process` takes goes through: `task`, `device`, `expected_s`,
+  `sensors`, `memory`… Without `log`, nothing is written.
 
 ## Where the data comes from
 

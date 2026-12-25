@@ -1,7 +1,7 @@
 """Sentinel: sensors of the time spent in a run that say whether it got stuck, the errors it had and logs an AI can audit
 (health check). An isolated module of the library: each run becomes
 events in a JSONL log in English (start, heartbeat, end, error), in the file the caller points to; health comes from reading the log."""
-import json, subprocess, sys
+import json, subprocess, sys, time
 
 import pytest
 
@@ -266,3 +266,46 @@ def test_on_macos_ps_is_asked_in_utc_and_in_the_c_locale(monkeypatch):
     assert s._lstart(77) == 'Tue Dec 15 02:31:23 2026\n'
     cmd, kw = calls[0]
     assert cmd == ['ps', '-p', '77', '-o', 'lstart='] and kw['env']['TZ'] == 'UTC' and kw['env']['LC_ALL'] == 'C' and kw['timeout']
+
+
+def test_a_child_of_an_ended_command_that_holds_the_output_does_not_escape_the_limit(tmp_path):
+    """the command ended and its child kept the output open: the limit was not looked at and the watcher waited for that child"""
+    log = str(tmp_path / 'l'); t0 = time.time()
+    command = "import subprocess, sys; print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']).pid)"; pids = []
+    code = s.watch_process(log, 'r', [sys.executable, '-c', command], timeout_s=3, echo=pids.append)
+    assert code == s.TIMEOUT_EXIT_CODE and time.time() - t0 < 40
+    if sys.platform != 'win32':                                      # there, processes.end_tree reaches it (hw_ai_probe.benchmark_process)
+        while s.process_alive(int(pids[0])) and time.time() - t0 < 40: time.sleep(.05)        # the system collects it when it can
+        assert not s.process_alive(int(pids[0]))
+
+
+@pytest.mark.parametrize('same', [True, False])
+def test_a_pid_that_now_belongs_to_another_process_is_not_ended(tmp_path, monkeypatch, same):
+    """the command ended, was collected and its pid went to a program of someone else, before the limit was reached"""
+    births = iter([1000.0, 1000.0]); monkeypatch.setattr(s, 'process_start', lambda pid: next(births, 1000.0 if same else 2000.0)); ended = []
+    command = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)'])"
+    s.watch_process(str(tmp_path / 'l'), 'r', [sys.executable, '-c', command], timeout_s=2, end_tree=lambda pid, since: ended.append(pid))
+    assert bool(ended) is same
+
+
+def test_a_failure_right_after_the_start_ends_the_command(tmp_path, monkeypatch):
+    pids = []
+    def fail(self, pid): pids.append(pid); raise OSError('disk full')
+    monkeypatch.setattr(s.Run, 'process', fail); log = str(tmp_path / 'l')
+    with pytest.raises(OSError, match='disk full'): s.watch_process(log, 'r', [sys.executable, '-c', 'import time; time.sleep(60)'])
+    assert not s.process_alive(pids[0]) and s.health(log)[0]['status'] == 'error'
+
+
+def test_a_command_that_does_not_start_is_an_error_in_the_log(tmp_path):
+    log = str(tmp_path / 'l')
+    with pytest.raises(OSError): s.watch_process(log, 'r', [str(tmp_path / 'nothing')])
+    assert s.health(log)[0]['status'] == 'error'
+
+
+def test_an_exception_in_the_watcher_ends_the_command(tmp_path):
+    """Ctrl+C reaches only the watcher: the command, in a session of its own, went on with no one watching it"""
+    log, pids = str(tmp_path / 'l'), []
+    def stop(line): pids.append(int(line)); raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        s.watch_process(log, 'r', [sys.executable, '-c', 'import os, time; print(os.getpid(), flush=True); time.sleep(60)'], echo=stop)
+    assert not s.process_alive(pids[0]) and s.health(log)[0]['error_class'] == 'interrupted'

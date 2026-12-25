@@ -28,7 +28,7 @@ SCREEN_STATES = ('on', 'off', 'changed', 'none', None)
 PACKAGE = 'hw_ai_probe/'                                       # the files of the library inside the package
 CHIP_BENCHMARKS = ('concurrency', 'image', 'video', 'vram')
 CHIP_TYPES = ('cpu', 'gpu', 'npu')
-MACHINE_LACKS = ('not enough free memory', 'lacks the module')      # the problems of a chip whose runtime is there and still cannot start
+MACHINE_LACKS = ('not enough free memory', 'not enough free commit', 'lacks the module')      # the problems of a chip whose runtime is there and still cannot start
 NO_ENCODER = 'this ffmpeg was built without it'
 
 
@@ -193,6 +193,28 @@ def runs(lib):
     rows = lib.data('get', 'runs', '--log', log); lib.obeys(rows, 'get runs')
     expect({r['run']: r.get('error_class') for r in rows} == {'good': None, 'bad': 'out_of_memory'}, rows)
     lib.obeys(lib.data('logs', 'run', 'bad', '--log', log), 'logs run')
+
+
+@promise('0.6.0', 'the memory peak of a watched run')
+def run_memory_peak(lib):
+    log = lib.new('memory.jsonl')
+    code = lib.api('from hw_ai_probe import run_memory, sentinel\n'
+                   'child = "import time; y = b\'x\' * (150 << 20); time.sleep(1)"\n'
+                   'print(json.dumps(sentinel.watch_process(sys.argv[1], "big", [sys.executable, "-c", child], timeout_s=60, '
+                   'memory=run_memory.watcher({"devices": []}))))', log)
+    rows = lib.data('get', 'runs', '--log', log); lib.obeys(rows, 'get runs')
+    peak = rows[0].get('process_memory_mb')
+    expect(code == 0 and (sys.platform == 'darwin' or (peak or 0) >= 150), rows)
+
+
+@promise('0.6.0', 'a benchmark in a process of its own answers, refuses a wrong option and stops at its limit')
+def benchmark_apart(lib):
+    r, wrong, late = lib.api('from hw_ai_probe import benchmark_process as b\nfrom hw_ai_probe.console import Error\n'
+                             'def call(*a, **k):\n    try: return b.run(*a, warn=lambda w: None, **k)\n    except Error as e: return [e.message, e.hint]\n'
+                             'print(json.dumps([call("memory", options={"size_mb": 8}, timeout_s=120), call("memory", options={"copies": 2}), '
+                             'call("memory", timeout_s=0.01)]))')
+    lib.obeys(r, 'run benchmark memory'); expect(r['checked'] is True, r)
+    expect('--copies' in wrong[0] and wrong[1], wrong); expect('0.01 s' in late[0] and late[1], late)
 
 
 def write_log(lib, log):

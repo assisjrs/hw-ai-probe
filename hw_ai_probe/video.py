@@ -150,7 +150,7 @@ def measure(inv, ctx, devices=None, folder=None, seconds=SECONDS_PER_TEST, run=_
     if not exe: raise Error('run benchmark video needs ffmpeg, which was not found', NO_FFMPEG)
     listed = run([exe, '-hide_banner', '-encoders'])[1]; encoders = set(re.findall(r'^\s*V\S*\s+(\S+)', listed, re.M))
     system = (inv.get('os') or {}).get('system') or ctx.system
-    try: scratch = tempfile.TemporaryDirectory(prefix='hw-ai-probe-video-', dir=folder)
+    try: scratch = tempfile.TemporaryDirectory(prefix=benchmarks.scratch_prefix() + 'video-', dir=folder)
     except OSError as e: raise Error(f'could not use the folder {shown}: {e.strerror or e}', 'choose a folder with free space and write permission') from None
     with scratch as clips:
         tool = Ffmpeg(exe, clips, seconds, run); why = tool.make_source()

@@ -4,7 +4,7 @@ import json, os, subprocess, sys, time
 
 import pytest
 
-from hw_ai_probe import contract, custom, sentinel
+from hw_ai_probe import contract, custom, run_memory, sentinel
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory.common import new_device
 
@@ -162,7 +162,7 @@ def test_the_usage_of_every_device_is_kept_while_it_runs(run):
 
 def test_a_memory_peak_between_two_readings_counts():
     """the RAM is read every quarter of a second: a program that took it and gave it back in between looked smaller than it is"""
-    assert custom._process_memory([(100, 100), (90, 180)]) == 180 and custom._process_memory([(200, 120)]) == 200
+    assert run_memory.process_peak_mb([(100, 100), (90, 180)]) == 180 and run_memory.process_peak_mb([(200, 120)]) == 200
 
 
 def test_a_sensor_that_fails_does_not_stop_the_benchmark(run):

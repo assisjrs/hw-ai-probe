@@ -6,6 +6,36 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+### Added
+- **The memory peak of each watched run (contract version 4):** with `memory=run_memory.watcher(inventory)`, `sentinel.Run` and
+  `sentinel.watch_process` record the most RAM the program and its children used (`process_memory_mb`) and how much more memory of the
+  chip in `device` was in use than before the run (`device_memory_mb`). Both are in the events (`logs run`) and in `get runs` and
+  `get health`, also for a run that failed. Without `memory`, nothing changes. Another program that takes memory of the same chip
+  meanwhile counts in `device_memory_mb`; on macOS there is no `process_memory_mb` (ADR-0034).
+- **`benchmark_process.run(benchmark, devices, options, timeout_s=…)` in Python:** runs any `run benchmark` in a process of its own and gives
+  the dict of its `-o json`. Past the time limit (30 minutes, if you give none) it ends that process and its children, so a chip that
+  hangs no longer holds your program. A wrong option, a failure and the time limit raise `Error` with a hint; the warnings, such as a machine on
+  battery, go to `warn`; with `log`, the run is in the sentinel log like any other (ADR-0037).
+
+### Changed
+- **`run benchmark ai` measures the memory bandwidth of an ARM64 CPU through OpenVINO:** it came out `null`, with no score and
+  `checked: false`, because OpenVINO has no fp16 matrix × vector there. It is now measured in fp32 (`runs_as: fp32`), and the chip
+  gets its score and its tokens/s.
+- **OpenVINO measures an NVIDIA or AMD card only when you ask, with `--backend openvino` (ADR-0035):** it is made for Intel GPUs, and on
+  an MX450 its matrix multiplications were 325 to 500 times slower than with CUDA. Without the option, `run benchmark ai` measures the
+  card with CUDA, DirectML and Vulkan; if none of them is there, the `hint` says what to install and that OpenVINO can be asked for.
+  With the option, the `hint` says that the numbers do not represent the card; `concurrency` and `image`, which refused it, follow the
+  same rule. The card still lists `openvino` in `backends`.
+- **`run benchmark ai` measures int4 on server CPUs where that test came out not checked:** on a Xeon with AVX-512 FP16, OpenVINO
+  unpacks the int4 weights to compute in fp16. The test is now repeated in fp32, where they stay in int4, and the
+  `int4 LLM decode` row has its bandwidth and `checked: true` (ADR-0036).
+- **`run benchmark vram` checks the free commit before it fills the card (ADR-0038):** on Windows what is kept on the card also counts in
+  the memory the system can promise to programs, so with little of it left the benchmark could make other programs fail. The card is
+  now left out, with how much is needed and how much is free in `problem`. Nothing changes where the system has no such
+  limit (macOS, and Linux unless `vm.overcommit_memory` is 2). In Python, `usage.commit_available_mb()` reads that number alone.
+- **`sentinel.watch_process` ends the command when the program that watches it stops with an exception** (Ctrl+C, an `echo` that fails). It used to
+  leave the command running and the run without an end in the log. A command that does not start is now an `error` in the log too.
+
 ### Fixed
 - Inventory:
   - **On 64-bit ARM Linux the processor was listed twice** when OpenVINO is installed: `cpu.0` without a name and `cpu.1` with the name
@@ -20,10 +50,14 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
   - **ONNX Runtime tried to send usage data to Microsoft when the library probed it** (seen with 1.32 on Linux), and kept a device id
     in the user's cache folder. The library now turns this off with `ORT_DISABLE_TELEMETRY=1`, as it already did for OpenVINO. A value
     the environment already sets is kept.
+- AI benchmark:
+  - **A test that OpenVINO refuses says why:** `check` showed only a place in the source of OpenVINO (`Exception from src/…`).
 - Python API:
   - **`ai.declared(inventory)` left out the TOPS that OpenVINO declares** (integrated GPU and NPU) when it was called without `ctx`,
     with no error, and **`ai.measure(inventory)` stopped with an `AttributeError`**. `ctx` is now really optional in both: without it,
     they use this machine.
+  - **`sentinel.watch_process` could wait forever past `timeout_s`**: when the system could not end the command (one stuck inside a driver), and when
+    the command had ended and a child of it still held its output. It now gives up in both cases, and the log says if the process is still running.
 
 ## [0.5.0] - 2026-12-23
 

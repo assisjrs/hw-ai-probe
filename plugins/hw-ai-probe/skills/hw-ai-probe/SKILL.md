@@ -72,6 +72,13 @@ No command writes the run log: the program that runs writes it through the Pytho
 program's environment (`from hw_ai_probe import sentinel`).
 - A command: `sentinel.watch_process("<runs.jsonl>", "<name>", ["python", "train.py"], expected_s=60, timeout_s=600)`
 - A Python block: `with sentinel.Run("<runs.jsonl>", "<name>", device="gpu.0", expected_s=30) as run: run.heartbeat("batch 1/4")`
+- `<name>` is the id of the run: it goes in every event, and `get runs <name> --log <runs.jsonl>` shows that run. Give each run its own
+  (a UUID, for example): two uses of the same one in a log are read as a single run.
+- To keep the memory peak of the run, add `memory=run_memory.watcher(inventory.collect())` to either one (`from hw_ai_probe import
+  inventory, run_memory`): `process_memory_mb` (RAM) and `device_memory_mb` (the chip given in `device`).
+
+To run a benchmark from a Python program that must not hang with the chip, use `benchmark_process.run("ai", ["gpu.0"], {"seconds": 1},
+timeout_s=900)` (`from hw_ai_probe import benchmark_process`): the result of `-o json`, or an `Error` with a hint, also past the limit.
 
 Then read it with `get runs`, `get health` and `logs run`.
 

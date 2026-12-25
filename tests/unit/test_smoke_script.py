@@ -81,11 +81,12 @@ def test_some_results_are_enough_and_they_must_be_of_the_runtime_that_counts(smo
 
 
 @pytest.mark.parametrize('row, test_count, lacks', [
-    ({'problem': 'not enough free memory for one copy: 900 MB'}, 0, True), ({'problem': 'the Python of DirectML lacks the module onnx'}, 0, True),
+    ({'problem': 'not enough free memory for one copy: 900 MB'}, 0, True), ({'problem': 'not enough free commit (memory the system promises to programs) to fill the card'}, 0, True),
+    ({'problem': 'the Python of DirectML lacks the module onnx'}, 0, True),
     ({'problem': 'did not work', 'check': 'SSIM; a_qsv: this ffmpeg was built without it; b_qsv: this ffmpeg was built without it'}, 2, True),
     ({'problem': 'did not work', 'check': 'SSIM; a_qsv: this ffmpeg was built without it; b_qsv: cannot open the device'}, 2, False)])
 def test_what_the_machine_lacks_is_not_a_failure_of_the_library(smoke, row, test_count, lacks):
-    """little free memory, a module or an ffmpeg built without the engine: the runtime is there and the machine still cannot show it.
+    """little free memory or commit, a module or an ffmpeg built without the engine: the runtime is there and the machine still cannot show it.
     One codec missing does not excuse an engine that failed on the others"""
     d = _measured(gpu_0='wrong'); d['devices'][0].update(row); d['tests'] = d['tests'] * test_count
     with pytest.raises(smoke.Skip if lacks else AssertionError): smoke.answers_for_every_chip(d, ['gpu.0'])

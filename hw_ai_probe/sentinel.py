@@ -8,10 +8,16 @@ only): it can become a library of its own the day someone wants just it. No stat
   health(log)       → the state of each run (state(events) for one): ok, error, running, stalled (no sign of life or far beyond the expected time)
   events(log, run)  → the events of a run (for auditing)
 
+run is the id of the run, chosen by whoever starts it: it goes in every event, so a program can link its own records to these. Each run
+needs an id of its own (a UUID, for example): two uses of the same id in the same log are read as a single run.
+
 Events (in English, one per line): start, heartbeat, end (status ok), error (error_class, message, exit_code).
 Temperatures: Run(..., sensors=fn) and watch_process(..., sensors=fn), fn() → [{'device', 'temperature_c'}] (in the library:
 hw_ai_probe.usage.temperatures); read at the start, at the end and on the heartbeats spaced by sensors_every_s; the run state keeps the
-peak of each device (peak_temperatures). A sensor that fails never stops the run."""
+peak of each device (peak_temperatures). A sensor that fails never stops the run.
+Memory: Run(..., memory=fn) and watch_process(..., memory=fn), fn(device) → an object that follows the program (in the library:
+hw_ai_probe.run_memory.watcher(inventory)): follow(pid, since, own), peaks() → {'process_memory_mb', 'device_memory_mb'} and stop(). The end,
+the error and the heartbeats after a new peak carry the peaks so far, and so does the run state (ADR-0034)."""
 import collections, datetime, json, math, os, queue, re, subprocess, sys, threading, time
 
 from hw_ai_probe.contract import TIME_FORMAT
@@ -23,7 +29,9 @@ TIMEOUT_EXIT_CODE = 124       # the same code as coreutils timeout
 LINES_TO_CLASSIFY = 40      # the last output lines that explain the error
 MESSAGE_SIZE = 300
 SENSORS_EVERY_S = 10.0       # the temperatures go with a heartbeat at most this often (the start and the end always have them)
+END_WAIT_S = 5.0             # after a process is ended, how long to wait for it to go: one stuck inside a driver may never go
 PS_TIMEOUT_S = 10            # macOS: ps answers in milliseconds; past this it is stuck and the start time stays unknown
+MEMORY_PEAKS = ('process_memory_mb', 'device_memory_mb')
 MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')   # as ps writes them in the C locale
 
 CLASSES = (  # (class, patterns) — the first one that matches wins; order matters: "CUDA error: out of memory" is an out-of-memory
@@ -58,6 +66,11 @@ def _reading(x):
     return {'device': str(x['device']), 'temperature_c': t}
 
 
+def _whole_mb(x):
+    """is x a valid peak (a whole number of MB)?"""
+    return isinstance(x, int) and not isinstance(x, bool) and x >= 0
+
+
 def _iso(t): return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime(TIME_FORMAT)   # the library format: ISO 8601 UTC with Z
 
 
@@ -75,9 +88,10 @@ def _write(log, event):
 class Run:
     """a watched run: start on entering, heartbeat on each heartbeat(), end or error on leaving (the error propagates)"""
     def __init__(self, log, run, task=None, device=None, expected_s=None, heartbeat_max_s=None, clock=time.time, sensors=None,
-                 sensors_every_s=SENSORS_EVERY_S):
+                 sensors_every_s=SENSORS_EVERY_S, memory=None):
         self.log, self.run, self.clock = log, run, clock
         self.sensors, self.sensors_every_s, self.read_at = sensors, sensors_every_s, None
+        self.memory, self.watch, self.written_peaks = memory, None, {}      # watch: what follows the memory while the run lasts
         self.extra = {k: v for k, v in (('task', task), ('device', device), ('expected_s', expected_s), ('heartbeat_max_s', heartbeat_max_s))
                       if v is not None}
         self.t0 = None
@@ -91,23 +105,44 @@ class Run:
         except Exception: return None                               # noqa: BLE001 — a sensor that fails never stops the run
         return [r for r in map(_reading, readings) if r] or None
 
+    def _follow_memory(self, pid, own=False):
+        try: self.watch and self.watch.follow(pid, process_start(pid), own)
+        except Exception: self.watch = None                         # noqa: BLE001 — a sensor that fails never stops the run
+
+    def _memory_peaks(self):
+        """the memory peaks so far, or {} when none changed since the last event that had them"""
+        try: peaks = {k: v for k, v in self.watch.peaks().items() if k in MEMORY_PEAKS and _whole_mb(v)} if self.watch else {}
+        except Exception: return {}                                 # noqa: BLE001
+        if peaks == self.written_peaks: return {}
+        self.written_peaks = peaks; return peaks
+
+    def stop_memory(self):
+        """no more memory readings: the run ended, or whoever watched it gave up"""
+        try: self.watch and self.watch.stop()
+        except Exception: pass                                      # noqa: BLE001
+
     def _event(self, event, sensors=None, **fields):
         """writes the event; sensors: None (no reading), 'due' (if SENSORS_EVERY_S passed) or 'always'. The time is taken before the
         sensors are read: a reading takes seconds on Windows and is not the run's time"""
         now = self.clock()
         e = {'event_at': _iso(now), 'run': self.run, 'event': event}
         if self.t0 is not None and event != 'start': e['elapsed_s'] = round(now - self.t0, 1)
-        if sensors: fields['temperatures'] = self._temperatures(always=sensors == 'always')
+        if event in ('end', 'error'): self.stop_memory(); self.written_peaks = {}        # the last event always has the peaks
+        if sensors: fields.update(temperatures=self._temperatures(always=sensors == 'always'), **self._memory_peaks())
         e.update({k: v for k, v in fields.items() if v is not None}); _write(self.log, e)
 
     def __enter__(self):
         temperatures = self._temperatures(always=True)     # before the clock starts: reading the sensors is not the run's time
+        try: self.watch = self.memory(self.extra.get('device')) if self.memory else None     # also before: it reads what the chip already holds
+        except Exception: self.watch = None                # noqa: BLE001
         self.t0 = self.clock()                             # the pid and the time the process was born (health checks whether it is still alive)
         self._event('start', pid=os.getpid(), pid_started_at=_iso_or_none(process_start(os.getpid())), **self.extra,
-                    temperatures=temperatures); return self
+                    temperatures=temperatures)
+        self._follow_memory(os.getpid(), own=True); return self
 
     def process(self, pid):
-        """the process that does the work (the child of watch_process): the one health checks"""
+        """the process that does the work (the child of watch_process): the one health checks and whose memory counts"""
+        self._follow_memory(pid)
         self._event('process', pid=pid, pid_started_at=_iso_or_none(process_start(pid)))
 
     def heartbeat(self, message=None):
@@ -130,37 +165,59 @@ def _end_tree(pid):
     if os.name == 'nt': subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True)
     else:
         import signal
-        try: os.killpg(os.getpgid(pid), signal.SIGKILL)
+        try: group = os.getpgid(pid)
+        except OSError: group = pid                    # it already ended; its session, which has its pid, may still have children in it
+        try: os.killpg(group, signal.SIGKILL)
         except OSError: pass
 
 
 def watch_process(log, run, cmd, task=None, device=None, expected_s=None, timeout_s=None, heartbeat_max_s=None, cwd=None, env=None,
-                    heartbeat_every_s=0.0, echo=None, output_file=None, sensors=None, sensors_every_s=SENSORS_EVERY_S):
+                    heartbeat_every_s=0.0, echo=None, output_file=None, sensors=None, sensors_every_s=SENSORS_EVERY_S, memory=None, end_tree=None):
     """runs the watched command: each output line is a sign of life (at most one per heartbeat_every_s); past timeout_s,
-    it ends the tree by PID and returns TIMEOUT_EXIT_CODE; a nonzero code becomes an error classified from the output.
+    it ends the tree by PID and returns TIMEOUT_EXIT_CODE, also when the system could not end it (the message says so) and when the command
+    ended and a child of it still holds the output; a nonzero code becomes an error classified from the output. An exception here (Ctrl+C, an
+    echo that fails) ends the tree too, and propagates.
     echo: a function that receives each line (without the line ending), so the output keeps showing up for the caller (e.g. print)
     output_file: stdout goes whole to this file (the program RESULT, e.g. a JSON) and stderr is what gets watched
-    sensors: the temperatures of the run (see Run)"""
+    sensors: the temperatures of the run; memory: its memory peaks (see the top of this module)
+    end_tree(pid, since): what ends the command, started at 'since' (None: it and the children in its session; in the library:
+    hw_ai_probe.processes.end_tree, which also reaches those in a session of their own)"""
     ex = Run(log, run, task=task, device=device, expected_s=expected_s, heartbeat_max_s=heartbeat_max_s, sensors=sensors,
-             sensors_every_s=sensors_every_s); ex.__enter__()
+             sensors_every_s=sensors_every_s, memory=memory); ex.__enter__()
+    try: return _watch(ex, cmd, timeout_s, cwd, env, heartbeat_every_s, echo, output_file, end_tree or (lambda pid, since: _end_tree(pid)))
+    finally: ex.stop_memory()
+
+
+def _watch(ex, cmd, timeout_s, cwd, env, heartbeat_every_s, echo, output_file, end_tree):
+    """starts the command of a run already open and follows it to its end; gives its exit code"""
     extra = {} if os.name == 'nt' else {'start_new_session': True}
-    result = open(output_file, 'w', encoding='utf-8') if output_file else None
+    result, since = open(output_file, 'w', encoding='utf-8') if output_file else None, time.time()
     try:
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=result or subprocess.PIPE, stderr=subprocess.PIPE if result else subprocess.STDOUT,
                              text=True, encoding='utf-8', errors='replace', bufsize=1, **extra)
-    except BaseException:
+    except BaseException as e:
         if result: result.close()
-        raise
-    ex.process(p.pid)
+        ex.error(f'{type(e).__name__}: {e}'); raise
+    born = process_start(p.pid)
     watched = p.stderr if result else p.stdout
     lines, tail = queue.Queue(), collections.deque(maxlen=LINES_TO_CLASSIFY)
-    reader = threading.Thread(target=lambda: [lines.put(l) for l in watched] and None, daemon=True); reader.start()
-    try: return _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s)
+    reader = threading.Thread(target=lambda: [lines.put(l) for l in watched] and None, daemon=True)
+    def end():
+        """ends the command and says whether it is gone. After it ended by itself its pid may already belong to another program"""
+        now = process_start(p.pid)
+        if None in (born, now) or abs(now - born) <= START_DIFFERENCE_S: end_tree(p.pid, since)
+        try: p.wait(END_WAIT_S); return True
+        except subprocess.TimeoutExpired: return False
+    try:
+        ex.process(p.pid); reader.start()
+        return _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s, end)
+    except BaseException as e:                                      # Ctrl+C reaches only this process: the command is in its own session
+        end(); ex.error(f'{type(e).__name__}: {e}'); raise
     finally:
         if result: result.close()
 
 
-def _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s):
+def _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s, end):
     """the watcher loop: signs of life from the watched output, the time limit and the end (ok or a classified error)"""
     t0, last = time.time(), 0.0
     while True:
@@ -171,9 +228,9 @@ def _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s):
             if echo: echo(l.rstrip('\r\n'))
             if time.time() - last >= heartbeat_every_s: ex.heartbeat(l.strip()); last = time.time()
         elif p.poll() is not None and not reader.is_alive() and lines.empty(): break
-        if timeout_s is not None and time.time() - t0 > timeout_s and p.poll() is None:
-            _end_tree(p.pid); p.wait()
-            ex.error(f'TimeoutError: passed {timeout_s} s; stopped pid {p.pid} and its children', klass='timeout')
+        if timeout_s is not None and time.time() - t0 > timeout_s and (p.poll() is None or reader.is_alive()):
+            how = f'stopped pid {p.pid} and its children' if end() else f'pid {p.pid} was asked to end and is still running'
+            ex.error(f'TimeoutError: passed {timeout_s} s; {how}', klass='timeout')
             return TIMEOUT_EXIT_CODE
     code = p.wait()
     if code == 0: ex.tail()
@@ -291,6 +348,9 @@ def state(evs, now=None, alive=None):
         for x in filter(None, map(_reading, temps if isinstance(temps, list) else [])):
             peaks[x['device']] = max(peaks.get(x['device'], x['temperature_c']), x['temperature_c'])
     if peaks: r['peak_temperatures'] = [{'device': k, 'temperature_c': peaks[k]} for k in sorted(peaks, key=str)]
+    for k in MEMORY_PEAKS:                                            # each one is the peak so far: the last one holds
+        peak = next((e[k] for e in reversed(evs) if _whole_mb(e.get(k))), None)
+        if peak is not None: r[k] = peak
     return r
 
 
