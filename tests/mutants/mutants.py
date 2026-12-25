@@ -37,6 +37,8 @@ MUTANTS = [
            'two runtimes load NumPy at the same time and both fail', (UNIT + 'test_inv_common.py',)),
     Mutant('hw_ai_probe/inventory/instructions.py', "with common.IMPORT_LOCK: features =", "features =",
            'the CPU instructions load NumPy while a runtime loads it', (UNIT + 'test_inv_common.py',)),
+    Mutant(INVENTORY, "and sum(d['type'] == 'cpu' for d in devs) == 1: target = free[0]", "and False: target = free[0]",
+           'the only processor is listed twice when a runtime names it with other words', (UNIT + 'test_inv_common.py',)),
     # the measurements: a wrong result never passes as checked
     Mutant('hw_ai_probe/benchmarks.py', "same = hashlib.sha256(destination).digest() == hashlib.sha256(origin).digest()", "same = True",
            'a memory copy that corrupts the data is checked', (UNIT + 'test_benchmarks.py',)),

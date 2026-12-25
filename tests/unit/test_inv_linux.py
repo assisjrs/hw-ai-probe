@@ -1,6 +1,7 @@
 """Linux: inventory from a FAKE /proc and /sys tree (temporary folder) and a fake lspci output."""
 import os
 
+from hw_ai_probe import inventory
 from hw_ai_probe.inventory import common, instructions, linux
 
 CPUINFO = """processor\t: 0
@@ -232,3 +233,61 @@ def test_the_render_node_of_a_card_comes_from_its_pci_address():
     c = types.SimpleNamespace(list_all=lambda rel: {'sys/bus/pci/devices/0000:03:00.0/drm': ['card1', 'renderD129']}.get(rel, []))
     assert linux.render_node(c, {'raw': {'pci_slot': '0000:03:00.0'}}) == '/dev/dri/renderD129'
     assert linux.render_node(c, {'raw': {'pci_slot': '0000:00:02.0'}}) is None and linux.render_node(c, {'raw': {}}) is None and linux.render_node(c, {}) is None
+
+
+# ---------------- a CPU whose /proc/cpuinfo has no 'model name' (64-bit ARM) ----------------
+ARM_CORE = """processor\t: {n}
+BogoMIPS\t: 48.00
+Features\t: fp asimd aes crc32 atomics asimddp i8mm bf16
+CPU implementer\t: 0x41
+CPU architecture: 8
+CPU variant\t: 0x0
+CPU part\t: {part}
+CPU revision\t: 0
+"""
+
+
+def arm_ctx(tmp_path, parts, lscpu=None, system='Linux', import_module=lambda n: None):
+    writes(str(tmp_path), 'proc/cpuinfo', '\n'.join(ARM_CORE.format(n=n, part=p) for n, p in enumerate(parts)))
+    writes(str(tmp_path), 'proc/meminfo', 'MemTotal:       16384000 kB\n')
+    return common.Ctx(system=system, root=str(tmp_path), run_cmd=lambda cmd, timeout=60: lscpu if 'lscpu' in cmd else None, config={},
+                      find=lambda n: '/usr/bin/lscpu' if n == 'lscpu' and lscpu else None, import_module=import_module)
+
+
+def test_an_arm_cpu_takes_its_name_from_lscpu(tmp_path):
+    """64-bit ARM has no 'model name' in /proc/cpuinfo, only the numbers of the core design: cpu.0 came out without a name. lscpu
+    knows the names; a chip with several kinds of core has one 'Model name' for each"""
+    text = 'Vendor ID:           ARM\nModel name:          Cortex-A55\nModel:               0\nModel name:          Cortex-A76\n'
+    cpu = linux.collect(arm_ctx(tmp_path, ['0xd05', '0xd0b'], text))['devices'][0]
+    assert cpu['name'] == 'Cortex-A55 + Cortex-A76' and cpu['identified'] and 'neon' in cpu['instructions'] and cpu['raw']['thread_count'] == 2
+
+
+def test_an_arm_cpu_that_lscpu_does_not_know_is_named_by_its_ids(tmp_path):
+    """without lscpu, or with one older than the chip (it writes '-'), the ids stand in for the name, as for a PCI card"""
+    assert linux.collect(arm_ctx(tmp_path, ['0xd49', '0xd49']))['devices'][0]['name'] == 'ARM 0x41:0xd49'
+    assert linux.collect(arm_ctx(tmp_path, ['0xd05', '0xd05', '0xd0b'], 'Model name:          -\n'))['devices'][0]['name'] == 'ARM 0x41:0xd05 + 0x41:0xd0b'
+
+
+def test_a_cpu_that_cpuinfo_names_does_not_run_lscpu(tmp_path):
+    c = build_fake_linux(tmp_path); c.find = lambda n: '/usr/bin/' + n
+    c.run_cmd = lambda cmd, timeout=60: 'Model name: Other\n' if 'lscpu' in cmd else None
+    assert linux.collect(c)['devices'][0]['name'] == 'Fake CPU X1'
+
+
+def test_an_arm_cpu_with_a_runtime_is_listed_once(tmp_path):
+    """the defect: cpu.0 without a name and cpu.1 with the name OpenVINO gives, for the only processor of the machine"""
+    class Core:
+        available_devices = ['CPU']
+        def get_property(self, device, name): return {'FULL_DEVICE_NAME': 'ARM (0xd49)', 'OPTIMIZATION_CAPABILITIES': ['FP32', 'FP16'],
+                                                      'DEVICE_TYPE': 'Type.INTEGRATED'}[name]
+    openvino = type('openvino', (), {'Core': Core})
+    c = arm_ctx(tmp_path, ['0xd49'], 'Model name:          Neoverse-N2\n', import_module=lambda n: openvino if n == 'openvino' else None)
+    cpus = [d for d in inventory.collect(c)['devices'] if d['type'] == 'cpu']
+    assert [(d['id'], d['name'], [b['name'] for b in d['backends']]) for d in cpus] == [('cpu.0', 'Neoverse-N2', ['openvino'])]
+
+
+def test_android_is_read_as_the_linux_it_is(tmp_path):
+    """since Python 3.13 platform.system() says 'Android' there: with no collector for that name the CPU came out as 'unknown CPU'"""
+    inv = inventory.collect(arm_ctx(tmp_path, ['0xd05', '0xd0b'], system='Android'))
+    assert inv['os']['system'] == 'Android' and inv['memory']['memory_mb'] == 16000
+    assert [d['name'] for d in inv['devices'] if d['type'] == 'cpu'] == ['ARM 0x41:0xd05 + 0x41:0xd0b'] and inv['devices'][0]['identified']

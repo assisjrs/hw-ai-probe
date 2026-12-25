@@ -7,13 +7,19 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 ## [Unreleased]
 
 ### Fixed
-**AI runtimes**
-- **OpenVINO or ONNX Runtime sometimes failed to load on Linux:** with both in the same Python as the library, they were loaded at the
-  same time, and now and then NumPy broke ("cannot load module more than once per process") and the backends went missing from the
-  inventory. They are now loaded one at a time.
-- **ONNX Runtime tried to send usage data to Microsoft when the library probed it** (seen with 1.32 on Linux), and kept a device id in the user's cache folder: the
-  library now turns this off with `ORT_DISABLE_TELEMETRY=1`, as it already did for OpenVINO. A value the environment already sets is
-  kept.
+- Inventory:
+  - **On 64-bit ARM Linux the processor was listed twice** when OpenVINO is installed: `cpu.0` without a name and `cpu.1` with the name
+    OpenVINO gives. It is now one device, with the name `lscpu` knows (`Neoverse-N2`, `Cortex-A55 + Cortex-A76`) or, without it,
+    the numbers of its cores (`ARM 0x41:0xd49`). `get usage` shows the same name.
+  - **On Android (Termux) the processor came out as `unknown CPU`** with Python 3.13 or newer: Android is now read as Linux, which also
+    gives the memory, the instructions and the disks that the system lets a program see.
+- AI runtimes:
+  - **OpenVINO or ONNX Runtime sometimes failed to load on Linux:** with both in the same Python as the library, they were loaded at
+    the same time, and now and then NumPy broke ("cannot load module more than once per process") and the backends went missing from
+    the inventory. They are now loaded one at a time.
+  - **ONNX Runtime tried to send usage data to Microsoft when the library probed it** (seen with 1.32 on Linux), and kept a device id
+    in the user's cache folder. The library now turns this off with `ORT_DISABLE_TELEMETRY=1`, as it already did for OpenVINO. A value
+    the environment already sets is kept.
 
 ## [0.5.0] - 2026-12-23
 

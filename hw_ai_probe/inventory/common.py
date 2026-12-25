@@ -273,6 +273,7 @@ def _merge(a, b):
 def integrate(devs, findings):
     """each plugin finding goes into the device of the same type and name (one device per finding of each backend, in order);
     what the system already said is not overwritten, lists are merged; what the system did not list becomes a new device.
+    The only CPU of the system is the one a runtime lists, whatever name it gives it; one that the system did not identify takes that name.
     A finding with 'all': True applies to every device of the type (the backend does not separate the adapters)."""
     used = set()
     for a in findings:
@@ -284,15 +285,17 @@ def integrate(devs, findings):
         free = [i for i, d in enumerate(devs) if (backend_name, i) not in used and d['type'] == a['type']]
         target = next((i for i in free if a.get('model') and devs[i]['model'] == a['model']), None)          # the model (PCI ids) first
         if target is None: target = next((i for i in free if names_match(a.get('name'), devs[i]['name'])), None)
+        if target is None and a['type'] == 'cpu' and free and sum(d['type'] == 'cpu' for d in devs) == 1: target = free[0]
         if target is None:
             new = new_device(a['type'], **{k: v for k, v in a.items() if k not in ('type', 'backend', 'all')})
             new['backends'] = [dict(a['backend'])]; devs.append(new); used.add((backend_name, len(devs) - 1)); continue
         used.add((backend_name, target)); d = devs[target]
+        if d['type'] == 'cpu' and not d['identified'] and a.get('name'): d['name'] = a['name']   # the basic data only guess it
         for k in ('vendor', 'name', 'model', 'driver_version', 'firmware_version', 'memory_mb'):
             if d[k] in (None, '') and a.get(k) not in (None, ''): d[k] = a[k]
         for k in ('instructions', 'precisions'): d[k] = _merge(d[k], a.get(k) or [])
         if a.get('shared_memory') and d['type'] != 'cpu': d['shared_memory'] = True   # a GPU/NPU on system memory; the CPU's is the collector's
-        d['identified'] = True
+        if d['type'] != 'cpu': d['identified'] = True                 # a CPU with the basic data only keeps its warning
         d['backends'].append(dict(a['backend']))
 
 
