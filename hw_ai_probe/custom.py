@@ -9,18 +9,15 @@ where the program writes its answer; without one, the answer is what it prints o
 backend, {cuda} or {openvino}: the name of the chip in that runtime (0, GPU.1). The program also gets HW_AI_PROBE_DEVICE and
 HW_AI_PROBE_DEVICE_<BACKEND> in its environment, and HW_AI_PROBE_WORK_TIME_FILE: a file where it may write, in seconds, how long the work
 took without the loading. A wrong call raises Error before anything runs; a program that fails is a result."""
-import contextlib, math, os, re, subprocess, tempfile, threading, time
+import contextlib, math, os, re, subprocess, tempfile, time
 
-from hw_ai_probe import compare as _compare, power, processes, screen, sentinel
+from hw_ai_probe import compare as _compare, power, processes, run_memory, screen, sentinel
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import backends as _backends, common
 
 DEFAULT_TIMEOUT_S = 600.0
 MAX_TIMEOUT_S = 2_000_000       # 23 days: the system waits take a number of milliseconds in 31 bits
 CHECKER = 'checker'             # the compare of the result when a program of the caller compared
-MEMORY_EVERY_S = 0.25           # the RAM of the program is read this often
-USAGE_EVERY_S = 1.0             # the usage of the devices is read this often (one reading takes up to half a second)
-SENSOR_WAIT_S = 5.0             # past this, a stuck reading is left behind when the program ends
 END_WAIT_S = 5.0                # after the tree is ended, how long to wait for the rest of its output
 DEVICE_VARIABLE = 'HW_AI_PROBE_DEVICE'
 WORK_TIME_VARIABLE = 'HW_AI_PROBE_WORK_TIME_FILE'
@@ -111,22 +108,6 @@ def _environment(chip, extra):
 
 
 # ---------------- the run ----------------
-@contextlib.contextmanager
-def _sampled(read, every_s):
-    """the list of what read() gave while the block ran, one reading at once and then every every_s; a reading that fails is skipped and
-    one stuck past SENSOR_WAIT_S is left behind"""
-    readings, result, stop = [], [], threading.Event()
-    def loop():
-        while True:
-            try: x = read()
-            except Exception: x = None                              # noqa: BLE001 — a sensor that fails never stops the program
-            if x: readings.append(x)
-            if stop.wait(every_s): return
-    thread = threading.Thread(target=loop, daemon=True); thread.start()
-    try: yield result
-    finally: stop.set(); thread.join(SENSOR_WAIT_S); result.extend(list(readings))
-
-
 def _stop(pid, since):
     """ends the program and its descendants, by PID: also the ones in a session of their own, and the ones left by a program that already ended (on
     Windows). since: when the program started (see processes.tree); a pid that now belongs to another process is left alone"""
@@ -238,22 +219,8 @@ def _summary(before, readings):
     return out
 
 
-def _device_memory(before, readings, device):
-    """how much more memory of the chip (its own plus the shared) was in use at the peak than before the program; None when not read"""
-    def total(rows):
-        values = [x for r in rows if r['device'] == device for x in (r.get('memory_used_mb'), r.get('shared_memory_used_mb')) if x is not None]
-        return sum(values) if values else None
-    start, during = total(before), [x for x in map(total, readings) if x is not None]
-    return max(0, round(max(during) - start)) if start is not None and during else None
-
-
-def _process_memory(readings):
-    """the most RAM of the whole tree at one moment, or of a single process between two readings when that is more; None when not read"""
-    return round(max(max(now, peak) for now, peak in readings)) if readings else None
-
-
 def measure(inventory, command, expected, device=None, input=None, answer=None, compare=None, min_similarity_pct=None, checker=None,
-            timeout_s=DEFAULT_TIMEOUT_S, cwd=None, env=None, usage_fn=None, usage_every_s=USAGE_EVERY_S):
+            timeout_s=DEFAULT_TIMEOUT_S, cwd=None, env=None, usage_fn=None, usage_every_s=run_memory.USAGE_EVERY_S):
     """runs the command (a list) once and gives how it ended, whether its answer matched, the time, the memory and the usage of every
     device meanwhile (the fields: hw-ai-probe explain benchmark).
     expected: the file with the right answer; answer: the file the program writes (None: its stdout); compare: a method of compare.METHODS (None:
@@ -296,8 +263,8 @@ def measure(inventory, command, expected, device=None, input=None, answer=None, 
     readings, memory = [], []
     @contextlib.contextmanager
     def watch(pid, since):
-        with _sampled(read, usage_every_s) as u, _sampled(lambda: processes.tree_memory_mb(pid, since), MEMORY_EVERY_S) as m: yield
-        readings.extend(u); memory.extend(m)
+        with run_memory.Sampler(read, usage_every_s) as u, run_memory.Sampler(lambda: processes.tree_memory_mb(pid, since), run_memory.MEMORY_EVERY_S) as m: yield
+        readings.extend(u.readings); memory.extend(m.readings)
     with tempfile.TemporaryDirectory(prefix='hw-ai-probe-', ignore_cleanup_errors=True) as scratch:
         work_file = os.path.join(scratch, 'work_s')
         done = _run(command, timeout_s, cwd, {**env, WORK_TIME_VARIABLE: work_file}, watch)
@@ -322,7 +289,8 @@ def measure(inventory, command, expected, device=None, input=None, answer=None, 
     return common.sanitize({
         'benchmark': 'custom', 'device': device, 'name': chip.get('name') if chip else None, **end,
         'result': {'run_s': round(done['run_s'], 3), 'reported_work_s': reported,
-                   'process_memory_mb': _process_memory(memory), 'device_memory_mb': _device_memory(before, readings, device),
+                   'process_memory_mb': run_memory.process_peak_mb(memory),
+                   'device_memory_mb': run_memory.growth_mb(run_memory.device_used_mb(before, device), [run_memory.device_used_mb(x, device) for x in readings]),
                    'similarity_pct': _shown(similarity) if similarity is not None and method != 'exact' else None},
         'compare': method, 'min_similarity_pct': minimum, 'checked': checked, 'check': check, **({'note': note} if note else {}),
         'usage': _summary(before, readings), 'sample_count': len(readings), 'power_source': power.source(),
