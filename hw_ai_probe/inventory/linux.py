@@ -102,13 +102,14 @@ CLOCK_IN_NAME = re.compile(r'@\s*(\d+(?:\.\d+)?)\s*GHz', re.I)   # 'Processor @ 
 
 def _base_clock(ctx, cpuinfo, flags):
     """the CPU base clock in MHz: cpufreq base_frequency (intel_pstate, in kHz); else the '@ N GHz' of the name; else, inside a
-    hypervisor (a VM has no cpufreq), the 'cpu MHz' of cpuinfo, which the host keeps fixed. On a real machine 'cpu MHz' is the clock
-    of the moment and the maximum is the turbo: neither will do, None"""
+    hypervisor (a VM has no base_frequency), half the 'bogomips' of cpuinfo: the kernel computes it at boot as twice the clock of the
+    time counter (TSC), which runs at the nominal clock. 'cpu MHz' is the clock of the moment, in a VM too when the host exposes
+    aperfmperf (2617 to 3370 MHz within 6 s on a 2445 MHz CPU), and the maximum is the turbo: neither will do. None without any"""
     v = (ctx.read('sys/devices/system/cpu/cpu0/cpufreq/base_frequency') or '').strip()
     if v.isdigit(): return int(v) // 1000
     m = CLOCK_IN_NAME.search(cpuinfo.get('model name') or '')
     if m: return round(float(m.group(1)) * 1000)
-    try: return int(float(cpuinfo['cpu MHz'])) if in_virtual_machine(flags) else None
+    try: return round(float(cpuinfo['bogomips']) / 2) or None if in_virtual_machine(flags) else None
     except (KeyError, ValueError): return None
 
 
