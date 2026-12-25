@@ -32,6 +32,12 @@ MUTANTS = [
     Mutant(INVENTORY, "if r_user: v = r_user.sub('<user>', v)", "pass", 'the output shows the name of the user', (UNIT + 'test_inv_common.py',)),
     Mutant(INVENTORY, "if r_host: v = r_host.sub('<host>', v)", "pass", 'the output shows the name of the computer', (UNIT + 'test_inv_common.py',)),
     Mutant(INVENTORY, "env={**quiet_env(), **os.environ})", "env={**os.environ})", 'the telemetry of the runtimes stays on', (UNIT + 'test_inv_common.py',)),
+    Mutant('hw_ai_probe/inventory/backends/directml.py', "QUIET_ENV = {'ORT_DISABLE_TELEMETRY': '1'}", "QUIET_ENV = {}",
+           'ONNX Runtime sends usage data when the library probes it', (UNIT + 'test_inv_common.py',)),
+    Mutant(INVENTORY, "with IMPORT_LOCK: return importlib.import_module(name)", "return importlib.import_module(name)",
+           'two runtimes load NumPy at the same time and both fail', (UNIT + 'test_inv_common.py',)),
+    Mutant('hw_ai_probe/inventory/instructions.py', "with common.IMPORT_LOCK: features =", "features =",
+           'the CPU instructions load NumPy while a runtime loads it', (UNIT + 'test_inv_common.py',)),
     Mutant(INVENTORY, "and sum(d['type'] == 'cpu' for d in devs) == 1: target = free[0]", "and False: target = free[0]",
            'the only processor is listed twice when a runtime names it with other words', (UNIT + 'test_inv_common.py',)),
     # the measurements: a wrong result never passes as checked
@@ -101,6 +107,11 @@ MUTANTS = [
     Mutant('hw_ai_probe/console.py', "e.message, e.hint = sanitize(e.message), sanitize(e.hint)", "pass", 'an error message shows the folder of the user', (UNIT + 'test_regressions_inventory_console.py',)),
     Mutant('hw_ai_probe/contract.py', "for k in value if k not in spec]", "for k in ()]", 'a field outside the contract goes unnoticed', (UNIT + 'test_contract_validator.py',)),
     Mutant('hw_ai_probe/measurements.py', "    os.replace(tmp, path)\n", "", 'the measurements are never written to their file', (UNIT + 'test_measurements.py',)),
+    # the smoke test: a version that broke a chip is not approved
+    Mutant('tests/smoke/smoke.py', "expect(not failed, 'chips that gave no result', *failed)", "expect(len(failed) < len(rows), 'chips that gave no result', *failed)",
+           'one chip that works approves a version that broke another', (UNIT + 'test_smoke_script.py',)),
+    Mutant('tests/smoke/smoke.py', "if unsupported: raise Skip(", "if len(unsupported) == len(rows): raise Skip(",
+           'a chip that nothing measured passes in silence', (UNIT + 'test_smoke_script.py',)),
 ]
 
 

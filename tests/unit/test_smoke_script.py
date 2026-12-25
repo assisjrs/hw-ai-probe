@@ -40,12 +40,63 @@ def test_differences_name_the_field(smoke):
     assert smoke.differences({'a': 1}, {'a': 1}, 'x') == []
 
 
-def test_a_chip_without_a_number_must_say_why(smoke):
-    """no runtime at all is a machine that cannot show it; a chip that failed in silence is a defect"""
-    row = {'device': 'gpu.0', 'checked': False}
-    with pytest.raises(AssertionError): smoke.answers_for_every_chip({'devices': [{'device': 'cpu.0', 'checked': True}, row]})
-    with pytest.raises(smoke.Skip): smoke.answers_for_every_chip({'devices': [{**row, 'problem': 'no runtime'}]})
-    smoke.answers_for_every_chip({'devices': [{'device': 'cpu.0', 'checked': True}, {**row, 'problem': 'no runtime'}]})
+def _measured(**rows):
+    """the output of a benchmark: {chip: what it did}, 'ok' measured, 'wrong' ran and nothing passed its check, 'none' no runtime"""
+    kinds = {'ok': ('x', True, None, None), 'wrong': ('x', False, 'differs from the CPU', None), 'none': (None, False, None, 'no installed runtime')}
+    out = {'devices': [], 'tests': []}
+    for name, kind in rows.items():
+        backend, checked, check, problem = kinds[kind]; device = name.replace('_', '.')
+        out['devices'].append({'device': device, 'backend': backend, 'checked': checked, 'check': check, 'problem': problem, 'hint': None})
+        if backend: out['tests'].append({'device': device, 'backend': backend, 'checked': checked})
+    return out
+
+
+def test_a_chip_that_gave_no_result_fails_even_when_the_others_answer(smoke):
+    """a version that broke the NPU and kept the card working would be approved: the reason it gives does not make it an answer"""
+    with pytest.raises(AssertionError, match='npu.0.*differs from the CPU'): smoke.answers_for_every_chip(_measured(cpu_0='ok', gpu_0='ok', npu_0='wrong'), ['cpu.0', 'gpu.0', 'npu.0'])
+    d = _measured(gpu_0='ok', npu_0='wrong'); d['tests'].pop(); d['devices'][1].update(check=None, problem='gave no answer (timeout or crash)')
+    with pytest.raises(AssertionError, match='npu.0.*timeout or crash'): smoke.answers_for_every_chip(d, ['gpu.0', 'npu.0'])
+    smoke.answers_for_every_chip(_measured(cpu_0='ok', gpu_0='ok'), ['cpu.0', 'gpu.0'])
+
+
+def test_a_chip_without_support_is_skipped_by_name(smoke):
+    """nobody can measure it here, so it is not a failure; it is not a silent pass either. A chip that failed wins over it"""
+    with pytest.raises(smoke.Skip, match='npu.0: no installed runtime'): smoke.answers_for_every_chip(_measured(cpu_0='ok', npu_0='none'), ['cpu.0', 'npu.0'])
+    with pytest.raises(AssertionError, match='gpu.0'): smoke.answers_for_every_chip(_measured(npu_0='none', gpu_0='wrong'), ['gpu.0', 'npu.0'])
+    d = _measured(cpu_0='none'); d['devices'][0]['problem'] = None
+    with pytest.raises(AssertionError, match='no reason'): smoke.answers_for_every_chip(d, ['cpu.0'])
+
+
+def test_a_chip_left_out_of_the_answer_fails(smoke):
+    """a benchmark that forgets a chip of the inventory has no row to complain about"""
+    with pytest.raises(AssertionError, match='npu.0'): smoke.answers_for_every_chip(_measured(cpu_0='ok'), ['cpu.0', 'npu.0'])
+
+
+def test_some_results_are_enough_and_they_must_be_of_the_runtime_that_counts(smoke):
+    """an effect the NPU does not compile, or an int8 that an old card gets wrong, is left out by the library and the rest is an answer;
+    what another runtime measured on the same chip is not the answer of the row"""
+    d = _measured(npu_0='wrong'); d['tests'].append({'device': 'npu.0', 'backend': 'x', 'checked': True}); smoke.answers_for_every_chip(d, ['npu.0'])
+    d['tests'][-1]['backend'] = 'other'
+    with pytest.raises(AssertionError): smoke.answers_for_every_chip(d, ['npu.0'])
+
+
+@pytest.mark.parametrize('row, test_count, lacks', [
+    ({'problem': 'not enough free memory for one copy: 900 MB'}, 0, True), ({'problem': 'the Python of DirectML lacks the module onnx'}, 0, True),
+    ({'problem': 'did not work', 'check': 'SSIM; a_qsv: this ffmpeg was built without it; b_qsv: this ffmpeg was built without it'}, 2, True),
+    ({'problem': 'did not work', 'check': 'SSIM; a_qsv: this ffmpeg was built without it; b_qsv: cannot open the device'}, 2, False)])
+def test_what_the_machine_lacks_is_not_a_failure_of_the_library(smoke, row, test_count, lacks):
+    """little free memory, a module or an ffmpeg built without the engine: the runtime is there and the machine still cannot show it.
+    One codec missing does not excuse an engine that failed on the others"""
+    d = _measured(gpu_0='wrong'); d['devices'][0].update(row); d['tests'] = d['tests'] * test_count
+    with pytest.raises(smoke.Skip if lacks else AssertionError): smoke.answers_for_every_chip(d, ['gpu.0'])
+
+
+def test_each_benchmark_demands_the_chips_it_is_about(smoke):
+    """an NPU has no video engine and a chip that uses the RAM has no memory to fill: demanding them would fail a good version"""
+    chips = [{'id': 'cpu.0', 'type': 'cpu', 'shared_memory': False, 'memory_mb': None}, {'id': 'gpu.0', 'type': 'gpu', 'shared_memory': False, 'memory_mb': 8188},
+             {'id': 'gpu.1', 'type': 'gpu', 'shared_memory': True, 'memory_mb': 18432}, {'id': 'npu.0', 'type': 'npu', 'shared_memory': True, 'memory_mb': None}, {'id': 'disk.0', 'type': 'disk'}]
+    everyone = ['cpu.0', 'gpu.0', 'gpu.1', 'npu.0']
+    assert {b: smoke.chips_of(b, chips) for b in ('ai', 'image', 'video', 'vram')} == {'ai': everyone, 'image': everyone, 'video': everyone[:3], 'vram': ['gpu.0']}
 
 
 def test_the_fingerprint_depends_only_on_the_published_files(smoke):

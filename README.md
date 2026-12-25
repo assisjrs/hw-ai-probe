@@ -253,7 +253,7 @@ history = measurements.load("measurements.json")     # lê/registra histórico p
 ## Segurança, privacidade e suporte oficial
 
 - **Zero rede:** nenhum módulo importa bibliotecas de rede (garantido por guarda automática em `tests/guards/test_no_network.py`).
-- **Telemetria dos runtimes desligada:** alguns runtimes de IA têm telemetria própria; o OpenVINO, por exemplo, tenta mandar um evento de uso a um servidor de análise assim que é importado. A lib desliga essa telemetria pelo mecanismo oficial de cada runtime: toda sonda e medida do OpenVINO roda com `OPENVINO_TELEMETRY_OPTOUT=1` (sem trocar o valor se você já definiu a variável), e o script de medida do DirectML chama `disable_telemetry_events()` do ONNX Runtime antes de cada sessão ([ADR-0023](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0023-telemetria-dos-runtimes-desligada.md)). Fora da lib, nos seus próprios programas, o runtime segue a configuração dele.
+- **Telemetria dos runtimes desligada:** alguns runtimes de IA têm telemetria própria; o OpenVINO e as versões atuais do ONNX Runtime, por exemplo, tentam mandar dados de uso pela internet assim que são importados. A lib desliga essa telemetria pelo mecanismo oficial de cada runtime: toda sonda e medida roda com `OPENVINO_TELEMETRY_OPTOUT=1` e `ORT_DISABLE_TELEMETRY=1` (sem trocar o valor se você já definiu a variável), e o script de medida do DirectML chama `disable_telemetry_events()` do ONNX Runtime antes de cada sessão ([ADR-0023](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0023-telemetria-dos-runtimes-desligada.md)). Fora da lib, nos seus próprios programas, o runtime segue a configuração dele.
 - **Somente leitura por padrão:** comandos só gravam em disco quando você informa `--file`, `--folder`, `--log` ou altera a configuração em `~/.hw-ai-probe/config.json` (`HW_AI_PROBE_CONFIG`).
 - **Saída pronta para colar:** nomes de usuário e computador são omitidos e a pasta pessoal vira `~` em toda saída, incluindo erros (`common.sanitize`, [ADR-0012](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0012-saida-sem-dados-pessoais.md)).
 - **Execução segura:** sondas externas rodam com `python -I` e timeout; no Windows x64, a leitura de instruções `cpuid` usa página W^X (gravável ou executável, nunca ambas ao mesmo tempo — [ADR-0009](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/0009-instrucoes-da-cpu.md)). Veja [SECURITY.md](https://github.com/assisjrs/hw-ai-probe/blob/main/SECURITY.md) para detalhes e relato de vulnerabilidades.
@@ -280,7 +280,7 @@ python -m pytest tests/guards -q          # só as guardas
 ```bash
 python smoke.py                        # o que já funcionava continua, e o que entrou funciona
 python smoke.py --python <python>      # a lib instalada em outro ambiente
-python smoke.py --heavy                # também os benchmarks de cada chip (minutos)
+python smoke.py --heavy                # também os benchmarks: cada chip com runtime precisa dar resultado (minutos)
 ```
 
 Como contribuir e as regras do projeto: [CONTRIBUTING.md](https://github.com/assisjrs/hw-ai-probe/blob/main/CONTRIBUTING.md) · [AGENTS.md](https://github.com/assisjrs/hw-ai-probe/blob/main/AGENTS.md) · [Decisões de arquitetura (ADRs)](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/README.md) · [CHANGELOG.md](https://github.com/assisjrs/hw-ai-probe/blob/main/CHANGELOG.md) · [SECURITY.md](https://github.com/assisjrs/hw-ai-probe/blob/main/SECURITY.md)

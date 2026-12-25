@@ -14,8 +14,9 @@ Describe what happens, on which system and version, and how to reproduce it; the
   limit (ADR-0002). It never looks for a Python the user did not point to, and it never installs anything.
 - **Never uses the network.** No module imports anything network-related, and a test guard checks this (ADR-0003).
 - **Turns off the telemetry of the runtimes it runs.** Some AI runtimes have their own telemetry (OpenVINO tries to send a usage
-  event to an analytics server when it is imported). The library uses each one's official opt-out: every OpenVINO probe and
-  measurement runs with `OPENVINO_TELEMETRY_OPTOUT=1`, without changing a value the environment already sets, and the DirectML
-  measurement script calls ONNX Runtime's `disable_telemetry_events()` before each session (ADR-0023).
+  event to an analytics server when it is imported, and so do the current builds of ONNX Runtime, which also keep a device id in the user's
+  cache folder). The library uses each one's official opt-out: every probe and measurement runs with `OPENVINO_TELEMETRY_OPTOUT=1` and
+  `ORT_DISABLE_TELEMETRY=1`, without changing a value the environment already sets, and the DirectML measurement script calls ONNX
+  Runtime's `disable_telemetry_events()` before each session (ADR-0023).
 - **Writes only where it is told to** (`--file`, `--folder`, `--log`), and the output carries no person or computer names nor
   the home folder (ADR-0012).
