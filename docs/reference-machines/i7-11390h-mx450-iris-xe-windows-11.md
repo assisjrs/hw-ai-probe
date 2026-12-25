@@ -157,9 +157,8 @@ Open:
   512-bit FMA unit, so both estimates are likely twice too high here (measured 0.66 and 1.03 of 2.99 TOPS int8, 0.22 and 0.29 of
   0.75 fp16, in the two runs); the instruction sets do not tell how many units a core has.
 - OpenVINO lists the MX450 through OpenCL and `run benchmark ai` measures it there too, though CUDA measures its matmuls 325 to 500
-  times faster (one fp16 matmul took 151.8 s, about 153 s in the second run); `--backend cuda,directml` avoids it. The
-  `can_measure` that `main` gave OpenVINO (Intel GPUs only) is used for the hints, not for choosing what to measure. Whether a
-  runtime should measure a chip of a vendor it does not support is left to the project owner.
+  times faster (one fp16 matmul took 151.8 s, about 153 s in the second run). Changed after these runs: OpenVINO measures
+  an NVIDIA card only with `--backend openvino` (ADR-0035). The commands were not run again on this machine since.
 - In `get devices`, the Iris Xe has no `hint` when only Vulkan is present, because Vulkan counts as a backend; `run benchmark ai`
   says to install wgpu (the same as the Arc on the Core Ultra 7 155H machine).
 - The Iris Xe row keeps OpenVINO's bandwidth (16.8 GB/s) while Vulkan measures 39.5 GB/s on the same chip: the chip keeps the

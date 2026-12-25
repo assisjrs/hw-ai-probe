@@ -364,7 +364,7 @@ def _from_runtime(base, backend, m):
 
 def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, seconds=SECONDS_PER_MEASURE, power_source_fn=None,
             measure_hints=None, backends=None, power_profile_fn=None, temperatures_fn=None):
-    """measures each chip with every runtime of it that can measure and keeps, in order: a result with a score, then one with
+    """measures each chip with every runtime made for it that can measure (another only when backends names it) and keeps, in order: a result with a score, then one with
     checked compute, then the fully checked one (a partial one loses, even with a higher score), then the highest score; joins the
     declared values and the score. backends: only these runtimes measure, and a chip without any of them is left out (None = all);
     measure_hints: {backend: what to install, a text or a function of the device} for a chip none of whose runtimes could measure
@@ -382,6 +382,8 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
     cpu_ids = [x['id'] for x in inv.get('devices') or [] if x['type'] == 'cpu']
     for d in inv.get('devices') or []:
         if d['type'] not in AI_TYPES or (devices and d['id'] not in devices): continue
+        on_request = None if backends else _backends.on_request_hint(d)
+        d = {**d, 'backends': _backends.usable(d, asked=backends)}       # a runtime made for other chips only when asked (ADR-0035)
         if backends and not any(b['name'] in backends for b in d.get('backends') or []): continue     # excluded, not missing
         base = decl.get(d['id']) or {'device': d['id'], 'name': d.get('name'), 'declared_int8_tops': None, 'declared_fp16_tops': None,
                                      'declared_memory_bandwidth_gb_s': None, 'declared_source': None, 'memory_mb': _ai_memory(d, ram)}
@@ -394,7 +396,8 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
         heat = {'peak_temperature_c': peaks.get(d['id']), 'peak_cpu_temperature_c': max(cpu_peaks) if cpu_peaks else None}
         empty.update(heat)
         if not measures:
-            rows.append({**empty, 'problem': 'no AI runtime that can measure this device', 'hint': _no_runtime_hint(d, hints, backends)})
+            hint = '; '.join(x for x in (_no_runtime_hint(d, hints, backends), on_request) if x)
+            rows.append({**empty, 'problem': 'no AI runtime that can measure this device', 'hint': hint})
             continue
         candidates = [_from_runtime(empty, b, m) for b, m in measures]
         # a runtime with a score beats one without; then one with checked compute (TOPS) beats one that measured none (Vulkan,
@@ -405,6 +408,7 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
         if others: chosen['check'] = '; '.join([*([chosen['check']] if chosen.get('check') else []), *others])
         if not backends and not chosen.get('problem') and chosen['backend'] in _backends.bandwidth_only():   # measured, no compute: what gives TOPS
             chosen['hint'] = _backends.compute_hint(d, hints, measured={b for b, _ in measures})
+        if not chosen.get('problem'): chosen['hint'] = _backends.foreign_hint(d, chosen['backend']) or chosen.get('hint')
         bandwidths = [chosen.get('memory_bandwidth_gb_s')] + [t.get('bandwidth_gb_s') for b, m in measures if b == chosen['backend']
                                                              for t in m.get('tests') or [] if t.get('checked') and t.get('bandwidth_gb_s')]
         chosen.update(llm_tokens(max((x for x in bandwidths if x), default=None), chosen.get('memory_mb')))

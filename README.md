@@ -204,7 +204,7 @@ Os pontos absolutos não são idênticos aos do Geekbench AI (que executa modelo
 | Arc integrada | 18.713 → `1,40` | 6,86 TOPS → `1,44` | 12.396 → `1,43` | 3,21 TOPS → `1,13` |
 | CPU | 6.421 → `0,48` | 2,51 TOPS → `0,53` | 2.668 → `0,31` | 0,75 TOPS → `0,27` |
 
-A ferramenta também evidencia o peso do runtime no mesmo chip: uma RTX medida pelo caminho genérico do OpenVINO rende fração do que entrega via CUDA — exatamente como acontece no Geekbench ao comparar caminhos genéricos/DirectML contra CUDA nativo.
+A ferramenta também evidencia o peso do runtime no mesmo chip: uma placa NVIDIA medida pelo caminho genérico do DirectML rende fração do que entrega via CUDA — exatamente como acontece no Geekbench ao comparar caminhos genéricos/DirectML contra CUDA nativo. Pelo OpenVINO, que é feito para GPUs Intel, ela só é medida se você pedir com `--backend openvino`, e o resultado avisa que não representa a placa ([ADR-0035](docs/adr/0035-runtime-so-mede-chip-para-o-qual-foi-feito.md)).
 
 ### Dúvidas rápidas sobre os números
 

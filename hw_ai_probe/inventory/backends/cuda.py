@@ -61,7 +61,8 @@ def measure_hint(d):
     if not cap or cap >= MIN_PYTORCH_CAPABILITY: return MEASURE_HINT
     text = (f'the current PyTorch builds need compute capability {MIN_PYTORCH_CAPABILITY[0]}.{MIN_PYTORCH_CAPABILITY[1]} or newer '
             f'and this card is {_sm(cap)}: no PyTorch build to install measures it with CUDA')
-    others = [b['name'] for b in d.get('backends') or [] if b.get('name') and b['name'] != NAME]
+    from hw_ai_probe.inventory import backends                          # here: that package imports this plugin
+    others = [b['name'] for b in backends.usable(d) if b['name'] != NAME]
     if not others: return text
     device = d.get('id') or '<device>'
     return text + '; measure it with ' + ' or '.join(f'hw-ai-probe run benchmark ai {device} --backend {o}' for o in others)

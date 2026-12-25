@@ -16,6 +16,11 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
   chip in `device` was in use than before the run (`device_memory_mb`). Both are in the events (`logs run`) and in `get runs` and
   `get health`, also for a run that failed. Without `memory`, nothing changes. Another program that takes memory of the same chip
   meanwhile counts in `device_memory_mb`; on macOS there is no `process_memory_mb` (ADR-0034).
+- **OpenVINO measures an NVIDIA or AMD card only when you ask, with `--backend openvino` (ADR-0035):** it is made for Intel GPUs, and on
+  an MX450 its matrix multiplications were 325 to 500 times slower than with CUDA. Without the option, `run benchmark ai` measures the
+  card with CUDA, DirectML and Vulkan; if none of them is there, the `hint` says what to install and that OpenVINO can be asked for.
+  With the option, the `hint` says that the numbers do not represent the card; `concurrency` and `image`, which refused it, follow the
+  same rule. The card still lists `openvino` in `backends`.
 
 ### Fixed
 - AI benchmark:

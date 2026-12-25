@@ -4,7 +4,7 @@ import contextlib, errno, json, os, re, shlex, signal, sys, tempfile, threading
 
 from hw_ai_probe import ai, benchmarks, chips, compare, concurrency, custom, image, run_memory, screen, sentinel, video, vram
 from hw_ai_probe.console import Error
-from hw_ai_probe.inventory import common
+from hw_ai_probe.inventory import backends, common
 
 COLUMNS = ('id', 'type', 'name', 'memory_mb', 'backends')
 DEVICE_FIELDS = {
@@ -88,7 +88,8 @@ AI_FIELDS = {**CAPABILITY_FIELDS,
              'up to 8 GB and then 1 point each time it doubles (16 GB = 2, 32 GB = 3, 64 GB = 4, 128 GB = 5); compute is the geometric '
              'mean of the checked int8 and fp16; no ceiling (older chips below 1000, newer above); null without measures',
     'checked': 'true when every measured number passed its check', 'check': 'what was checked and the errors found',
-    'problem': 'why the chip was not measured', 'hint': 'what to do about it; on a chip measured by a runtime that measures no compute '
+    'problem': 'why the chip was not measured', 'hint': 'what to do about it; on a chip measured, because --backend asked, by a runtime made for other chips: that the numbers do not '
+                                                          'represent it; on a chip measured by a runtime that measures no compute '
                                                         '(vulkan: bandwidth only), what gives it TOPS and a score',
     'peak_temperature_c': 'the hottest reading of the sensor of the chip itself while it was measured; null when the library does not read '
                           'its sensor (today, the cards a runtime plugin reads usage from) or the chip has none: an integrated GPU '
@@ -408,7 +409,8 @@ def _measured_by(inv, ids, runtimes, ai):
     is; otherwise an error before measuring (the chip used to vanish from the result, with exit 0 and no reason)"""
     chips = [d for d in inv.get('devices') or [] if d['type'] in ai.AI_TYPES and (not ids or d['id'] in ids)]
     known = set(ai.plugin_meters())
-    own = lambda d: sorted({b['name'] for b in d.get('backends') or [] if b['name'] in known})
+    names = lambda d, asked: sorted({b['name'] for b in backends.usable(d, asked=asked) if b['name'] in known})
+    own = lambda d: names(d, runtimes) or names(d, known)             # one not made for the chip counts when asked, or as the only one
     asked = ', '.join(runtimes)
     if ids:
         for d in chips:
@@ -579,7 +581,6 @@ def register_config(con):
 
     @con.command('set', 'backend-python', 'the Python that has a backend module (e.g. OpenVINO in its own environment): set backend-python <backend> <python>', fields=CONFIG_FIELDS, options=())
     def _backend_python(names, options, rest):
-        from hw_ai_probe.inventory import backends
         plugins = {n: m for n, m in backends.discover() if getattr(m, 'MODULE', None)}
         modules = {n: m.MODULE for n, m in plugins.items()}
         with_module = ', '.join(sorted(modules))
