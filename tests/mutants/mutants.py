@@ -32,6 +32,8 @@ MUTANTS = [
     Mutant(INVENTORY, "if r_user: v = r_user.sub('<user>', v)", "pass", 'the output shows the name of the user', (UNIT + 'test_inv_common.py',)),
     Mutant(INVENTORY, "if r_host: v = r_host.sub('<host>', v)", "pass", 'the output shows the name of the computer', (UNIT + 'test_inv_common.py',)),
     Mutant(INVENTORY, "env={**quiet_env(), **os.environ})", "env={**os.environ})", 'the telemetry of the runtimes stays on', (UNIT + 'test_inv_common.py',)),
+    Mutant(INVENTORY, "and sum(d['type'] == 'cpu' for d in devs) == 1: target = free[0]", "and False: target = free[0]",
+           'the only processor is listed twice when a runtime names it with other words', (UNIT + 'test_inv_common.py',)),
     # the measurements: a wrong result never passes as checked
     Mutant('hw_ai_probe/benchmarks.py', "same = hashlib.sha256(destination).digest() == hashlib.sha256(origin).digest()", "same = True",
            'a memory copy that corrupts the data is checked', (UNIT + 'test_benchmarks.py',)),

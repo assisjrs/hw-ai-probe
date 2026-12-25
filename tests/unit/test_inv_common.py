@@ -40,6 +40,28 @@ def test_a_runtime_does_not_change_the_cpu_shared_memory():
     assert devs[0]['shared_memory'] is False and devs[0]['backends'] and devs[1]['shared_memory'] is True
 
 
+def test_the_only_cpu_is_the_one_a_runtime_lists_whatever_name_it_gives():
+    """each runtime names the processor its own way: with other words, the same chip was listed twice"""
+    devs = [new_device('cpu', name='Neoverse-N2')]
+    common.integrate(devs, [{'type': 'cpu', 'name': 'ARM (0xd49)', 'backend': {'name': 'openvino', 'device': 'CPU'}},
+                            {'type': 'cpu', 'name': 'Other words', 'backend': {'name': 'x', 'index': 0}}])
+    assert [d['name'] for d in devs] == ['Neoverse-N2'] and [b['name'] for b in devs[0]['backends']] == ['openvino', 'x']
+
+
+def test_a_cpu_the_system_did_not_identify_takes_the_name_of_the_runtime():
+    """the name of the basic data is a guess ('unknown CPU'); the CPU stays not identified, so that the inventory still warns that
+    the system gave only the basic data"""
+    devs = [new_device('cpu', name='unknown CPU', identified=False)]
+    common.integrate(devs, [{'type': 'cpu', 'name': 'Fake CPU X1', 'backend': {'name': 'openvino', 'device': 'CPU'}}])
+    assert [(d['name'], d['identified'], len(d['backends'])) for d in devs] == [('Fake CPU X1', False, 1)]
+
+
+def test_two_cpus_are_still_told_apart_by_name():
+    devs = [new_device('cpu', name='A'), new_device('cpu', name='B')]
+    common.integrate(devs, [{'type': 'cpu', 'name': 'B', 'backend': {'name': 'x'}}, {'type': 'cpu', 'name': 'C', 'backend': {'name': 'y'}}])
+    assert [(d['name'], len(d['backends'])) for d in devs] == [('A', 0), ('B', 1), ('C', 1)]
+
+
 def test_integrate_two_identical_ones_consumes_one_at_a_time():
     devs = [new_device('gpu', name='Twin'), new_device('gpu', name='Twin')]
     common.integrate(devs, [{'type': 'gpu', 'name': 'Twin', 'backend': {'name': 'x', 'index': 0}},
