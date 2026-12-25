@@ -21,6 +21,9 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
   card with CUDA, DirectML and Vulkan; if none of them is there, the `hint` says what to install and that OpenVINO can be asked for.
   With the option, the `hint` says that the numbers do not represent the card; `concurrency` and `image`, which refused it, follow the
   same rule. The card still lists `openvino` in `backends`.
+- **`run benchmark ai` measures int4 on server CPUs where that test came out not checked:** on a Xeon with AVX-512 FP16, OpenVINO
+  unpacks the int4 weights to compute in fp16. The test is now repeated in fp32, where they stay in int4, and the
+  `int4 LLM decode` row has its bandwidth and `checked: true` (ADR-0036).
 
 ### Fixed
 - AI benchmark:

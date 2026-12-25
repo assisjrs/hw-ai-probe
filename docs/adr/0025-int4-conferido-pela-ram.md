@@ -3,7 +3,7 @@
 Data: 2026-12-19
 
 ## Status
-Aceito
+Substituído por ADR-0036
 
 ## Contexto
 O teste int4 (ADR-0010) só conta quando o modelo compilado mostra os pesos em int4, e conta meio byte por peso na banda. Numa VM
