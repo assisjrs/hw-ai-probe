@@ -12,8 +12,8 @@ from hw_ai_probe.console import Error
 def child(monkeypatch):
     """child(script): the script runs in the place of the command; gives the list of the arguments each call would have passed"""
     def use(script):
-        calls = []
-        monkeypatch.setattr(bp, '_child', lambda argv: calls.append(argv) or [sys.executable, '-c', script])
+        calls, start = [], bp._child
+        monkeypatch.setattr(bp, 'START', script); monkeypatch.setattr(bp, '_child', lambda argv: calls.append(argv) or start(argv))
         return calls
     return use
 
