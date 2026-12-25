@@ -1,6 +1,8 @@
 """Linux: inventory from a FAKE /proc and /sys tree (temporary folder) and a fake lspci output."""
 import os
 
+import pytest
+
 from hw_ai_probe import inventory
 from hw_ai_probe.inventory import common, instructions, linux
 
@@ -165,10 +167,11 @@ SERVER_FLAGS = ('fpu sse sse2 pni ssse3 fma sse4_1 sse4_2 avx f16c avx2 bmi2 hyp
                 'amx_bf16 avx512_fp16 amx_tile amx_int8')
 
 
-def build_fake_vm(tmp_path, name='Fake Server CPU @ 2.30GHz', mhz='2300.000', flags=SERVER_FLAGS):
+def build_fake_vm(tmp_path, name='Fake Server CPU @ 2.30GHz', mhz='2300.000', flags=SERVER_FLAGS, bogomips='4600.00'):
     """the tree of a VM: the hypervisor flag, no cpu0/cpufreq (no base_frequency), the host L3 seen whole"""
     r = str(tmp_path)
     block = f'model name\t: {name}\nvendor_id\t: FakeVendor\ncpu family\t: 6\nmodel\t\t: 173\nstepping\t: 1\ncpu MHz\t\t: {mhz}\ncpu cores\t: 4\nflags\t\t: {flags}\n'
+    if bogomips: block += f'bogomips\t: {bogomips}\n'
     writes(r, 'proc/cpuinfo', '\n'.join(f'processor\t: {i}\n{block}' for i in range(4)))
     writes(r, 'proc/meminfo', 'MemTotal:       16473228 kB\n')
     for index, size in (('index0', '48K'), ('index2', '2048K'), ('index3', '516096K')):
@@ -188,10 +191,19 @@ def test_a_server_cpu_in_a_vm_is_described_whole(tmp_path):
     assert (declared['declared_int8_tops'], declared['declared_fp16_tops']) == (18.84, 9.42)
 
 
-def test_a_vm_without_the_clock_in_the_name_uses_its_fixed_cpu_mhz(tmp_path):
-    """some names carry no clock; inside a hypervisor the 'cpu MHz' of cpuinfo is the fixed nominal clock the host gives"""
-    cpu = linux.collect(build_fake_vm(tmp_path, name='Fake Server CPU 96-Core Processor', mhz='2445.406'))['devices'][0]
-    assert cpu['raw']['base_clock_mhz'] == 2445
+def test_a_vm_without_the_clock_in_the_name_has_the_same_base_clock_at_every_reading(tmp_path):
+    """some names carry no clock, and in some VMs the 'cpu MHz' of cpuinfo is the clock of the moment: the base clock, and with it the
+    declared TOPS, changed from one reading to the next. It comes from bogomips, twice the clock of the time counter, fixed since boot"""
+    clocks = [linux.collect(build_fake_vm(tmp_path / mhz, name='Fake Server CPU 96-Core Processor', mhz=mhz, bogomips='4890.81'))
+              ['devices'][0]['raw']['base_clock_mhz'] for mhz in ('2445.406', '3712.120', '1497.300')]
+    assert clocks == [2445, 2445, 2445]
+
+
+@pytest.mark.parametrize('bogomips', [None, '0.00', 'unknown'])
+def test_a_vm_without_a_fixed_clock_has_no_base_clock(tmp_path, bogomips):
+    """with nothing fixed to read, null: the 'cpu MHz' of the moment would give a declared TOPS that changes"""
+    cpu = linux.collect(build_fake_vm(tmp_path, name='Fake Server CPU 96-Core Processor', bogomips=bogomips))['devices'][0]
+    assert cpu['raw']['base_clock_mhz'] is None
 
 
 def test_outside_a_vm_the_current_cpu_mhz_is_not_the_base_clock(tmp_path):

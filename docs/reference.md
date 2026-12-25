@@ -28,7 +28,7 @@ A chip with no backend that measures keeps only its declared capability (`get ca
   (OpenVINO `DEVICE_GOPS`), from a count through the driver (NVIDIA: SMs × clock × dense rate per SM, through the driver API) or
   from an estimate for the CPU (physical cores × base clock × operations per cycle of the best instruction set: VNNI, AVX2+FMA,
   AVX-512, AMX; efficient cores count half; on Linux the base clock comes from `cpufreq`, from the `@ N GHz` of the name or, in a
-  virtual machine, from the fixed `cpu MHz`). Declared bandwidth: a discrete card (memory clock × bus) or the RAM (speed ×
+  virtual machine, from half the `bogomips`). Declared bandwidth: a discrete card (memory clock × bus) or the RAM (speed ×
   8 bytes per module) for the CPU, an integrated GPU and an NPU.
 - **Measured** (`run benchmark ai`): with each runtime made for the chip that can measure (another only with `--backend`; today PyTorch with CUDA, OpenVINO, ONNX
   Runtime with DirectML and, for the bandwidth only, Vulkan through `wgpu`); the chip keeps the runtime that measured compute,
@@ -144,7 +144,8 @@ except Error as e: print(e.message, e.hint)          # a wrong option, a failure
 - **Linux:** the memory modules come from the DMI table that the udev of systemd reads and leaves readable without root
   (`/run/udev/data/+dmi:id`, else `udevadm info`); without udev (a container, a distribution without systemd) they are empty and
   the declared bandwidth of the RAM is `null`. The base clock of the CPU comes from `cpufreq`, else from the `@ N GHz` of the
-  name, else (in a virtual machine only) from `cpu MHz`; firmware is rarely exposed. A GPU right on the PCI root bus, with no
+  name, else (in a virtual machine only) from half the `bogomips`, which does not change while the system is on; firmware is rarely
+  exposed. A GPU right on the PCI root bus, with no
   bridge above it and no memory of its own reported by the driver, is integrated (`shared_memory: true`), except in a virtual
   machine (ADR-0022).
 - **Live usage:** on Windows, every device through the PDH counters and the plugins (temperature and clock of NVIDIA cards);

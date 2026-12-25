@@ -29,6 +29,9 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 - **`run benchmark ai` measures int4 on server CPUs where that test came out not checked:** on a Xeon with AVX-512 FP16, OpenVINO
   unpacks the int4 weights to compute in fp16. The test is now repeated in fp32, where they stay in int4, and the
   `int4 LLM decode` row has its bandwidth and `checked: true` (ADR-0036).
+- **The declared TOPS of the CPU no longer changes from one reading to the next in a Linux virtual machine:** where the name of the CPU has no
+  clock (AMD EPYC, for example), `base_clock_mhz` was the clock of the moment, often the turbo, and the declared TOPS followed it. It
+  is now the nominal clock, so both values may be lower than before: 2445 MHz on an EPYC 7763 that showed 2617 to 3370.
 - **`run benchmark vram` checks the free commit before it fills the card (ADR-0038):** on Windows what is kept on the card also counts in
   the memory the system can promise to programs, so with little of it left the benchmark could make other programs fail. The card is
   now left out, with how much is needed and how much is free in `problem`. Nothing changes where the system has no such
