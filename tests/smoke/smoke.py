@@ -195,28 +195,6 @@ def runs(lib):
     lib.obeys(lib.data('logs', 'run', 'bad', '--log', log), 'logs run')
 
 
-@promise('0.6.0', 'the memory peak of a watched run')
-def run_memory_peak(lib):
-    log = lib.new('memory.jsonl')
-    code = lib.api('from hw_ai_probe import run_memory, sentinel\n'
-                   'child = "import time; y = b\'x\' * (150 << 20); time.sleep(1)"\n'
-                   'print(json.dumps(sentinel.watch_process(sys.argv[1], "big", [sys.executable, "-c", child], timeout_s=60, '
-                   'memory=run_memory.watcher({"devices": []}))))', log)
-    rows = lib.data('get', 'runs', '--log', log); lib.obeys(rows, 'get runs')
-    peak = rows[0].get('process_memory_mb')
-    expect(code == 0 and (sys.platform == 'darwin' or (peak or 0) >= 150), rows)
-
-
-@promise('0.6.0', 'a benchmark in a process of its own answers, refuses a wrong option and stops at its limit')
-def benchmark_apart(lib):
-    r, wrong, late = lib.api('from hw_ai_probe import benchmark_process as b\nfrom hw_ai_probe.console import Error\n'
-                             'def call(*a, **k):\n    try: return b.run(*a, warn=lambda w: None, **k)\n    except Error as e: return [e.message, e.hint]\n'
-                             'print(json.dumps([call("memory", options={"size_mb": 8}, timeout_s=120), call("memory", options={"copies": 2}), '
-                             'call("memory", timeout_s=0.01)]))')
-    lib.obeys(r, 'run benchmark memory'); expect(r['checked'] is True, r)
-    expect('--copies' in wrong[0] and wrong[1], wrong); expect('0.01 s' in late[0] and late[1], late)
-
-
 def write_log(lib, log):
     """a log with the run 'good' and the run 'bad', which ran out of memory"""
     code = lib.api('from hw_ai_probe import sentinel\nwith sentinel.Run(sys.argv[1], "good", expected_s=30) as run: run.heartbeat("half")\n'
@@ -447,6 +425,85 @@ def cuda_usage(lib):
     except (ValueError, KeyError, IndexError): measured = False
     if not measured: raise Skip('no Python with PyTorch and CUDA measured the card (pass --config)')
     expect(highest >= BUSY_PCT, f'{card} was at most {highest}% busy under a full CUDA load')
+
+
+# ---------------- 0.6.0 ----------------
+
+@promise('0.6.0', 'the processor is listed once, with a name')
+def processor(lib):
+    cpus = [d for d in lib.devices if d['type'] == 'cpu']
+    if not cpus[0]['identified']: raise Skip('the system does not say what the processor is')
+    expect(len(cpus) == 1 and cpus[0]['name'] and cpus[0]['name'] != 'unknown CPU', [(d['id'], d['name']) for d in cpus])
+    expect(next(r['name'] for r in lib.data('get', 'usage') if r['device'] == 'cpu.0') == cpus[0]['name'], 'get usage gives it another name')
+
+
+@promise('0.6.0', 'the usage data of the AI runtimes is turned off, and a choice of the user is kept')
+def quiet_runtimes(lib):
+    code = ('import os\nfrom hw_ai_probe.inventory import collect\nnames = ["OPENVINO_TELEMETRY_OPTOUT", "ORT_DISABLE_TELEMETRY"]\n'
+            'for n in names: os.environ.pop(n, None)\nif len(sys.argv) > 1: os.environ[names[1]] = sys.argv[1]\n'
+            'collect(); print(json.dumps([os.environ.get(n) for n in names]))')
+    expect(lib.api(code) == ['1', '1'], 'still on'); expect(lib.api(code, '0') == ['1', '0'], 'the value already set was changed')
+
+
+@promise('0.6.0', 'ai.declared needs only the inventory')
+def declared_alone(lib):
+    rows = lib.api('from hw_ai_probe import ai\nfrom hw_ai_probe.inventory import collect\nprint(json.dumps(ai.declared(collect())))')
+    expect(rows == lib.data('get', 'capability'), 'not what get capability says', rows)
+
+
+@promise('0.6.0', 'ai.measure needs only the inventory', heavy=True)
+def measure_alone(lib):
+    d = lib.api('from hw_ai_probe import ai\nfrom hw_ai_probe.inventory import collect\nprint(json.dumps(ai.measure(collect(), devices=["cpu.0"], seconds=0.2)))',
+                timeout=HEAVY_TIMEOUT_S)
+    lib.obeys(d, 'run benchmark ai'); answers_for_every_chip(d, ['cpu.0'])
+
+
+@promise('0.6.0', 'the memory peak of a watched run')
+def run_memory_peak(lib):
+    log = lib.new('memory.jsonl')
+    code = lib.api('from hw_ai_probe import run_memory, sentinel\n'
+                   'child = "import time; y = b\'x\' * (150 << 20); time.sleep(1)"\n'
+                   'print(json.dumps(sentinel.watch_process(sys.argv[1], "big", [sys.executable, "-c", child], timeout_s=60, '
+                   'memory=run_memory.watcher({"devices": []}))))', log)
+    rows = lib.data('get', 'runs', '--log', log); lib.obeys(rows, 'get runs')
+    peak = rows[0].get('process_memory_mb')
+    expect(code == 0 and (sys.platform == 'darwin' or (peak or 0) >= 150), rows)
+
+
+@promise('0.6.0', 'a benchmark in a process of its own answers, refuses a wrong option and stops at its limit')
+def benchmark_apart(lib):
+    r, wrong, late = lib.api('from hw_ai_probe import benchmark_process as b\nfrom hw_ai_probe.console import Error\n'
+                             'def call(*a, **k):\n    try: return b.run(*a, warn=lambda w: None, **k)\n    except Error as e: return [e.message, e.hint]\n'
+                             'print(json.dumps([call("memory", options={"size_mb": 8}, timeout_s=120), call("memory", options={"copies": 2}), '
+                             'call("memory", timeout_s=0.01)]))')
+    lib.obeys(r, 'run benchmark memory'); expect(r['checked'] is True, r)
+    expect('--copies' in wrong[0] and wrong[1], wrong); expect('0.01 s' in late[0] and late[1], late)
+
+
+@promise('0.6.0', 'run benchmark vram does not fill a card when the system has little memory left to promise')
+def vram_with_little_commit(lib):
+    free = lib.api('from hw_ai_probe import usage\nprint(json.dumps([usage.commit_available_mb(), usage.system_memory()["commit_available_mb"]]))')
+    expect((free[0] is None) == (free[1] is None), 'usage.commit_available_mb', free)
+    if not chips_of('vram', lib.devices): raise Skip('no card with memory of its own')
+    rows = lib.api('from hw_ai_probe import vram\nfrom hw_ai_probe.inventory import collect, common\n'
+                   'print(json.dumps(vram.measure(collect(), common.Ctx(), commit_mb=lambda: 1)["devices"]))')
+    ready = [r for r in rows if r['backend']]                         # a runtime was found: only the commit keeps it from starting
+    if not ready: raise Skip(f'no runtime to fill the card: {rows[0]["problem"]}')
+    expect(all('not enough free commit' in (r['problem'] or '') and r['hint'] and r['usable_memory_mb'] is None for r in ready), ready)
+
+
+@promise('0.6.0', 'OpenVINO measures a card that is not from Intel only when asked, and says so', heavy=True)
+def runtime_of_others(lib):
+    card = next((d['id'] for d in lib.devices if d['type'] == 'gpu' and any(b['name'] == 'openvino' for b in d['backends'])
+                 and 'intel' not in f'{d["vendor"]} {d["name"]}'.lower()), None)
+    if not card: raise Skip('no card of another vendor that OpenVINO lists')
+    d = lib.data('run', 'benchmark', 'image', card, '--seconds', '1', timeout=HEAVY_TIMEOUT_S)
+    expect(all(t['backend'] != 'openvino' for t in d['tests']), 'measured without being asked', d['tests'])
+    d = lib.data('run', 'benchmark', 'ai', card, '--seconds', '1', timeout=HEAVY_TIMEOUT_S)
+    expect(all(t['backend'] != 'openvino' for t in d['tests']), 'measured without being asked', d['tests'])
+    row = lib.data('run', 'benchmark', 'image', card, '--backend', 'openvino', '--seconds', '1', timeout=HEAVY_TIMEOUT_S)['devices'][0]
+    if row['problem']: raise Skip(f'{card} was not measured by OpenVINO: {row["problem"]}')
+    expect('do not represent it' in (row['hint'] or ''), 'no warning', row)
 
 
 # ---------------- what changed since another version ----------------

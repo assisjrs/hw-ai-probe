@@ -6,6 +6,13 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
+This version measures more safely and on more machines. A Python program can run any benchmark in a process of its own, with a time limit,
+and a watched run can keep the peak of its memory. A 64-bit ARM Linux and an Android are now read right, a card is no longer measured
+through a runtime made for other chips, and ONNX Runtime no longer sends usage data when the library uses it. The output contract goes to version 4,
+which adds two fields to the runs and changes none of the existing ones.
+
 ### Added
 - **The memory peak of each watched run (contract version 4):** with `memory=run_memory.watcher(inventory)`, `sentinel.Run` and
   `sentinel.watch_process` record the most RAM the program and its children used (`process_memory_mb`) and how much more memory of the
@@ -422,7 +429,8 @@ by a contract.
 - **Output contract** with the same names and units in every command (ADR-0005).
 - **`<verb> <resource>` console** with `api-resources`, `explain`, `completion` and output as a table or JSON.
 
-[Unreleased]: https://github.com/assisjrs/hw-ai-probe/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/assisjrs/hw-ai-probe/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/assisjrs/hw-ai-probe/compare/v0.3.0...v0.3.1
