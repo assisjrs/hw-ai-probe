@@ -447,8 +447,9 @@ def quiet_runtimes(lib):
 
 @promise('0.6.0', 'ai.declared needs only the inventory')
 def declared_alone(lib):
-    rows = lib.api('from hw_ai_probe import ai\nfrom hw_ai_probe.inventory import collect\nprint(json.dumps(ai.declared(collect())))')
-    expect(rows == lib.data('get', 'capability'), 'not what get capability says', rows)
+    alone, given = lib.api('from hw_ai_probe import ai\nfrom hw_ai_probe.inventory import collect, common\ninv = collect()\n'      # one inventory: a VM may
+                           'print(json.dumps([ai.declared(inv), ai.declared(inv, ctx=common.Ctx())]))')                           # read another clock next time
+    lib.obeys(alone, 'get capability'); expect(alone == given, 'not what it says with a ctx', alone, given)
 
 
 @promise('0.6.0', 'ai.measure needs only the inventory', heavy=True)
