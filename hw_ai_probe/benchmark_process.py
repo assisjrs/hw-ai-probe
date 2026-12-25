@@ -5,9 +5,9 @@
   run('custom', ['gpu.1'], {'expected': 'e.txt'}, command=['python', 'my.py'])          the program that goes after --
 
 A wrong call, a benchmark that fails and one past the limit raise Error, with the hint of what to do next."""
-import collections, json, os, sys, tempfile, time, uuid
+import collections, json, os, sys, time, uuid
 
-from hw_ai_probe import benchmarks, commands, custom, processes, sentinel
+from hw_ai_probe import benchmarks, commands, custom, processes, sentinel, temporary
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import common
 
@@ -99,7 +99,7 @@ def run(benchmark, devices=(), options=None, command=None, timeout_s=DEFAULT_TIM
         tail.append(text); warning = commands.read_warning(text)
         if warning: (warn or commands._warn)(warning)
         if echo: echo(text)
-    with tempfile.TemporaryDirectory(prefix='hw-ai-probe-', ignore_cleanup_errors=True) as scratch:
+    with temporary.folder() as scratch:
         result, log, run = os.path.join(scratch, 'result.json'), log or os.path.join(scratch, 'runs.jsonl'), run or f'benchmark-{uuid.uuid4()}'
         code = left = None
         try:

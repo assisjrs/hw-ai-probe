@@ -1,6 +1,6 @@
 """Tests never read the real library configuration (~/.hw-ai-probe/config.json: the backend Pythons of this
 machine) nor the HW_AI_PROBE_PYTHON_* variables: each test states the configuration it wants."""
-import os, sys
+import os, shutil, sys, tempfile
 import pytest
 
 # tests/guards (the package, no network, contract, vendor-free core, ADRs, CI, cpuid W^X) run first;
@@ -17,6 +17,15 @@ def pytest_collection_modifyitems(items):
     items.sort(key=folder)                                   # stable: inside each folder, the usual order
 
 SOFTWARE = {'index': 0, 'name': 'Basic Render', 'luid': '0x0_0x0', 'dedicated_mb': 0, 'shared_mb': 1, 'software': True}
+
+
+@pytest.fixture(autouse=True)
+def system_temp(monkeypatch, tmp_path_factory):
+    """the temporary folder of the system, for a test and its child processes: what a test leaves there goes at its end"""
+    folder = tmp_path_factory.mktemp('system_temp'); monkeypatch.setattr(tempfile, 'tempdir', str(folder))
+    for k in ('TMPDIR', 'TEMP', 'TMP'): monkeypatch.setenv(k, str(folder))
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

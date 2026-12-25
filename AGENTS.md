@@ -130,6 +130,8 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   its file), `tests/unit/` (fake system data; most tests go here) and `tests/integration/` (the real machine; check format and
   self-checks only). A new test goes to the folder of its kind.
   `tests/smoke/smoke.py` is not part of the suite: it is one script that anyone runs against an installed version (ADR-0032).
+  `tests/smoke/rehearse.py --keep <folder>` rehearses a version on a machine (build, suite, smoke test) and removes what it made. A test leaves
+  nothing behind: the temporary folder of the system is a folder of its own in each test (`tests/conftest.py`).
   A guard protects a promise that a machine can decide, that an innocent change elsewhere can break, and that nothing else
   catches (a behaviour test, the build, a CI job). A test that copies the text of a doc, the YAML or `pyproject.toml` is not a
   guard: wording and headings are reviewed, not tested.

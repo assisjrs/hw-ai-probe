@@ -6,6 +6,11 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+### Fixed
+- Custom benchmark:
+  - **A program that could not be ended left a temporary folder behind on Windows:** a later benchmark now removes it, a day after the
+    program that made it ended (ADR-0039).
+
 ### Added
 - **The memory peak of each watched run (contract version 4):** with `memory=run_memory.watcher(inventory)`, `sentinel.Run` and
   `sentinel.watch_process` record the most RAM the program and its children used (`process_memory_mb`) and how much more memory of the
