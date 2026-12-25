@@ -1,16 +1,33 @@
 """How much of its own memory a card really gives (run benchmark vram): blocks are kept on the card until the system moves them to
 the RAM (spill) or refuses the next one. The declared size does not answer it: the system, the screen and other programs take a
 part, and some systems go on past the limit in silence, many times slower (ADR-0027)."""
-from hw_ai_probe import ai, chips
+from hw_ai_probe import ai, chips, usage
 from hw_ai_probe.console import Error
 
 TIME_LIMIT_S = 600
 SPILL_SHARE = 0.5                # reading everything kept at less than this share of the best rate: part of it left the card
+RUNTIME_COMMIT_MB = 2200         # commit the job takes besides the size of the card: 10.0 GB fell on a card of 8188 MB (ADR-0038)
 EMPTY = {'memory_mb': None, 'free_memory_mb': None, 'usable_memory_mb': None, 'limited_by': None, 'memory_bandwidth_gb_s': None,
          'spill_bandwidth_gb_s': None}
 
 
 def has_own_memory(d): return d['type'] != 'cpu' and not ai.uses_ram(d)
+
+
+def commit_needed_mb(card_mb):
+    """the commit that must be free to fill a card of this size: the card, the runtime and a headroom for the other programs"""
+    return card_mb + RUNTIME_COMMIT_MB + ai.MEMORY_HEADROOM_MB
+
+
+def no_room(card_mb, commit_mb):
+    """the problem and the hint of a card that is not filled because the system could not promise that much memory, or None. Only the
+    commit counts, not the free RAM: a card bigger than the RAM is filled where the system has no limit of commit (ADR-0038)"""
+    needed = commit_needed_mb(card_mb)
+    if commit_mb is None or commit_mb >= needed: return None
+    return {'problem': f'not enough free commit (memory the system promises to programs) to fill the card: its {card_mb} MB need about '
+                       f'{needed} MB and {commit_mb} MB are free',
+            'hint': 'close programs to free memory (hw-ai-probe get processes shows which ones hold it) or increase the '
+                    'page file, and run it again'}
 
 
 def summary(m):
@@ -34,7 +51,7 @@ def summary(m):
                      'matched what was written')}
 
 
-def measure(inv, ctx, devices=None, backends=None, plugins=None, **conditions):
+def measure(inv, ctx, devices=None, backends=None, plugins=None, commit_mb=usage.commit_available_mb, **conditions):
     """fills each card that has memory of its own; a chip that shares the RAM is refused when asked for by name"""
     plugins = plugins if plugins is not None else chips.job_plugins('vram')
     known = {d['id']: d for d in inv.get('devices') or []}
@@ -45,6 +62,7 @@ def measure(inv, ctx, devices=None, backends=None, plugins=None, **conditions):
     chips.check_backends(inv, devices or [d['id'] for d in known.values() if d['type'] in ai.AI_TYPES and has_own_memory(d)] if backends else None,
                          plugins, backends)
     def chip(d):
-        return chips.on_a_runtime(ctx, d, 'vram', plugins, backends, [str(ai.measure_limit_s(TIME_LIMIT_S)), str(SPILL_SHARE)],
-                                  lambda cmd, backend, target: summary(chips.run_job(ctx, cmd, TIME_LIMIT_S, 'memory')))
+        def run(cmd, backend, target):
+            return no_room(d['memory_mb'], commit_mb()) or summary(chips.run_job(ctx, cmd, TIME_LIMIT_S, 'memory'))
+        return chips.on_a_runtime(ctx, d, 'vram', plugins, backends, [str(ai.measure_limit_s(TIME_LIMIT_S)), str(SPILL_SHARE)], run)
     return chips.run('vram', inv, chip, EMPTY, devices, only=has_own_memory, **conditions)

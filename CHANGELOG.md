@@ -6,6 +6,12 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+### Changed
+- **`run benchmark vram` checks the free commit before it fills the card (ADR-0038):** on Windows what is kept on the card also counts in
+  the memory the system can promise to programs, so with little of it left the benchmark could make other programs fail. The card is
+  now left out, with how much is needed and how much is free in `problem`. Nothing changes where the system has no such
+  limit (macOS, and Linux unless `vm.overcommit_memory` is 2). In Python, `usage.commit_available_mb()` reads that number alone.
+
 ### Fixed
 - Inventory:
   - **On 64-bit ARM Linux the processor was listed twice** when OpenVINO is installed: `cpu.0` without a name and `cpu.1` with the name

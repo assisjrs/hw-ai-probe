@@ -74,6 +74,8 @@ with the chips idle.
   finished with every result right. `slowest_copy_tops` far from `fastest_copy_tops` means one program starves the other. To test two
   jobs of 3 GB: `--copies 2 --memory-mb 3000`. Its TOPS only compare one level with the other; the TOPS of the chip come from `ai`.
 - **`vram`:** `limited_by` says what ended it: `spill` (the system moved part to the RAM), `refused`, `size`, `time` or `wrong data`.
+  Where the system limits the commit (Windows, and Linux with `vm.overcommit_memory=2`), it first checks that the size of the card plus
+  about 3 GB is free in `commit_available_mb`; without it, the card is not filled and `problem` says how much is missing (ADR-0038).
 - **`image`:** with OpenVINO, an effect that does not compile within 60 s on a chip is left out, with the reason in `check`; the others
   are still measured, and the chip comes out not `checked`.
 - **`video`:** the engine is NVENC, Quick Sync, AMF or VA-API, by the vendor of the GPU, and the software encoders on the CPU. A codec

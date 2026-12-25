@@ -4,16 +4,16 @@ import json, types
 import pytest
 
 from chip_fakes import INV, QUIET, plugin
-from hw_ai_probe import contract, vram
+from hw_ai_probe import contract, usage, vram
 from hw_ai_probe.console import Error
 
 
 def steps(*rates, size=1024): return [{'held_mb': size * (i + 1), 'bandwidth_gb_s': r, 'checked': True} for i, r in enumerate(rates)]
 
 
-def measure(answer, devices=None):
+def measure(answer, devices=None, **kw):
     ctx = types.SimpleNamespace(run_cmd=lambda cmd, timeout: answer if isinstance(answer, (str, type(None))) else 'a warning\n' + json.dumps(answer))
-    r = vram.measure(INV, ctx, devices, plugins=plugin(), **QUIET)
+    r = vram.measure(INV, ctx, devices, plugins=plugin(), **{'commit_mb': lambda: None, **QUIET, **kw})
     assert contract.validate(r, 'run benchmark vram') == []
     return r, r['devices'][0]
 
@@ -50,3 +50,37 @@ def test_a_chip_that_uses_the_ram_is_refused_by_name():
     for device in ('cpu.0', 'gpu.1'):
         with pytest.raises(Error) as e: measure({}, [device])
         assert device in e.value.message and 'run benchmark memory' in e.value.hint
+
+
+FULL = {'memory_mb': 8188, 'free_memory_mb': 7100, 'steps': steps(200.0, 200.0), 'ended': 'refused'}
+CARD_MB = next(d['memory_mb'] for d in INV['devices'] if d['id'] == 'gpu.0')
+
+
+def test_a_card_that_does_not_fit_in_the_free_commit_is_not_filled():
+    """on Windows what is kept on the card also counts in the commit: filling it near the limit makes other programs fail"""
+    def never(cmd, timeout): raise AssertionError('the job was started')
+    r = vram.measure(INV, types.SimpleNamespace(run_cmd=never), plugins=plugin(), commit_mb=lambda: CARD_MB, **QUIET)
+    row = r['devices'][0]
+    assert contract.validate(r, 'run benchmark vram') == [] and not r['checked'] and r['tests'] == []
+    assert row['backend'] == 'fake' and row['usable_memory_mb'] is None
+    assert f'{CARD_MB} MB' in row['problem'] and f'{vram.commit_needed_mb(CARD_MB)} MB' in row['problem'] and 'page file' in row['hint']
+
+
+def test_the_commit_that_is_enough_is_the_card_the_runtime_and_the_headroom():
+    """a card of 8188 MB took 10.0 GB of commit when it was filled: the size of the card alone is not enough"""
+    needed = vram.commit_needed_mb(CARD_MB)
+    assert vram.commit_needed_mb(8188) > 10.0 * 1024
+    assert measure(FULL, commit_mb=lambda: needed)[0]['checked'] and not measure(FULL, commit_mb=lambda: needed - 1)[0]['checked']
+
+
+def test_a_system_without_a_limit_of_commit_fills_the_card_whatever_ram_is_free(monkeypatch):
+    """Linux and macOS: the commit is null, and a card bigger than the free RAM is still measured"""
+    monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 4096, 'memory_available_mb': 500, 'commit_limit_mb': None, 'commit_available_mb': None})
+    assert measure(FULL, commit_mb=usage.commit_available_mb)[0]['checked']
+
+
+def test_the_commit_is_read_from_the_system(monkeypatch):
+    """without commit_mb, as the command calls it, the check still happens"""
+    monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 32768, 'memory_available_mb': 30000, 'commit_limit_mb': 40000, 'commit_available_mb': 500})
+    row = vram.measure(INV, types.SimpleNamespace(run_cmd=lambda cmd, timeout: json.dumps(FULL)), plugins=plugin(), **QUIET)['devices'][0]
+    assert '500 MB' in row['problem']

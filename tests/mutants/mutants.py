@@ -56,6 +56,8 @@ MUTANTS = [
            'a copy that computes wrong counts as one more job that fits', (UNIT + 'test_concurrency.py',)),
     Mutant('hw_ai_probe/vram.py', "if s['bandwidth_gb_s'] < SPILL_SHARE * best or", "if", 'memory that spilled to the RAM counts as memory of the card', (UNIT + 'test_vram.py',)),
     Mutant('hw_ai_probe/vram.py', "        if not s['checked']: break\n", "", 'a block that came back wrong counts as usable memory', (UNIT + 'test_vram.py',)),
+    Mutant('hw_ai_probe/vram.py', "if commit_mb is None or commit_mb >= needed: return None", "return None",
+           'filling the card takes the memory the system could still promise to other programs', (UNIT + 'test_vram.py',)),
     Mutant('hw_ai_probe/video.py', "if frames != reference:", "if False:", 'a chip that decodes the wrong picture is checked', (UNIT + 'test_video.py',)),
     Mutant('hw_ai_probe/video.py', "ok = ssim is not None and ssim >= MIN_SSIM_PCT", "ok = ssim is not None", 'an encoder that ruins the picture is checked', (UNIT + 'test_video.py',)),
     Mutant('hw_ai_probe/screen.py', "return before if before == after else CHANGED", "return before", 'a screen that went off during the measure is not told', (UNIT + 'test_screen.py',)),
