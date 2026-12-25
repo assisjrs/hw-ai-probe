@@ -14,7 +14,7 @@ from hw_ai_probe import contract
 from hw_ai_probe.inventory import backends, common, linux, macos, windows
 
 SCHEMA = contract.load()['inventory_schema']     # the contract is the source of the schema (v3: raw follows the naming rule)
-COLLECTORS = {'Windows': windows, 'Linux': linux, 'Darwin': macos}
+COLLECTORS = {'Windows': windows, 'Linux': linux, 'Android': linux, 'Darwin': macos}   # Android has the /proc and /sys of Linux
 
 
 def _check(ctx, devs, memory):
