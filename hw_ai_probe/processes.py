@@ -183,12 +183,20 @@ def is_zombie(pid, root='/proc'):
 
 def end_tree(pid, since):
     """ends the process and its descendants, by PID: also the ones in a session of their own, and the ones left by a program that already ended (on
-    Windows). since: when the process started (see tree); a pid that now belongs to another process is left alone"""
+    Windows). since: when the process started (see tree); a child whose pid now belongs to another process is left alone, and whoever calls knows
+    that the pid itself is still of its process. Gives {pid: when it started} of what it ended, for whoever wants to see if they are gone"""
+    import signal
     from hw_ai_probe import sentinel
-    born = {p: sentinel.process_start(p) for p in tree(pid, since=since) if p != pid}
+    def found(): return {p: start for p in tree(pid, since=since) for start in (_born(p),) if start is not None}
+    if os.name != 'nt':                                             # stopped, it opens no child between the reading of the tree and its end
+        try: os.kill(pid, signal.SIGSTOP)
+        except OSError: pass
+    born = found()
     sentinel._end_tree(pid)
+    if os.name == 'nt': born = {**found(), **born}                  # there a child keeps the pid of its dead parent: the late ones are seen now
     for p, start in born.items():
-        if start is not None and sentinel.process_alive(p, start): sentinel._end_tree(p)
+        if p != pid and sentinel.process_alive(p, start): sentinel._end_tree(p)
+    return born
 
 
 def tree_memory_mb(pid, since=None):

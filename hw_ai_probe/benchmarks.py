@@ -2,7 +2,7 @@
 Each returns {"benchmark", "device", "result", "elapsed_s", "checked", "check"}; the check is mandatory: the hash of what was
 read/copied must match the hash of what was written/the original (checked=false says it did not match).
 It measures, it does not decide: nothing here chooses where to run; the disk benchmark only runs in the folder the caller gives."""
-import ctypes, hashlib, mmap, os, re, sys, tempfile, threading, time
+import ctypes, hashlib, mmap, os, re, shutil, sys, tempfile, threading, time
 
 from hw_ai_probe import screen
 from hw_ai_probe.console import Error
@@ -221,6 +221,20 @@ def given_folder(folder, hint, home=None):
     return shown
 
 
+def scratch_prefix(pid=None):
+    """how the name of every temporary file or folder that a benchmark makes in the folder given starts: it says which process made it"""
+    return f'hw-ai-probe-{pid or os.getpid()}-'
+
+
+def remove_scratch(folder, pid):
+    """removes what the benchmark of that process, now ended, left in the folder"""
+    try: names = [n for n in os.listdir(folder) if n.startswith(scratch_prefix(pid))]
+    except OSError: return
+    for path in (os.path.join(folder, n) for n in names):
+        try: shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+        except OSError: pass
+
+
 def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached=_read_uncached, mounts=_read_mounts):
     """write (with fsync) and read a temporary file of size_mb inside folder; MB/s = 1e6 bytes per second; the file is deleted.
     A missing folder is created (with its parents) and kept, as --file does; only the temporary file is removed.
@@ -229,7 +243,7 @@ def disk(folder, size_mb=DEFAULT_FILE_MB, reader=_file_hash, home=None, uncached
     shown = given_folder(folder, 'pass the folder to test: hw-ai-probe run benchmark disk --folder <folder>', home)
     lit, t0 = screen.state(), time.perf_counter(); total = _file_size(size_mb); chunk = os.urandom(min(DISK_CHUNK, total)); filepath = None
     try:
-        fd, filepath = tempfile.mkstemp(prefix='hw-ai-probe-bench-', suffix='.tmp', dir=folder)   # a folder it cannot write fails here
+        fd, filepath = tempfile.mkstemp(prefix=scratch_prefix() + 'bench-', suffix='.tmp', dir=folder)   # a folder it cannot write fails here
         parts = [chunk[:min(len(chunk), total - start)] for start in range(0, total, len(chunk))]   # what is written, in order
         t_start = time.perf_counter()
         with os.fdopen(fd, 'wb', buffering=0) as f:

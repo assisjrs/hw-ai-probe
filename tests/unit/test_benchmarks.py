@@ -242,3 +242,11 @@ def test_the_memory_notes_and_hints_never_ask_for_what_does_not_fit(monkeypatch)
     assert e.value.message == 'not enough free memory for the memory benchmark: 2 MB are free' and 'close' in e.value.hint
     with pytest.raises(Error) as e: benchmarks.memory(size_mb=8, available_mb=lambda: 2, cache_mb=lambda: 4)
     assert '0 or less' not in e.value.hint and 'close' in e.value.hint
+
+
+def test_the_test_file_has_the_name_that_whoever_stops_the_benchmark_looks_for(tmp_path):
+    """a killed process leaves its file: benchmark_process removes it by this name"""
+    seen = []
+    def read(path, block): seen.append(os.path.basename(path)); raise OSError('no')
+    benchmarks.disk(str(tmp_path), size_mb=1, uncached=read)
+    assert seen[0].startswith(benchmarks.scratch_prefix(os.getpid()))

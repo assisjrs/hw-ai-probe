@@ -362,7 +362,9 @@ def register(con, collect):
         return _measured(r, target)
 
 
-def warning_line(w): return f"warning: {w['source']}: {w['problem']} (hint: {w['hint']})"
+def warning_line(w):
+    """one line, even when the text (of an exception, for example) has several"""
+    return ' | '.join(l.strip() for l in f"warning: {w['source']}: {str(w['problem']).strip()} (hint: {w['hint']})".splitlines() if l.strip())
 
 
 def read_warning(line):

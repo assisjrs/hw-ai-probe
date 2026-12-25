@@ -279,6 +279,29 @@ def test_a_child_of_an_ended_command_that_holds_the_output_does_not_escape_the_l
         assert not s.process_alive(int(pids[0]))
 
 
+@pytest.mark.parametrize('same', [True, False])
+def test_a_pid_that_now_belongs_to_another_process_is_not_ended(tmp_path, monkeypatch, same):
+    """the command ended, was collected and its pid went to a program of someone else, before the limit was reached"""
+    births = iter([1000.0, 1000.0]); monkeypatch.setattr(s, 'process_start', lambda pid: next(births, 1000.0 if same else 2000.0)); ended = []
+    command = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)'])"
+    s.watch_process(str(tmp_path / 'l'), 'r', [sys.executable, '-c', command], timeout_s=2, end_tree=lambda pid, since: ended.append(pid))
+    assert bool(ended) is same
+
+
+def test_a_failure_right_after_the_start_ends_the_command(tmp_path, monkeypatch):
+    pids = []
+    def fail(self, pid): pids.append(pid); raise OSError('disk full')
+    monkeypatch.setattr(s.Run, 'process', fail); log = str(tmp_path / 'l')
+    with pytest.raises(OSError, match='disk full'): s.watch_process(log, 'r', [sys.executable, '-c', 'import time; time.sleep(60)'])
+    assert not s.process_alive(pids[0]) and s.health(log)[0]['status'] == 'error'
+
+
+def test_a_command_that_does_not_start_is_an_error_in_the_log(tmp_path):
+    log = str(tmp_path / 'l')
+    with pytest.raises(OSError): s.watch_process(log, 'r', [str(tmp_path / 'nothing')])
+    assert s.health(log)[0]['status'] == 'error'
+
+
 def test_an_exception_in_the_watcher_ends_the_command(tmp_path):
     """Ctrl+C reaches only the watcher: the command, in a session of its own, went on with no one watching it"""
     log, pids = str(tmp_path / 'l'), []

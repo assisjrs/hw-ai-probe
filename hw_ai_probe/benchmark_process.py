@@ -7,7 +7,7 @@
 A wrong call, a benchmark that fails and one past the limit raise Error, with the hint of what to do next."""
 import collections, json, os, sys, tempfile, time, uuid
 
-from hw_ai_probe import commands, custom, processes, sentinel
+from hw_ai_probe import benchmarks, commands, custom, processes, sentinel
 from hw_ai_probe.console import Error
 from hw_ai_probe.inventory import common
 
@@ -56,6 +56,12 @@ def _still_running(started):
         time.sleep(.05)
 
 
+def _clean(log, run, folder, cwd):
+    """removes the temporary files that the child, ended before it could do it, left in the folder of the option --folder"""
+    pid = next((e.get('pid') for e in reversed(sentinel.events(log, run)) if e.get('event') == 'process'), None)
+    if pid and folder: benchmarks.remove_scratch(os.path.join(cwd or os.curdir, os.path.expanduser(str(folder))), pid)
+
+
 def _failure(code, answer, tail, timeout_s, stuck):
     """the Error of a benchmark that did not answer: the one the command gave or, without it, how its process ended"""
     if code == sentinel.TIMEOUT_EXIT_CODE:
@@ -84,14 +90,17 @@ def run(benchmark, devices=(), options=None, command=None, timeout_s=DEFAULT_TIM
         tail.append(text); warning = commands.read_warning(text)
         if warning: (warn or commands._warn)(warning)
         if echo: echo(text)
-    def end_tree(pid, since):
-        started.update({p: start for p in processes.tree(pid, since=since) for start in (sentinel.process_start(p),) if start is not None})
-        processes.end_tree(pid, since)
     with tempfile.TemporaryDirectory(prefix='hw-ai-probe-', ignore_cleanup_errors=True) as scratch:
-        result = os.path.join(scratch, 'result.json')
-        code = sentinel.watch_process(log or os.path.join(scratch, 'runs.jsonl'), run or f'benchmark-{uuid.uuid4()}', _child(argv), timeout_s=timeout_s, cwd=cwd,
-                                      env={**os.environ, **(env or {})}, echo=line, output_file=result, end_tree=end_tree,
-                                      **{'task': f'benchmark {benchmark}', **watch})
-        with open(result, encoding='utf-8', errors='replace') as f: answer = _answer(f.read())
+        result, log, run = os.path.join(scratch, 'result.json'), log or os.path.join(scratch, 'runs.jsonl'), run or f'benchmark-{uuid.uuid4()}'
+        code = left = None
+        try:
+            code = sentinel.watch_process(log, run, _child(argv), timeout_s=timeout_s, cwd=cwd, env={**os.environ, **(env or {})}, echo=line, output_file=result,
+                                          end_tree=lambda pid, since: started.update(processes.end_tree(pid, since)),
+                                          **{'task': f'benchmark {benchmark}', **watch})
+            with open(result, encoding='utf-8', errors='replace') as f: answer = _answer(f.read())
+        except OSError as e:
+            raise Error(common.sanitize(f'could not run the benchmark: {e}'), 'check the folder in cwd and the file in log') from None
+        finally:
+            if code != 0: left = _still_running(started); _clean(log, run, (options or {}).get('folder'), cwd)
     if code == 0 and answer is not None: return answer
-    raise _failure(code, answer, tail, timeout_s, _still_running(started))
+    raise _failure(code, answer, tail, timeout_s, left)

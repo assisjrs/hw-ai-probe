@@ -123,7 +123,7 @@ except Error as e: print(e.message, e.hint)          # a wrong option, a failure
 - **`options`** are those of the command, with `_` or `-` (`{'size_mb': 64}`); `command` is the program of `run benchmark custom`, a list. That
   benchmark has a limit of its own for the program (`{'timeout_s': 600}` in `options`), which has to fit in the `timeout_s` of the call.
 - **`timeout_s`** covers the whole benchmark: the inventory, every chip and every test. Past it, the process and its descendants are ended by
-  PID. If the system cannot end one (stuck inside a driver), the error says that it is still running, with its pid.
+  PID. If the system cannot end one (stuck inside a driver), the error says that it is still running, with its pid. The temporary files it left in the `folder` of the options are removed.
 - **`warn`** gets each warning as `{source, problem, hint}` (stderr without it), and `echo` each line of stderr.
 - **`env`** adds variables to those of the caller, such as `HW_AI_PROBE_PYTHON_CUDA`; `cwd` is where the relative paths of the options count from.
 - **`log`** and `run` record it in a sentinel log. Everything else `sentinel.watch_process` takes goes through: `task`, `device`, `expected_s`,

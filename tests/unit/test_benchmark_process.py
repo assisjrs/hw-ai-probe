@@ -18,6 +18,13 @@ def child(monkeypatch):
     return use
 
 
+@pytest.fixture
+def late(monkeypatch):
+    """late(line): the time limit is reached when the child writes this, however slow the machine is to start it"""
+    ahead = [0]; monkeypatch.setattr(sentinel, 'time', types.SimpleNamespace(**{**vars(time), 'time': lambda: time.time() + ahead[0]}))
+    return lambda line: ahead.__setitem__(0, 10000) if line == 'ready' else None
+
+
 def _gone(pid, wait_s=10):
     end = time.time() + wait_s
     while sentinel.process_alive(pid) and time.time() < end: time.sleep(.05)
@@ -64,32 +71,34 @@ def test_a_child_that_fails_without_an_answer_is_an_error_with_a_hint(child, scr
     assert e.value.hint
 
 
-def test_past_the_limit_the_whole_tree_is_ended(child, tmp_path):
+def test_past_the_limit_the_whole_tree_is_ended(child, late, tmp_path):
     """the program of run benchmark custom has a session of its own: ending only the group of the child would leave it on the chip"""
     pids = tmp_path / 'pids'
     child(f"""import os, subprocess, sys, time
 p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], start_new_session=True)
-open({str(pids)!r}, 'w').write(f'{{os.getpid()}} {{p.pid}}'); time.sleep(120)""")
-    log, t0 = str(tmp_path / 'runs.jsonl'), time.time()
-    with pytest.raises(Error, match='passed 5 s') as e: bp.run('ai', timeout_s=5, log=log, run='r1')
-    assert time.time() - t0 < 60 and 'timeout_s' in e.value.hint and 'were stopped' in e.value.message
+open({str(pids)!r}, 'w').write(f'{{os.getpid()}} {{p.pid}}'); print('ready', file=sys.stderr, flush=True); time.sleep(120)""")
+    log = str(tmp_path / 'runs.jsonl')
+    with pytest.raises(Error, match='passed 900 s') as e: bp.run('ai', timeout_s=900, log=log, run='r1', echo=late)
+    assert 'timeout_s' in e.value.hint and 'were stopped' in e.value.message
     assert all(_gone(int(p)) for p in pids.read_text().split())
     assert sentinel.health(log)[0]['error_class'] == 'timeout'
 
 
 @pytest.mark.parametrize('only_the_child_ends', [False, True])
-def test_a_process_that_the_system_cannot_end_does_not_hold_the_caller(child, monkeypatch, only_the_child_ends):
+def test_a_process_that_the_system_cannot_end_does_not_hold_the_caller(child, late, monkeypatch, only_the_child_ends):
     """a process stuck inside the driver, often the job that the child opened, ignores the end: the caller gets its error, which does not say
     that everything was stopped"""
     child("""import subprocess, sys, time
-subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], stderr=subprocess.DEVNULL); time.sleep(120)""")
+subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], stderr=subprocess.DEVNULL); print('ready', file=sys.stderr, flush=True); time.sleep(120)""")
     left = []
     def end(pid, since):
         left.extend(processes.tree(pid))
+        born = {p: sentinel.process_start(p) for p in left}
         if only_the_child_ends: os.kill(pid, signal.SIGTERM); left.remove(pid)
+        return born
     monkeypatch.setattr(sentinel, 'END_WAIT_S', .5); monkeypatch.setattr(bp, 'processes', types.SimpleNamespace(**{**vars(processes), 'end_tree': end}))
     try:
-        with pytest.raises(Error, match=r'still running \(pid \d+\)') as e: bp.run('ai', timeout_s=4)
+        with pytest.raises(Error, match=r'still running \(pid \d+\)') as e: bp.run('ai', timeout_s=900, echo=late)
         assert e.value.hint and int(e.value.message.split('pid ')[1].rstrip(')')) in left
     finally:
         for pid in left: os.kill(pid, signal.SIGTERM)
@@ -116,6 +125,30 @@ print('some line of a runtime', file=sys.stderr); print('warning: a runtime said
 
 @pytest.mark.parametrize('w', [{'source': 'screen', 'problem': 'off: during (part)', 'hint': 'keep it on (hint: do)'}, {'source': 'usage', 'problem': 'x', 'hint': None}])
 def test_a_warning_line_reads_back(w): assert commands.read_warning(commands.warning_line(w)) == w
+
+
+def test_a_warning_with_several_lines_is_not_lost():
+    """the text of an exception, which a source of the inventory puts in its warning, may have several lines"""
+    line = commands.warning_line({'source': 'openvino', 'problem': 'RuntimeError: a\n  b\n', 'hint': 'c'})
+    assert '\n' not in line and commands.read_warning(line) == {'source': 'openvino', 'problem': 'RuntimeError: a | b', 'hint': 'c'}
+
+
+@pytest.mark.parametrize('end', ["print('ready', file=sys.stderr, flush=True); time.sleep(120)", 'os._exit(7)'])
+def test_the_files_of_a_benchmark_that_was_stopped_are_removed(child, late, tmp_path, end):
+    """the test file of the disk may have gigabytes, and a process that is killed does not remove it"""
+    (tmp_path / 'mine.tmp').write_text('x'); (tmp_path / 'hw-ai-probe-1-other').write_text('x')
+    child(f"""import os, sys, tempfile, time; sys.path.insert(0, {bp.ROOT!r})
+from hw_ai_probe import benchmarks
+folder = tempfile.mkdtemp(prefix=benchmarks.scratch_prefix(), dir='.'); open(os.path.join(folder, 'clip'), 'w').close()
+os.close(tempfile.mkstemp(prefix=benchmarks.scratch_prefix(), dir='.')[0]); {end}""")
+    with pytest.raises(Error, match='passed 900 s|exit code 7'): bp.run('disk', options={'folder': '.'}, timeout_s=900, cwd=str(tmp_path), echo=late)
+    assert sorted(os.listdir(tmp_path)) == ['hw-ai-probe-1-other', 'mine.tmp']
+
+
+def test_a_folder_that_does_not_exist_is_an_error_with_a_hint(child, tmp_path):
+    child("print('{}')")
+    with pytest.raises(Error, match='could not run') as e: bp.run('ai', cwd=str(tmp_path / 'nope'))
+    assert e.value.hint
 
 
 def test_the_log_is_the_one_of_the_sentinel(child, tmp_path):

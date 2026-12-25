@@ -19,12 +19,17 @@ o processo, encerrar a árvore e interpretar o JSON e os avisos, tudo de novo em
 - Quem vigia é `sentinel.watch_process`: com `log`, a execução entra no log como qualquer outra. Sem `log`, nada fica no disco.
 - Um processo preso no driver pode não morrer nem quando o sistema manda. A espera pelo fim dele também tem limite (`END_WAIT_S`), e o erro
   diz que ele continua rodando, com o PID, em vez de dizer que foi encerrado.
+- Um processo encerrado à força não apaga os seus arquivos temporários. Os que o benchmark cria na pasta de `--folder` têm no nome o PID do
+  processo que os criou, e quem o encerrou apaga só esses.
+- Um PID só é encerrado se ainda for do processo que a biblioteca abriu, pela hora de nascimento dele. No Linux e no macOS, o processo é
+  parado antes da leitura da árvore, para não abrir mais um filho no meio.
 - Erro de uso, falha do filho e tempo esgotado viram `Error`, com `hint`. Os avisos do comando (bateria, tela apagada, fonte do inventário que
   falhou) chegam a `warn` como `{source, problem, hint}`; sem `warn`, saem no stderr, como no comando.
 - O filho usa a mesma cópia da biblioteca que quem chamou e não importa nada da pasta em que roda.
 
-Para isso o sentinel mudou em três pontos, que valem para todo `watch_process`: a espera depois do tempo-limite tem fim; o tempo-limite
-vale também quando o comando acabou e um filho dele ainda segura a saída; e uma exceção em quem vigia (Ctrl+C) encerra o comando.
+Para isso o sentinel mudou em quatro pontos, que valem para todo `watch_process`: a espera depois do tempo-limite tem fim; o tempo-limite
+vale também quando o comando acabou e um filho dele ainda segura a saída; uma exceção em quem vigia (Ctrl+C) encerra o comando; e um comando que não
+abre fica no log como erro.
 
 ## Alternativas
 - `multiprocessing`: no Windows ele reimporta o programa de quem chama, e não encerra os netos.
@@ -42,5 +47,5 @@ vale também quando o comando acabou e um filho dele ainda segura a saída; e um
 
 ## No código
 `hw_ai_probe/benchmark_process.py` (`run`, `main`), `hw_ai_probe/sentinel.py` (`watch_process`, `END_WAIT_S`), `hw_ai_probe/processes.py`
-(`end_tree`, `is_zombie`), `hw_ai_probe/commands.py` (`warning_line`, `read_warning`); `tests/unit/test_benchmark_process.py`,
+(`end_tree`, `is_zombie`), `hw_ai_probe/commands.py` (`warning_line`, `read_warning`), `hw_ai_probe/benchmarks.py` (`scratch_prefix`, `remove_scratch`); `tests/unit/test_benchmark_process.py`,
 `tests/unit/test_sentinel.py` e `tests/integration/test_benchmark_process_real.py`.

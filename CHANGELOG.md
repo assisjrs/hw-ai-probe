@@ -19,7 +19,7 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ### Changed
 - **`sentinel.watch_process` ends the command when the program that watches it stops with an exception** (Ctrl+C, an `echo` that fails). It used to
-  leave the command running and the run without an end in the log.
+  leave the command running and the run without an end in the log. A command that does not start is now an `error` in the log too.
 
 ### Fixed
 - Inventory:

@@ -195,19 +195,22 @@ def _watch(ex, cmd, timeout_s, cwd, env, heartbeat_every_s, echo, output_file, e
     try:
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=result or subprocess.PIPE, stderr=subprocess.PIPE if result else subprocess.STDOUT,
                              text=True, encoding='utf-8', errors='replace', bufsize=1, **extra)
-    except BaseException:
+    except BaseException as e:
         if result: result.close()
-        raise
-    ex.process(p.pid)
+        ex.error(f'{type(e).__name__}: {e}'); raise
+    born = process_start(p.pid)
     watched = p.stderr if result else p.stdout
     lines, tail = queue.Queue(), collections.deque(maxlen=LINES_TO_CLASSIFY)
-    reader = threading.Thread(target=lambda: [lines.put(l) for l in watched] and None, daemon=True); reader.start()
+    reader = threading.Thread(target=lambda: [lines.put(l) for l in watched] and None, daemon=True)
     def end():
-        """ends the command and says whether it is gone"""
-        end_tree(p.pid, since)
+        """ends the command and says whether it is gone. After it ended by itself its pid may already belong to another program"""
+        now = process_start(p.pid)
+        if None in (born, now) or abs(now - born) <= START_DIFFERENCE_S: end_tree(p.pid, since)
         try: p.wait(END_WAIT_S); return True
         except subprocess.TimeoutExpired: return False
-    try: return _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s, end)
+    try:
+        ex.process(p.pid); reader.start()
+        return _follow(p, ex, lines, tail, reader, echo, heartbeat_every_s, timeout_s, end)
     except BaseException as e:                                      # Ctrl+C reaches only this process: the command is in its own session
         end(); ex.error(f'{type(e).__name__}: {e}'); raise
     finally:
