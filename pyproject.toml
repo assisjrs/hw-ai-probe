@@ -43,6 +43,10 @@ Changelog = "https://github.com/assisjrs/hw-ai-probe/blob/main/CHANGELOG.md"
 hw-ai-probe = "hw_ai_probe.__main__:main"
 hw = "hw_ai_probe.__main__:main"
 
+[tool.pytest.ini_options]
+tmp_path_retention_policy = "failed"          # the folders of the tests that passed go at the end
+tmp_path_retention_count = 1
+
 [tool.setuptools.dynamic]
 version = {attr = "hw_ai_probe.VERSION"}
 
