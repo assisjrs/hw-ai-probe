@@ -16,28 +16,34 @@ def job_plugins(job):
     return {name: mod for name, mod in _backends.discover() if job in getattr(mod, 'JOBS', {})}
 
 
-def runtimes_of(d, plugins):
-    """[(backend, target, plugin)] of the runtimes of this chip that can run the job, in the chip's backend order"""
-    return [(b['name'], ai._target(b), plugins[b['name']]) for b in _backends.usable(d, plugins.items()) if b['name'] in plugins]
+def runtimes_of(d, plugins, asked=None):
+    """[(backend, target, plugin)] of the runtimes of this chip that can run the job, in the chip's backend order; one that was not
+    made for the chip only when asked for (the runtimes of --backend; ADR-0035)"""
+    return [(b['name'], ai._target(b), plugins[b['name']]) for b in _backends.usable(d, plugins.items(), asked) if b['name'] in plugins]
 
 
 def no_runtime(d, plugins, backends=None):
     """the problem and the hint of a chip that no installed runtime can take for this job"""
     names = [b for b in backends or plugins if b in plugins]
-    able = [b for b, _, _ in runtimes_of(d, plugins) if b in names]
+    able = [b for b, _, _ in runtimes_of(d, plugins, backends) if b in names]
     hints = _backends.measure_hints()
     missing = [b for b in _backends.measuring(d) if b in names] or able
-    if not missing: return {'problem': 'no runtime of this library runs this benchmark on this device', 'hint': None}
+    listed = {**d, 'backends': [b for b in d.get('backends') or [] if b['name'] in plugins]}
+    on_request = None if backends else _backends.on_request_hint(listed, plugins.items())
+    if not missing: return {'problem': 'no runtime of this library runs this benchmark on this device', 'hint': on_request}
     return {'problem': 'no installed runtime can run this benchmark on this device',
-            'hint': _backends.hint_text(d, hints, [b for b in missing if b in hints]) or None}
+            'hint': '; '.join(x for x in (_backends.hint_text(d, hints, [b for b in missing if b in hints]), on_request) if x) or None}
 
 
 def on_a_runtime(ctx, d, job, plugins, backends, args, run):
     """run(command, backend, target) with the first runtime of the chip that has a Python here; without one, what to install"""
-    for backend, target, mod in runtimes_of(d, plugins):
+    for backend, target, mod in runtimes_of(d, plugins, backends):
         if backends and backend not in backends: continue
         cmd = mod.job_command(ctx, target, job, args)
-        if cmd: return {'backend': backend, **run(cmd, backend, target)}
+        if not cmd: continue
+        r = {'backend': backend, **run(cmd, backend, target)}
+        warning = None if r.get('problem') else _backends.foreign_hint(d, backend)
+        return {**r, 'hint': warning} if warning else r
     return no_runtime(d, plugins, backends)
 
 
@@ -128,8 +134,8 @@ def check_backends(inv, devices, plugins, backends):
     """--backend that measures none of the chips asked for is an error before measuring, as in run benchmark ai"""
     if not backends: return
     chips = [d for d in inv.get('devices') or [] if d['type'] in ai.AI_TYPES and (not devices or d['id'] in devices)]
-    without = [d for d in chips if not {b for b, _, _ in runtimes_of(d, plugins)} & set(backends)]
+    without = [d for d in chips if not {b for b, _, _ in runtimes_of(d, plugins, backends)} & set(backends)]
     if without and (devices or len(without) == len(chips)):
-        d = without[0]; own = [b for b, _, _ in runtimes_of(d, plugins)]
+        d = without[0]; own = [b for b, _, _ in runtimes_of(d, plugins) or runtimes_of(d, plugins, plugins)]
         raise Error(f"{d['id'] if devices else 'no device of this machine'} is {'not ' if devices else ''}measured by {', '.join(backends)}",
                     f"measure it with: --backend {','.join(own)}" if own else 'no runtime of this library runs this benchmark on it')

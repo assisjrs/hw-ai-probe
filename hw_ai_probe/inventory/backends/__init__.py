@@ -50,11 +50,29 @@ def measuring(d, plugins=None):
     return [name for name, mod in (plugins if plugins is not None else discover()) if hasattr(mod, 'measure') and accepts(mod, d)]
 
 
-def usable(d, plugins=None):
-    """the 'backends' entries of the chip without the runtimes that list it but were not made for it, which never measure it
-    (ADR-0035); an entry with no plugin here stays"""
+def usable(d, plugins=None, asked=None):
+    """the 'backends' entries of the chip without the runtimes that list it but were not made for it: those measure it only when
+    asked for by name (asked: the runtimes of --backend; ADR-0035). An entry with no plugin here stays"""
     known = dict(plugins if plugins is not None else discover())
-    return [b for b in d.get('backends') or [] if b['name'] not in known or accepts(known[b['name']], d)]
+    return [b for b in d.get('backends') or [] if b['name'] in (asked or ()) or b['name'] not in known or accepts(known[b['name']], d)]
+
+
+def on_request_hint(d, plugins=None):
+    """for a chip that nothing measured: the runtimes that list it but were not made for it, and how to ask for them; None without any"""
+    own = usable(d, plugins)
+    names = [b['name'] for b in d.get('backends') or [] if b not in own]
+    return (f"{' and '.join(names)} can reach this chip but was not made for it: --backend {','.join(names)} measures it anyway, "
+            'much slower than it is') if names else None
+
+
+def foreign_hint(d, backend):
+    """the warning of numbers taken by a runtime that was not made for this chip, and what measures it well; None when it was"""
+    plugins = dict(discover())
+    if backend not in plugins or accepts(plugins[backend], d): return None
+    bw_only = bandwidth_only(); compute = [n for n in measuring(d) if n not in bw_only]
+    listed = [b['name'] for b in d.get('backends') or [] if b['name'] in compute]
+    return (f'{backend} was not made for this chip, so these numbers do not represent it: '
+            + (f"measure it with --backend {','.join(listed)}" if listed else install_text(compute)))
 
 
 def measure_hints(plugins=None):

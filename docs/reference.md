@@ -14,7 +14,7 @@ A backend appears in the `backends` of a device when what it needs is installed 
 | Backend | Appears with | Measures AI (`run benchmark ai`) with |
 |---|---|---|
 | `cuda` (NVIDIA) | the NVIDIA driver (it brings `nvidia-smi`; old Windows drivers put it outside PATH, in `Program Files\NVIDIA Corporation\NVSMI`, which is searched too); PyTorch is **not** needed for it to appear | PyTorch with CUDA (an old card needs a build that still supports it: Maxwell, `sm_50`, runs on `cu126`); below compute capability 5.3 the chip has no fp16, and fp16 runs in fp32 (`fp16_runs_as: fp32`) |
-| `openvino` (CPUs, Intel GPUs and NPUs) | the `openvino` module | OpenVINO itself. It may also list an NVIDIA card, through OpenCL: it stays in `backends`, but the library does not measure the card with it (ADR-0035) |
+| `openvino` (CPUs, Intel GPUs and NPUs) | the `openvino` module | OpenVINO itself. It may also list an NVIDIA card, through OpenCL: it stays in `backends`, but the library measures a GPU that is not from Intel with it only when you ask (`--backend openvino`), and the `hint` says that the numbers do not represent the card (ADR-0035) |
 | `directml` (GPUs on Windows) | `onnxruntime` with the `DmlExecutionProvider` | ONNX Runtime with DirectML, NumPy and ONNX (`pip install onnxruntime-directml numpy onnx`): it reaches old GPUs that current PyTorch and OpenVINO no longer support (e.g. Haswell, Kepler). Each test runs on the GPU only (the fallback to the CPU is refused); without fp16 on the chip, fp16 runs in fp32 (`fp16_runs_as: fp32`) |
 | `vulkan` (GPUs of any vendor) | `vulkaninfo` (Vulkan SDK or driver) | the memory bandwidth only, with `wgpu` and NumPy (`pip install wgpu numpy`): matrix × vector in a compute shader, checked against NumPy; no TOPS, so no score, but with the tokens/s ceiling (ADR-0024) |
 | `rocm` (AMD) | `rocm-smi` | — |
@@ -30,7 +30,7 @@ A chip with no backend that measures keeps only its declared capability (`get ca
   AVX-512, AMX; efficient cores count half; on Linux the base clock comes from `cpufreq`, from the `@ N GHz` of the name or, in a
   virtual machine, from the fixed `cpu MHz`). Declared bandwidth: a discrete card (memory clock × bus) or the RAM (speed ×
   8 bytes per module) for the CPU, an integrated GPU and an NPU.
-- **Measured** (`run benchmark ai`): with each runtime of the chip that was made for it and can measure (today PyTorch with CUDA, OpenVINO, ONNX
+- **Measured** (`run benchmark ai`): with each runtime made for the chip that can measure (another only with `--backend`; today PyTorch with CUDA, OpenVINO, ONNX
   Runtime with DirectML and, for the bandwidth only, Vulkan through `wgpu`); the chip keeps the runtime that measured compute,
   **fully checked** and with the best score. A runtime that only measures the bandwidth (Vulkan) does not fail the chip for what
   it does not try: int8 and fp16 are `null`, `check` says it does not measure them, and `hint` says what would give the chip TOPS

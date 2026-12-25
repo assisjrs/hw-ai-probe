@@ -1,6 +1,7 @@
-"""A runtime measures only the chips it was made for (ADR-0035): OpenVINO lists an NVIDIA card through OpenCL, where its matmuls were
-325 to 500 times slower than CUDA's. The card stays in the inventory, and the other runtimes measure it. FAKE data."""
+"""On its own the library measures a chip only with the runtimes made for it (ADR-0035): OpenVINO lists an NVIDIA card through OpenCL, where its matmuls were
+325 to 500 times slower than CUDA's. The card stays in the inventory, the other runtimes measure it, and OpenVINO does only when --backend asks. FAKE data."""
 import json
+import types
 
 import pytest
 
@@ -53,33 +54,48 @@ def test_the_card_known_only_by_its_pci_model_is_recognized():
 
 
 def test_a_card_only_openvino_lists_says_which_runtimes_would_measure_it():
-    """without another runtime the row of the card stays, with a problem and a hint that does not send the person back to OpenVINO"""
+    """without another runtime the row of the card stays, with a problem and a hint: what to install, and how to measure it anyway"""
     r, calls = measured(machine('openvino'), {'openvino': GOOD}, devices=['gpu.0'])
     row = r['devices'][0]
     assert calls == [] and row['device'] == 'gpu.0' and row['backend'] is None and row['problem']
-    assert 'cuda' in row['hint'] and 'openvino' not in row['hint'].lower()
+    assert 'install cuda or directml' in row['hint'] and '--backend openvino' in row['hint'] and 'pip install openvino' not in row['hint']
 
 
 @pytest.mark.parametrize('names', [('cuda', 'openvino'), ('openvino', 'vulkan')])
-def test_the_hint_of_a_card_that_could_not_be_measured_does_not_name_openvino(names):
+def test_a_card_that_could_not_be_measured_is_not_told_to_install_openvino(names):
     r, _ = measured(machine(*names), {}, devices=['gpu.0'])
     hint = r['devices'][0]['hint']
-    assert 'cuda' in hint.lower() and 'openvino' not in hint.lower()
+    assert 'cuda' in hint.lower() and 'install openvino' not in hint.lower() and '--backend openvino' in hint
 
 
-def test_asking_for_openvino_leaves_the_card_out():
-    """--backend openvino without names measures the chips OpenVINO measures; the card was not asked for, so it has no row"""
+def test_asking_for_openvino_measures_the_card_and_warns():
+    """a machine with only OpenVINO can still measure the card: the numbers come, with a hint that they do not represent it"""
     r, calls = measured(machine('cuda', 'openvino'), {'openvino': GOOD}, backends=['openvino'])
-    assert [x['device'] for x in r['devices']] == ['cpu.0', 'gpu.1'] and calls == [('openvino', 'CPU'), ('openvino', 'GPU.0')]
+    assert calls == [('openvino', 'CPU'), ('openvino', 'GPU.1'), ('openvino', 'GPU.0')]
+    cpu, gpu, igpu = r['devices']
+    assert gpu['backend'] == 'openvino' and gpu['int8_tops'] == 2.0 and 'do not represent' in gpu['hint'] and '--backend cuda' in gpu['hint']
+    assert cpu['hint'] is None and igpu['hint'] is None and contract.validate(r, 'run benchmark ai') == []
+    alone, _ = measured(machine('openvino', vendor='Advanced Micro Devices, Inc.'), {'openvino': GOOD}, backends=['openvino'], devices=['gpu.0'])
+    hint = alone['devices'][0]['hint']
+    assert 'do not represent' in hint and 'install directml' in hint and 'cuda' not in hint
 
 
-def test_asking_for_openvino_on_the_card_by_name_is_an_error_before_measuring(monkeypatch, capsys):
-    """it would answer 0 with no row and no reason; the hint names only the runtimes that measure the card"""
+def test_a_card_that_keeps_another_runtime_has_no_warning():
+    """asked for both, the row keeps CUDA's numbers, which do represent the card"""
+    better = {**GOOD, 'int8_tops': 20.0, 'fp16_tops': 10.0}
+    r, _ = measured(machine('cuda', 'openvino'), {'cuda': better, 'openvino': GOOD}, backends=['cuda', 'openvino'], devices=['gpu.0'])
+    assert r['devices'][0]['backend'] == 'cuda' and r['devices'][0]['hint'] is None
+
+
+def test_the_command_takes_openvino_for_the_card_when_asked(monkeypatch, capsys):
+    """--backend openvino on the card is not an error; on a card with only OpenVINO, asking for CUDA says how it can be measured"""
     from hw_ai_probe import __main__ as main
-    monkeypatch.setattr(ai, 'measure', lambda *a, **k: pytest.fail('nothing may be measured'))
-    inv = machine('cuda', 'directml', 'openvino')
-    assert main.console(collect=lambda: inv).run(['run', 'benchmark', 'ai', 'gpu.0', '--backend', 'openvino', '-o', 'json']) == 2
-    assert json.loads(capsys.readouterr().out) == {'error': 'gpu.0 is not measured by openvino', 'hint': 'measure it with: --backend cuda,directml'}
+    monkeypatch.setattr(ai, 'measure', lambda *a, **k: {'asked': k['backends'], 'devices': []})
+    inv = machine('openvino')
+    run = lambda backend: main.console(collect=lambda: inv).run(['run', 'benchmark', 'ai', 'gpu.0', '--backend', backend, '-o', 'json'])
+    assert run('openvino') == 0 and json.loads(capsys.readouterr().out)['asked'] == ['openvino']
+    assert run('cuda') == 2
+    assert json.loads(capsys.readouterr().out) == {'error': 'gpu.0 is not measured by cuda', 'hint': 'measure it with: --backend openvino'}
 
 
 def test_an_old_card_is_not_sent_to_openvino():
@@ -97,8 +113,18 @@ def test_the_inventory_keeps_openvino_on_the_card_and_says_what_gives_it_a_score
 
 
 def test_the_other_benchmarks_follow_the_same_rule():
-    """concurrency and image already left the card out of OpenVINO; a runtime without a plugin here is not refused"""
-    found = [b for b, _, _ in chips.runtimes_of(card('cuda', 'openvino'), chips.job_plugins('load'))]
-    assert found == ['cuda']
-    d = card('openvino', backends=[{'name': 'openvino', 'device': 'GPU.1'}, {'name': 'other', 'index': 0}])
+    """concurrency and image: not OpenVINO on their own, OpenVINO with the warning when asked; an entry with no plugin here stays"""
+    plugins = {n: types.SimpleNamespace(can_measure=m.can_measure, job_command=lambda ctx, target, job, args, n=n: [n, str(target)])
+               for n, m in chips.job_plugins('load').items()}
+    both, only = card('cuda', 'openvino'), card('openvino')
+    go = lambda d, asked: chips.on_a_runtime(None, d, 'load', plugins, asked, [], lambda cmd, backend, target: {'ran': cmd})
+    assert go(both, None) == {'backend': 'cuda', 'ran': ['cuda', '0']}
+    asked = go(both, ['openvino'])
+    assert asked['ran'] == ['openvino', 'GPU.1'] and 'do not represent' in asked['hint']
+    chips.check_backends({'devices': [only]}, ['gpu.0'], plugins, ['openvino'])                 # not an error
+    alone = go(only, None)
+    assert 'ran' not in alone and alone['problem'] and '--backend openvino' in alone['hint']
+    amd = go(card('openvino', vendor='Advanced Micro Devices, Inc.'), None)                      # no runtime here was made for it
+    assert amd['problem'] and '--backend openvino' in amd['hint']
+    d = card(backends=[{'name': 'openvino', 'device': 'GPU.1'}, {'name': 'other', 'index': 0}])
     assert [b['name'] for b in backends.usable(d)] == ['other']
