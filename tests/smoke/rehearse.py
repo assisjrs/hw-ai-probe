@@ -47,7 +47,8 @@ def run_step(name, command, cwd, keep, env):
     """the exit code of a step; its output goes to <keep>/<name>.log. Interrupted or past its time, its whole tree is ended"""
     since = time.time()
     with open(keep / f'{name}.log', 'wb') as log:
-        p = subprocess.Popen([str(c) for c in command], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        p = subprocess.Popen([str(c) for c in command], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                             **({} if os.name == 'nt' else {'start_new_session': True}))
         try: return p.wait(STEP_TIMEOUT_S)
         except subprocess.TimeoutExpired: processes.end_tree(p.pid, since); return sentinel.TIMEOUT_EXIT_CODE
         except BaseException: processes.end_tree(p.pid, since); raise
