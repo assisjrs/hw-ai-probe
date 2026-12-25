@@ -48,8 +48,9 @@ def test_interrupted_it_ends_the_step_and_cleans(script, tmp_path, monkeypatch):
 def test_a_read_only_file_and_one_released_late_are_removed(script, tmp_path):
     """git makes its objects read-only; a process that was just ended still holds its files for a moment"""
     folder = tmp_path / 'work'; folder.mkdir(); (folder / 'object').write_text('x'); os.chmod(folder / 'object', stat.S_IREAD)
-    held = open(folder / 'held', 'w'); threading.Timer(1, held.close).start()
-    assert script.remove(folder, wait_s=20) is True and not folder.exists()
+    held = open(folder / 'held', 'w'); release = threading.Timer(1, held.close); release.start()
+    gone = script.remove(folder, wait_s=20); release.join()                    # its thread would be counted by the test that comes next
+    assert gone is True and not folder.exists()
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='elsewhere an open file can be removed')
