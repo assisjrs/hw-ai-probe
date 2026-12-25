@@ -6,7 +6,7 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-12-25
+## [0.6.0] - 2026-12-26
 
 This version measures more safely and on more machines. A Python program can run any benchmark in a process of its own, with a time limit,
 and a watched run can keep the peak of its memory. A 64-bit ARM Linux and an Android are now read right, a card is no longer measured
