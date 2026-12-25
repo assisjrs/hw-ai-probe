@@ -6,6 +6,14 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+### Changed
+- **`run benchmark ai` measures the memory bandwidth of an ARM64 CPU through OpenVINO:** it came out `null`, with no score and
+  `checked: false`, because OpenVINO has no fp16 matrix × vector there. It is now measured in fp32 (`runs_as: fp32`), and the chip
+  gets its score and its tokens/s.
+
+### Fixed
+- **A test that OpenVINO refuses says why:** `check` showed only a place in the source of OpenVINO (`Exception from src/…`).
+
 ## [0.5.0] - 2026-12-23
 
 This version answers more about each chip than its AI speed: how many jobs fit together, how much memory a card really gives, how

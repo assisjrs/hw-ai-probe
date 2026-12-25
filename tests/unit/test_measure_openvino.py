@@ -251,3 +251,64 @@ def test_only_a_run_far_longer_than_the_test_is_timed_alone(mod):
     timed alone; one just above it goes through the windows, which cost a few runs"""
     assert mod.SLOW_RUN_FACTOR == 5
     assert not mod._slow(2.1, 0.5) and not mod._slow(2.1, 2.0) and mod._slow(40.0, 2.0) and mod._slow(10.1, 2.0)
+
+
+def _runtime_error(reason):
+    """an error as OpenVINO writes it: first where in its source the exception went by, then what happened"""
+    return RuntimeError(f'Exception from src/inference/src/cpp/core.cpp:117:\nException from src/inference/src/dev/plugin.cpp:54:\n{reason}\n\n')
+
+
+def _bandwidth_runtime(monkeypatch, mod, refuse, factor=1):
+    """a runtime that computes the matrix x vector it is given, times 'factor'; refuse(matrix_first, hint) says which ones it does not
+    compile. Returns the core and the (matrix_first, hint) of each compile"""
+    np = pytest.importorskip('numpy'); compiled = []
+    core, _ = _fake_runtime(monkeypatch, mod, None)
+    monkeypatch.setattr(mod.op, 'parameter', lambda *a, **k: 'v')
+    monkeypatch.setattr(mod.op, 'matmul', lambda a, b, ta, tb: (a, b, ta, tb)); monkeypatch.setattr(mod.ov, 'Model', lambda out, *a: out[0])
+    def compile_model(model, dev, config):
+        a, b, ta, tb = model; first, hint = not isinstance(a, str), config['INFERENCE_PRECISION_HINT']
+        compiled.append((first, hint))
+        if refuse(first, hint): raise _runtime_error('could not create a primitive descriptor for the matmul primitive.')
+        turn = lambda m, t: m.T if t else m
+        m = _Measured(lambda v: factor * (turn(a, ta) @ v if first else v @ turn(b, tb)))
+        m.get_property = lambda key: types.SimpleNamespace(get_type_name=lambda: hint)
+        return m
+    core.compile_model = compile_model
+    return core, compiled
+
+
+def test_the_bandwidth_is_measured_where_the_runtime_has_no_fp16_matrix_x_vector(mod, monkeypatch):
+    """OpenVINO 2026.5 on an ARM64 CPU does not compile matrix x vector in fp16 with the matrix first: every size failed, the chip had
+    no bandwidth, no score, and came out not checked. The same product with the vector first, in fp32, is measured there, and its bytes
+    are the fp32 ones (4 per value)"""
+    np = pytest.importorskip('numpy')
+    core, compiled = _bandwidth_runtime(monkeypatch, mod, refuse=lambda first, hint: first and hint == 'f16')
+    monkeypatch.setattr(mod, '_slow', lambda first_s, seconds: False); monkeypatch.setattr(mod, '_time_windows', lambda run, seconds: 1000.0)
+    out = {'tests': [], 'checked': {}, 'check': []}
+    mod._bandwidth(core, 'CPU', np.random.default_rng(0), 0.01, [2], out)
+    t = out['tests'][0]
+    assert t['checked'] is True and out['checked']['bandwidth'] is True, out['check']
+    assert t['runs_as'] == 'fp32' and t['bandwidth_gb_s'] == out['memory_bandwidth_gb_s'] == 4.2     # 1024 x 1024 x 4 bytes x 1000 per s
+    assert compiled == [(True, 'f16'), (False, 'f32')]
+
+
+def test_the_other_matrix_x_vector_is_only_for_a_runtime_that_does_not_compile_the_first(mod, monkeypatch):
+    """the second form must not change what is measured on the chips that run the first one, nor give a second chance to a wrong result"""
+    np = pytest.importorskip('numpy')
+    for factor, checked in ((1, True), (2, False)):
+        core, compiled = _bandwidth_runtime(monkeypatch, mod, refuse=lambda first, hint: False, factor=factor)
+        out = {'tests': [], 'checked': {}, 'check': []}
+        mod._bandwidth(core, 'GPU.0', np.random.default_rng(0), 0.01, [1], out)
+        assert compiled == [(True, 'f16')] and out['checked']['bandwidth'] is checked, out['check']
+
+
+def test_a_runtime_error_says_what_happened_not_where(mod, monkeypatch):
+    """the note of a test that failed kept the first line of the error, which in OpenVINO is only a place in its source ('Exception from
+    src/inference/src/cpp/core.cpp:117:'): nobody could tell why the bandwidth was missing"""
+    np = pytest.importorskip('numpy')
+    core, _ = _bandwidth_runtime(monkeypatch, mod, refuse=lambda first, hint: True)
+    out = {'tests': [], 'checked': {}, 'check': []}
+    mod._bandwidth(core, 'CPU', np.random.default_rng(0), 0.01, [1], out)
+    assert out['checked']['bandwidth'] is False
+    assert 'failed (could not create a primitive descriptor for the matmul primitive.)' in out['check'][0]
+    assert mod._reason(RuntimeError('')) == 'RuntimeError' and mod._reason(ValueError('one line')) == 'one line'

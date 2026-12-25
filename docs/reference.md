@@ -42,7 +42,8 @@ A chip with no backend that measures keeps only its declared capability (`get ca
     accumulation (the default of the frameworks); the mode that accumulates in fp16, which the declared number of consumer cards
     assumes, appears only in `tests`.
   - **Bandwidth:** matrix × vector above twice the largest cache, only at the sizes whose measurement fits the free RAM and commit
-    (otherwise the chip carries `problem` and `hint`).
+    (otherwise the chip carries `problem` and `hint`). On an ARM64 CPU, where OpenVINO has no fp16 matrix × vector, it is measured
+    in fp32 (`runs_as: fp32`).
   - **Check:** each result is checked against a reference on the CPU (fp16 and bandwidth by relative error; int8 exactly on
     CUDA, by quantization error on OpenVINO and by the maximum and the sum of each row on DirectML); what does not pass is
     `null`.

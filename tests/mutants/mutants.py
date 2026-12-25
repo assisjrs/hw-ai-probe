@@ -22,6 +22,7 @@ NOT_RUN = ('ImportError', 'ModuleNotFoundError', 'NameError')      # any test fa
 Mutant = collections.namedtuple('Mutant', 'file right broken error tests')
 
 INVENTORY, UNIT = 'hw_ai_probe/inventory/common.py', 'tests/unit/'
+MEASURE_OPENVINO = 'hw_ai_probe/inventory/backends/_measure_openvino.py'
 MUTANTS = [
     # the inventory
     Mutant(INVENTORY, "(-dedicated(d), pci(d), i)", "(dedicated(d), pci(d), i)", 'gpu.0 is the card with the least memory', (UNIT + 'test_inv_common.py',)),
@@ -42,6 +43,10 @@ MUTANTS = [
     Mutant('hw_ai_probe/ai.py', "_weights_gb(billions) * 1024 + MEMORY_HEADROOM_MB <=", "_weights_gb(billions) * 1024 <=",
            'an LLM that leaves no room for its context is said to fit', (UNIT + 'test_ai.py',)),
     Mutant('hw_ai_probe/ai.py', "or t * MEASURE_RAM_PER_MB <= available_mb]", "or t <= available_mb]", 'the AI benchmark takes more RAM than is free', (UNIT + 'test_ai.py',)),
+    Mutant(MEASURE_OPENVINO, "if error > TOLERANCE['bandwidth']: notes", "if False: notes",
+           'a matrix x vector with a wrong answer counts as memory bandwidth', (UNIT + 'test_measure_openvino.py',)),
+    Mutant(MEASURE_OPENVINO, "(2 if test['runs_as'] in ('fp16', 'bf16') else 4)", "2",
+           'a bandwidth measured in fp32 is told as half of what it is', (UNIT + 'test_measure_openvino.py',)),
     Mutant('hw_ai_probe/chips.py', "bool(measured) and all(r['checked'] for r in measured)", "bool(measured)",
            'a benchmark with a chip that failed is checked', (UNIT + 'test_concurrency.py', UNIT + 'test_vram.py', UNIT + 'test_image.py')),
     Mutant('hw_ai_probe/concurrency.py', "if one and left is not None and n * one + ai.MEMORY_HEADROOM_MB > left:", "if False:",

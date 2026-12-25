@@ -51,6 +51,12 @@ def _error(y, ref):
     return float(np.linalg.norm(y - ref) / max(np.linalg.norm(ref), 1e-12))
 
 
+def _reason(e, size=100):
+    """what happened, in one line: OpenVINO starts its errors with the places in its source the exception went by"""
+    lines = [line.strip() for line in str(e).splitlines() if line.strip()]
+    return next((line for line in lines if not line.startswith('Exception from ')), lines[0] if lines else type(e).__name__)[:size]
+
+
 def _precision(cm):
     """the precision the model was compiled for (the hint), named like _execution (fp16, not OpenVINO's f16); None if unknown"""
     try: p = cm.get_property('INFERENCE_PRECISION_HINT').get_type_name().lower()
@@ -246,7 +252,7 @@ def _compute(core, dev, rng, seconds, out):
                 t = time.perf_counter()
                 try: cm = core.compile_model(_model(A, W, compute, axes, int8), dev, {'PERFORMANCE_HINT': 'THROUGHPUT', **extra})
                 except Exception as e:                                      # noqa: BLE001
-                    notes.append(f'{prec} {format_name}: could not compile ({str(e).splitlines()[0][:80]})'); continue
+                    notes.append(f'{prec} {format_name}: could not compile ({_reason(e)})'); continue
                 tc = time.perf_counter() - t
                 t = time.perf_counter(); r = cm.create_infer_request().infer({0: X}); first_s = time.perf_counter() - t
                 error = max(_error(r[0], ref_max), _error(r[1], ref_sum))
@@ -281,6 +287,20 @@ def _compute(core, dev, rng, seconds, out):
                         'maxima and sums); ' + '; '.join(notes))
 
 
+def _matrix_x_vector(core, dev, W):
+    """(the compiled matrix x vector, the shape its input takes). OpenVINO 2026.5 has no fp16 matrix x vector on ARM64 CPUs with the
+    matrix first: a runtime that does not compile it gets the same product with the vector first, in fp32 (there, its fp16 reads the
+    same GB/s, but its error grows with the size: 1.9% at 512 MB, against a tolerance of 2%)"""
+    k = len(W)
+    def compiled(shape, precision, product):
+        v = op.parameter(shape, ov.Type.f32, name='v')
+        return core.compile_model(ov.Model([product(v)], [v], 'gemv'), dev,
+                                  {'PERFORMANCE_HINT': 'LATENCY', 'INFERENCE_PRECISION_HINT': precision}), shape
+    try: return compiled([k, 1], 'f16', lambda v: op.matmul(op.constant(W), v, False, False))
+    except Exception: pass                                                  # noqa: BLE001
+    return compiled([1, k], 'f32', lambda v: op.matmul(v, op.constant(W), False, True))
+
+
 def _bandwidth(core, dev, rng, seconds, sizes, out):
     """the bandwidth at each size (MB, the library picks above the cache), matrix × vector checked against NumPy; the best that checked counts"""
     best, notes = None, []
@@ -294,14 +314,12 @@ def _bandwidth(core, dev, rng, seconds, sizes, out):
         r = cm = None
         try:
             Wb = rng.standard_normal((k, k), dtype=np.float32); Wb *= 0.01   # scaled in place: one copy of the matrix in RAM
-            v = op.parameter([k, 1], ov.Type.f32, name='v')
-            cm = core.compile_model(ov.Model([op.matmul(op.constant(Wb), v, False, False)], [v], 'gemv'), dev,
-                                    {'PERFORMANCE_HINT': 'LATENCY', 'INFERENCE_PRECISION_HINT': 'f16'})
+            cm, shape = _matrix_x_vector(core, dev, Wb)
             test['runs_as'] = _execution(cm) or _precision(cm)
             n_bytes = k * k * (2 if test['runs_as'] in ('fp16', 'bf16') else 4)
-            vv = rng.standard_normal((k, 1), dtype=np.float32); r = cm.create_infer_request()
+            vv = rng.standard_normal(shape, dtype=np.float32); r = cm.create_infer_request()
             t = time.perf_counter(); y = r.infer({0: vv})[0]; first_s = time.perf_counter() - t
-            error = _error(y, Wb @ vv); test['error_pct'] = round(error * 100, 3) if np.isfinite(error) else None
+            error = _error(y, Wb @ vv.ravel()); test['error_pct'] = round(error * 100, 3) if np.isfinite(error) else None
             if error > TOLERANCE['bandwidth']: notes.append(f'{label}: relative error {error:.4f}'); continue
             if _slow(first_s, seconds): rate = 1 / first_s; notes.append(_slow_note(label, first_s, seconds))
             else: rate = _time_windows(lambda: (r.infer({0: vv}), 1)[1], seconds)   # only what checked is timed
@@ -309,7 +327,7 @@ def _bandwidth(core, dev, rng, seconds, sizes, out):
             test.update(bandwidth_gb_s=gb_s, checked=True); notes.append(f'{label}: {gb_s} GB/s, relative error {error:.4f}')
             if best is None or gb_s > best[0]: best = (gb_s, label)
         except Exception as e:                                              # noqa: BLE001
-            notes.append(f'{label}: failed ({str(e).splitlines()[0][:100]})')
+            notes.append(f'{label}: failed ({_reason(e)})')
         finally:                                                            # also frees the size that failed midway
             t = time.perf_counter(); r = cm = None; gc.collect()
             out['release_s'] = round(time.perf_counter() - t, 3)
@@ -362,7 +380,7 @@ def _int4(core, dev, rng, seconds, out, mb):
         t.update(bandwidth_gb_s=round(n * k / 2 * rate / 1e9, 1), throughput_tops=round(2 * n * k * rate / 1e12, 3), checked=True)
         out['check'].append(f'{label}: {t["bandwidth_gb_s"]} GB/s of int4 weights, relative error {error:.4f}')
     except Exception as e:                                                  # noqa: BLE001 — runtime or chip without int4
-        out['check'].append(f'{label}: not available ({str(e).splitlines()[0][:100]})')
+        out['check'].append(f'{label}: not available ({_reason(e)})')
     finally: cm = r = None; gc.collect()                                    # also frees on failure midway
 
 
@@ -380,4 +398,4 @@ if __name__ == '__main__':
     sizes = [int(x) for x in sys.argv[3].split(',')] if len(sys.argv) > 3 else [128]
     budget = float(sys.argv[4]) if len(sys.argv) > 4 else None             # the time limit the plugin gives (ADR-0020)
     try: print(json.dumps(main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 2.0, sizes, budget)))
-    except Exception as e: print(json.dumps({'problem': f'the OpenVINO measurement failed: {str(e).splitlines()[0][:200]}'}))  # noqa: BLE001
+    except Exception as e: print(json.dumps({'problem': f'the OpenVINO measurement failed: {_reason(e, 200)}'}))  # noqa: BLE001
