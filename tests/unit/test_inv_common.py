@@ -168,10 +168,46 @@ def test_a_runtime_imported_here_has_its_telemetry_off_before_the_import(monkeyp
 
 
 def test_the_telemetry_variables_come_from_the_plugins():
-    """the core names no runtime: each plugin declares its own opt-out"""
-    from hw_ai_probe.inventory.backends import openvino
+    """the core names no runtime: each plugin declares its own opt-out. ONNX Runtime sends usage data on Linux too, and it
+    starts when imported, before its disable_telemetry_events() can be called: only the variable covers the inventory probe"""
+    from hw_ai_probe.inventory.backends import directml, openvino
     assert openvino.QUIET_ENV == {'OPENVINO_TELEMETRY_OPTOUT': '1'}
-    assert common.quiet_env() == {'OPENVINO_TELEMETRY_OPTOUT': '1'}
+    assert directml.QUIET_ENV == {'ORT_DISABLE_TELEMETRY': '1'}
+    assert common.quiet_env() == {'OPENVINO_TELEMETRY_OPTOUT': '1', 'ORT_DISABLE_TELEMETRY': '1'}
+
+
+# ---------------- importing the runtimes in this process ----------------
+def _most_imports_at_once(monkeypatch, *calls):
+    """runs the calls in threads, each importing something slow, and gives how many imports were running at the same time"""
+    import importlib, threading, time
+    running, most, real_import, guard = [], [], importlib.import_module, threading.Lock()
+
+    def import_module(name, *a):                      # the library's own plugins still load for real
+        if name.startswith('hw_ai_probe'): return real_import(name, *a)
+        with guard: running.append(name); most.append(len(running))
+        time.sleep(0.05)
+        with guard: running.remove(name)
+        raise ImportError(name)
+    monkeypatch.setattr(importlib, 'import_module', import_module)
+    for name in common.quiet_env(): monkeypatch.setenv(name, '1')      # the import sets them: undone after the test
+    threads = [threading.Thread(target=c) for c in calls]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    assert len(most) >= len(calls)                    # every call did import something
+    return max(most)
+
+
+def test_two_runtimes_are_never_imported_at_the_same_time(monkeypatch):
+    """the plugins run in threads, and OpenVINO and ONNX Runtime both import NumPy, by different modules of it: at the same time, one
+    sees NumPy half loaded and both fail ("cannot load module more than once per process")"""
+    assert _most_imports_at_once(monkeypatch, lambda: common._default_import('fake_a'), lambda: common._default_import('fake_b')) == 1
+
+
+def test_numpy_is_not_read_for_the_instructions_while_a_runtime_is_imported(monkeypatch):
+    """the Windows collector reads the CPU instructions from NumPy while the plugins import the runtimes that load NumPy too"""
+    from hw_ai_probe.inventory import instructions
+    assert _most_imports_at_once(monkeypatch, lambda: common._default_import('fake_a'), instructions.from_numpy) == 1
+
 
 def test_a_gpu_with_only_a_bandwidth_runtime_is_told_what_gives_it_tops_and_a_score():
     """the Arc with only Vulkan had no hint in get devices: Vulkan lists it and measures its bandwidth only (ADR-0024), so nothing

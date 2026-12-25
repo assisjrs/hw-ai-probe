@@ -10,6 +10,9 @@ MEASURE_HINT = ('install ONNX Runtime with DirectML, NumPy and ONNX in a Python 
                 'then: hw-ai-probe set backend-python directml <that python>')
 MEASURE_TIME_S = 900                      # a 2013 integrated GPU runs a 4096 matmul in ~6 s; the script times each test for seconds
 PROVIDER = 'DmlExecutionProvider'
+# ONNX Runtime (its official builds, except the Windows ones that write to the system event log) sends usage data to Microsoft and keeps a device id
+# in the user's cache folder, both from the import on: disable_telemetry_events() comes too late for that; this is its opt-out (ADR-0023)
+QUIET_ENV = {'ORT_DISABLE_TELEMETRY': '1'}
 QUERY = 'import json, onnxruntime; print(json.dumps(onnxruntime.get_available_providers()))'
 
 

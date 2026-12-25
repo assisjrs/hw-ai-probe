@@ -13,6 +13,13 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
     the numbers of its cores (`ARM 0x41:0xd49`). `get usage` shows the same name.
   - **On Android (Termux) the processor came out as `unknown CPU`** with Python 3.13 or newer: Android is now read as Linux, which also
     gives the memory, the instructions and the disks that the system lets a program see.
+- AI runtimes:
+  - **OpenVINO or ONNX Runtime sometimes failed to load on Linux:** with both in the same Python as the library, they were loaded at
+    the same time, and now and then NumPy broke ("cannot load module more than once per process") and the backends went missing from
+    the inventory. They are now loaded one at a time.
+  - **ONNX Runtime tried to send usage data to Microsoft when the library probed it** (seen with 1.32 on Linux), and kept a device id
+    in the user's cache folder. The library now turns this off with `ORT_DISABLE_TELEMETRY=1`, as it already did for OpenVINO. A value
+    the environment already sets is kept.
 - Python API:
   - **`ai.declared(inventory)` left out the TOPS that OpenVINO declares** (integrated GPU and NPU) when it was called without `ctx`,
     with no error, and **`ai.measure(inventory)` stopped with an `AttributeError`**. `ctx` is now really optional in both: without it,
