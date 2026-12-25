@@ -116,6 +116,8 @@ MUTANTS = [
     Mutant('hw_ai_probe/custom.py', "math.floor(round(similarity * 100, 6)) / 100", "round(similarity, 2)", 'an answer that is almost right is shown as 100%', (UNIT + 'test_custom.py',)),
     Mutant('hw_ai_probe/compare.py', "    if empty: raise Error(", "    if False: raise Error(", 'an empty expected answer approves any program', (UNIT + 'test_compare.py',)),
     # processes and runs
+    Mutant('hw_ai_probe/processes.py', "k = ctypes.WinDLL('kernel32')      # its own", "k = ctypes.windll.kernel32      # its own",
+           'two readings of the process table at the same time break each other, and a program past its limit goes on', (UNIT + 'test_processes.py',)),
     Mutant('hw_ai_probe/processes.py', "return start is not None and start < since - BIRTH_TOLERANCE_S", "return False",
            'the end of a program reaches the process of someone else, whose dead parent had the same pid', (UNIT + 'test_small_fixes.py',)),
     Mutant('hw_ai_probe/sentinel.py', "if now is not None and abs(now - start) > START_DIFFERENCE_S: return False", "pass",

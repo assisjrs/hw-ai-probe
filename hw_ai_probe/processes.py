@@ -44,13 +44,17 @@ def parents_of(system=None, ps=None):
                     with open(f'/proc/{d}/stat') as f: out[int(d)] = int(f.read().rsplit(')', 1)[1].split()[1])
                 except (OSError, IndexError, ValueError): pass
         return out
+    return _parents_windows()
+
+
+def _parents_windows():
     from ctypes import wintypes
     class PE(ctypes.Structure):
         _fields_ = [('dwSize', wintypes.DWORD), ('cntUsage', wintypes.DWORD), ('th32ProcessID', wintypes.DWORD),
                     ('th32DefaultHeapID', ctypes.c_size_t), ('th32ModuleID', wintypes.DWORD), ('cntThreads', wintypes.DWORD),
                     ('th32ParentProcessID', wintypes.DWORD), ('pcPriClassBase', ctypes.c_long), ('dwFlags', wintypes.DWORD),
                     ('szExeFile', ctypes.c_wchar * 260)]
-    k = ctypes.windll.kernel32
+    k = ctypes.WinDLL('kernel32')      # its own: the argtypes set in ctypes.windll are shared, and two threads would swap each other's PE
     k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE; k.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
     for f in (k.Process32FirstW, k.Process32NextW): f.argtypes = [wintypes.HANDLE, ctypes.POINTER(PE)]; f.restype = wintypes.BOOL
     k.CloseHandle.argtypes = [wintypes.HANDLE]

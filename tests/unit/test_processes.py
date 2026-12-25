@@ -76,3 +76,29 @@ def test_the_command_refuses_what_it_cannot_answer(monkeypatch):
         code, d = run(*args); assert code == 2 and d['error'] and d['hint'], args
     monkeypatch.setattr(processes, 'read', lambda: [])                       # macOS, or a /proc that is not there: not "nobody uses memory"
     code, d = run(); assert code == 2 and d['hint']
+
+
+class FakeKernel32:
+    """the process table of Windows with one process, 7, child of 4. As ctypes does, a function refuses a structure that is not of the
+    type declared last for it"""
+    def __init__(self, meanwhile):
+        def function(answer):
+            def call(*args): return answer(call, *args)
+            call.argtypes = None; return call
+        def snapshot(this, flags, pid): meanwhile(); return 1
+        def first(this, handle, entry):
+            if this.argtypes[1]._type_ is not type(entry._obj): raise ctypes.ArgumentError('expected LP_PE instance instead of pointer to PE')
+            entry._obj.th32ProcessID, entry._obj.th32ParentProcessID = 7, 4; return 1
+        self.CreateToolhelp32Snapshot, self.Process32FirstW = function(snapshot), function(first)
+        self.Process32NextW, self.CloseHandle = function(lambda this, handle, entry: 0), function(lambda this, handle: 1)
+
+
+def test_two_threads_read_the_windows_process_table_at_the_same_time(monkeypatch):
+    """the reader of the memory of a program and whoever ends it at its time limit: the types that one declared replaced those of the
+    other, the reading failed and the children of the program stayed alive. The second reading happens in the middle of the first"""
+    pending = [lambda: seen.append(processes._parents_windows())]; seen = []
+    def meanwhile(): pending and pending.pop()()
+    shared = type('windll', (), {'kernel32': FakeKernel32(meanwhile)})
+    monkeypatch.setattr(ctypes, 'windll', shared, raising=False)
+    monkeypatch.setattr(ctypes, 'WinDLL', lambda name, **kw: FakeKernel32(meanwhile), raising=False)
+    assert processes._parents_windows() == {7: 4} and seen == [{7: 4}]
