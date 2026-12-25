@@ -43,5 +43,5 @@ não é óbvia pela leitura.
 | [0034](0034-pico-de-memoria-das-execucoes.md) | Cada execução vigiada pode guardar o seu pico de memória | Aceito |
 | [0035](0035-runtime-so-mede-chip-para-o-qual-foi-feito.md) | Um runtime só mede o chip para o qual foi feito, salvo quando pedido | Aceito |
 | [0036](0036-int4-em-fp32-quando-o-fp16-desempacota.md) | O teste int4 tenta o cálculo em fp32 quando em fp16 o runtime desempacota os pesos | Aceito |
-| [0038](0038-commit-livre-antes-de-encher-a-placa.md) | O commit livre é conferido antes de encher a placa | Aceito |
 | [0037](0037-benchmark-em-processo-separado.md) | Um benchmark pode rodar em um processo separado, com tempo-limite | Aceito |
+| [0038](0038-commit-livre-antes-de-encher-a-placa.md) | O commit livre é conferido antes de encher a placa | Aceito |

@@ -28,7 +28,7 @@ SCREEN_STATES = ('on', 'off', 'changed', 'none', None)
 PACKAGE = 'hw_ai_probe/'                                       # the files of the library inside the package
 CHIP_BENCHMARKS = ('concurrency', 'image', 'video', 'vram')
 CHIP_TYPES = ('cpu', 'gpu', 'npu')
-MACHINE_LACKS = ('not enough free memory', 'lacks the module')      # the problems of a chip whose runtime is there and still cannot start
+MACHINE_LACKS = ('not enough free memory', 'not enough free commit', 'lacks the module')      # the problems of a chip whose runtime is there and still cannot start
 NO_ENCODER = 'this ffmpeg was built without it'
 
 
