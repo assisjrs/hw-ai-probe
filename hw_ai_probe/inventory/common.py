@@ -294,7 +294,7 @@ def integrate(devs, findings):
 def give_hints(devs, plugins):
     """an accelerator (gpu, npu) with no backend gets the hint of what to install, from the first plugin that knows (the vendor lives in the plugin).
     When that runtime already answered for another device, it is installed: the hint says it does not list this one instead. One listed
-    only by runtimes that measure no compute (Vulkan, ADR-0024), or that were made for other chips (ADR-0034), gets what would give it
+    only by runtimes that measure no compute (Vulkan, ADR-0024), or that were made for other chips (ADR-0035), gets what would give it
     TOPS and a score; its backends stay"""
     answered = {b['name'] for x in devs for b in x['backends']}
     for d in devs:

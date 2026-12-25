@@ -7,7 +7,7 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 ## [Unreleased]
 
 ### Changed
-- **`run benchmark ai` no longer measures an NVIDIA card with OpenVINO (ADR-0034):** OpenVINO is made for Intel GPUs and reaches the
+- **`run benchmark ai` no longer measures an NVIDIA card with OpenVINO (ADR-0035):** OpenVINO is made for Intel GPUs and reaches the
   card only through OpenCL, where the matrix multiplications of an MX450 were 325 to 500 times slower than with CUDA. The card is
   still measured by CUDA, DirectML and Vulkan, and still lists `openvino` in `backends`. The same goes for any GPU that is not from
   Intel. `run benchmark ai gpu.0 --backend openvino` on such a card is now an error that names the runtimes that measure it, and no

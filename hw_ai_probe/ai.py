@@ -377,7 +377,7 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
     cpu_ids = [x['id'] for x in inv.get('devices') or [] if x['type'] == 'cpu']
     for d in inv.get('devices') or []:
         if d['type'] not in AI_TYPES or (devices and d['id'] not in devices): continue
-        d = {**d, 'backends': _backends.usable(d)}                       # not by a runtime made for other chips (ADR-0034)
+        d = {**d, 'backends': _backends.usable(d)}                       # not by a runtime made for other chips (ADR-0035)
         if backends and not any(b['name'] in backends for b in d.get('backends') or []): continue     # excluded, not missing
         base = decl.get(d['id']) or {'device': d['id'], 'name': d.get('name'), 'declared_int8_tops': None, 'declared_fp16_tops': None,
                                      'declared_memory_bandwidth_gb_s': None, 'declared_source': None, 'memory_mb': _ai_memory(d, ram)}

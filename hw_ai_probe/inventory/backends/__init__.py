@@ -52,7 +52,7 @@ def measuring(d, plugins=None):
 
 def usable(d, plugins=None):
     """the 'backends' entries of the chip without the runtimes that list it but were not made for it, which never measure it
-    (ADR-0034); an entry with no plugin here stays"""
+    (ADR-0035); an entry with no plugin here stays"""
     known = dict(plugins if plugins is not None else discover())
     return [b for b in d.get('backends') or [] if b['name'] not in known or accepts(known[b['name']], d)]
 

@@ -1,4 +1,4 @@
-"""A runtime measures only the chips it was made for (ADR-0034): OpenVINO lists an NVIDIA card through OpenCL, where its matmuls were
+"""A runtime measures only the chips it was made for (ADR-0035): OpenVINO lists an NVIDIA card through OpenCL, where its matmuls were
 325 to 500 times slower than CUDA's. The card stays in the inventory, and the other runtimes measure it. FAKE data."""
 import json
 

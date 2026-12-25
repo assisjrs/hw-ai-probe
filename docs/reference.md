@@ -14,7 +14,7 @@ A backend appears in the `backends` of a device when what it needs is installed 
 | Backend | Appears with | Measures AI (`run benchmark ai`) with |
 |---|---|---|
 | `cuda` (NVIDIA) | the NVIDIA driver (it brings `nvidia-smi`; old Windows drivers put it outside PATH, in `Program Files\NVIDIA Corporation\NVSMI`, which is searched too); PyTorch is **not** needed for it to appear | PyTorch with CUDA (an old card needs a build that still supports it: Maxwell, `sm_50`, runs on `cu126`); below compute capability 5.3 the chip has no fp16, and fp16 runs in fp32 (`fp16_runs_as: fp32`) |
-| `openvino` (CPUs, Intel GPUs and NPUs) | the `openvino` module | OpenVINO itself. It may also list an NVIDIA card, through OpenCL: it stays in `backends`, but the library does not measure the card with it (ADR-0034) |
+| `openvino` (CPUs, Intel GPUs and NPUs) | the `openvino` module | OpenVINO itself. It may also list an NVIDIA card, through OpenCL: it stays in `backends`, but the library does not measure the card with it (ADR-0035) |
 | `directml` (GPUs on Windows) | `onnxruntime` with the `DmlExecutionProvider` | ONNX Runtime with DirectML, NumPy and ONNX (`pip install onnxruntime-directml numpy onnx`): it reaches old GPUs that current PyTorch and OpenVINO no longer support (e.g. Haswell, Kepler). Each test runs on the GPU only (the fallback to the CPU is refused); without fp16 on the chip, fp16 runs in fp32 (`fp16_runs_as: fp32`) |
 | `vulkan` (GPUs of any vendor) | `vulkaninfo` (Vulkan SDK or driver) | the memory bandwidth only, with `wgpu` and NumPy (`pip install wgpu numpy`): matrix × vector in a compute shader, checked against NumPy; no TOPS, so no score, but with the tokens/s ceiling (ADR-0024) |
 | `rocm` (AMD) | `rocm-smi` | — |

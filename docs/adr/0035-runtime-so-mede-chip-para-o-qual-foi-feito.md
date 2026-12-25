@@ -1,4 +1,4 @@
-# ADR-0034: Um runtime só mede o chip para o qual foi feito
+# ADR-0035: Um runtime só mede o chip para o qual foi feito
 
 Data: 2026-12-25
 
