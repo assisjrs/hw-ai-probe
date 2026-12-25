@@ -6,6 +6,13 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+### Added
+- **The memory peak of each watched run (contract version 4):** with `memory=run_memory.watcher(inventory)`, `sentinel.Run` and
+  `sentinel.watch_process` record the most RAM the program and its children used (`process_memory_mb`) and how much more memory of the
+  chip in `device` was in use than before the run (`device_memory_mb`). Both are in the events (`logs run`) and in `get runs` and
+  `get health`, also for a run that failed. Without `memory`, nothing changes. Another program that takes memory of the same chip
+  meanwhile counts in `device_memory_mb`; on macOS there is no `process_memory_mb` (ADR-0034).
+
 ### Fixed
 - Inventory:
   - **On 64-bit ARM Linux the processor was listed twice** when OpenVINO is installed: `cpu.0` without a name and `cpu.1` with the name

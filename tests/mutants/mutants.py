@@ -75,7 +75,12 @@ MUTANTS = [
            'the program that holds the memory of the system is far down the list', (UNIT + 'test_processes.py',)),
     Mutant('hw_ai_probe/processes.py', "return sanitize(sorted(", "return (sorted(", 'the name of a program shows the user', (UNIT + 'test_processes.py',)),
     # the program of the caller
-    Mutant('hw_ai_probe/custom.py', "max(max(now, peak) for now, peak in readings)", "max(now for now, peak in readings)", 'a peak of memory between two readings is lost', (UNIT + 'test_custom.py',)),
+    Mutant('hw_ai_probe/run_memory.py', "max(max(now, peak if peak > had else 0) for now, peak in readings)", "max(now for now, peak in readings)", 'a peak of memory between two readings is lost', (UNIT + 'test_custom.py',)),
+    Mutant('hw_ai_probe/run_memory.py', "peak if peak > had else 0", "peak", 'a small run shows the memory of an earlier job of the same program', (UNIT + 'test_run_memory.py',)),
+    Mutant('hw_ai_probe/run_memory.py', "round(max(during) - before)", "round(max(during))", 'the memory that others already held in the chip counts as of the run', (UNIT + 'test_run_memory.py',)),
+    Mutant('hw_ai_probe/run_memory.py', "self._target, self._ram = (pid, since, had), None", "self._target = (pid, since, had)",
+           'the memory of who watches counts as of the command', (UNIT + 'test_run_memory.py',)),
+    Mutant('hw_ai_probe/sentinel.py', "    finally: ex.stop_memory()", "    finally: pass", 'each command that does not start leaves a reader running for good', (UNIT + 'test_run_memory.py',)),
     Mutant('hw_ai_probe/custom.py', "if end['status'] != 'ok': checked, check = False,", "if False: checked, check = False,", 'a program that failed is checked', (UNIT + 'test_custom.py',)),
     Mutant('hw_ai_probe/custom.py', "elif answer and _signature(answer) in (None, old):", "elif False:", 'the answer of an earlier run is taken for the new one', (UNIT + 'test_custom.py',)),
     Mutant('hw_ai_probe/custom.py', "math.floor(round(similarity * 100, 6)) / 100", "round(similarity, 2)", 'an answer that is almost right is shown as 100%', (UNIT + 'test_custom.py',)),
