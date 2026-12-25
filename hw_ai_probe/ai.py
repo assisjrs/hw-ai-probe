@@ -9,7 +9,7 @@ Hardware only: synthetic operations, no model and no task.
 No state: nothing is written here."""
 import contextlib, math, numbers, threading, time
 
-from hw_ai_probe.inventory import backends as _backends
+from hw_ai_probe.inventory import backends as _backends, common
 from hw_ai_probe import power, screen
 
 # the score reference (the chip worth 1000 points); changing these numbers changes every score: it is a new contract version
@@ -162,7 +162,9 @@ def _from_plugin(d, entries):
 
 
 def plugin_capabilities(ctx=None):
-    out = []
+    """what each plugin declares about its devices; ctx: how the plugins reach the system (None = a new common.Ctx(), this machine).
+    A plugin without a context answers nothing instead of failing, so it always gets one"""
+    ctx, out = ctx or common.Ctx(), []
     for _, mod in _backends.discover():
         if not hasattr(mod, 'capability'): continue
         try: out.extend(mod.capability(ctx) or [])
@@ -174,7 +176,8 @@ RAM_BANDWIDTH_SOURCE = 'memory bandwidth: the system RAM (speed × 8 bytes per l
 
 
 def declared(inv, plugins=None, ctx=None):
-    """one row per CPU, GPU and NPU: the declared TOPS and bandwidth, the source of every declared number and the memory for AI"""
+    """one row per CPU, GPU and NPU: the declared TOPS and bandwidth, the source of every declared number and the memory for AI.
+    ctx: passed to the plugins (None = this machine, see plugin_capabilities)"""
     entries = (plugins or (lambda: plugin_capabilities(ctx)))()
     ram = (inv.get('memory') or {}).get('memory_mb'); ram_bw = ram_bandwidth(inv.get('memory'))
     out = []
@@ -366,7 +369,9 @@ def measure(inv, ctx=None, devices=None, meters=None, declared_from=None, second
     declared values and the score. backends: only these runtimes measure, and a chip without any of them is left out (None = all);
     measure_hints: {backend: what to install, a text or a function of the device} for a chip none of whose runtimes could measure
     (None = plugin_measure_hints()); temperatures_fn: the sensors read while each chip is measured
-    ([{'device', 'temperature_c'}]; None = usage.temperatures with this inventory)"""
+    ([{'device', 'temperature_c'}]; None = usage.temperatures with this inventory); ctx: how the runtimes reach the system
+    (None = a new common.Ctx(), this machine)"""
+    ctx = ctx or common.Ctx()
     lit, t0 = screen.state(), time.perf_counter()
     meters = meters if meters is not None else plugin_meters()
     hints = measure_hints if measure_hints is not None else plugin_measure_hints()
