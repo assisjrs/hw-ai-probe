@@ -10,6 +10,12 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 - **`run benchmark ai` measures the memory bandwidth of an ARM64 CPU through OpenVINO:** it came out `null`, with no score and
   `checked: false`, because OpenVINO has no fp16 matrix × vector there. It is now measured in fp32 (`runs_as: fp32`), and the chip
   gets its score and its tokens/s.
+### Added
+- **The memory peak of each watched run (contract version 4):** with `memory=run_memory.watcher(inventory)`, `sentinel.Run` and
+  `sentinel.watch_process` record the most RAM the program and its children used (`process_memory_mb`) and how much more memory of the
+  chip in `device` was in use than before the run (`device_memory_mb`). Both are in the events (`logs run`) and in `get runs` and
+  `get health`, also for a run that failed. Without `memory`, nothing changes. Another program that takes memory of the same chip
+  meanwhile counts in `device_memory_mb`; on macOS there is no `process_memory_mb` (ADR-0034).
 
 ### Fixed
 - AI benchmark:

@@ -195,6 +195,18 @@ def runs(lib):
     lib.obeys(lib.data('logs', 'run', 'bad', '--log', log), 'logs run')
 
 
+@promise('0.6.0', 'the memory peak of a watched run')
+def run_memory_peak(lib):
+    log = lib.new('memory.jsonl')
+    code = lib.api('from hw_ai_probe import run_memory, sentinel\n'
+                   'child = "import time; y = b\'x\' * (150 << 20); time.sleep(1)"\n'
+                   'print(json.dumps(sentinel.watch_process(sys.argv[1], "big", [sys.executable, "-c", child], timeout_s=60, '
+                   'memory=run_memory.watcher({"devices": []}))))', log)
+    rows = lib.data('get', 'runs', '--log', log); lib.obeys(rows, 'get runs')
+    peak = rows[0].get('process_memory_mb')
+    expect(code == 0 and (sys.platform == 'darwin' or (peak or 0) >= 150), rows)
+
+
 def write_log(lib, log):
     """a log with the run 'good' and the run 'bad', which ran out of memory"""
     code = lib.api('from hw_ai_probe import sentinel\nwith sentinel.Run(sys.argv[1], "good", expected_s=30) as run: run.heartbeat("half")\n'

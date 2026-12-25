@@ -127,3 +127,29 @@ def test_logs_run_follow_outputs_ascii_json(tmp_path, capsys):
     assert exit_code == 0 and out.isascii()
     events = [json.loads(line) for line in out.splitlines()]
     assert events[1]['message'] == 'ação concluída'
+
+
+def test_the_id_given_by_the_caller_links_every_event_and_finds_the_run(tmp_path, capsys):
+    """a program links its own records to the log by the id it chose: an event without it (the error one, above all) or a query that
+    does not find it would lose the run"""
+    import sys, uuid
+    path = str(tmp_path / 'runs.jsonl'); inside, command, other = (str(uuid.uuid4()) for _ in range(3))
+    with pytest.raises(ValueError):
+        with s.Run(path, inside) as r: r.heartbeat('1/2'); raise ValueError('bad')
+    s.watch_process(path, command, [sys.executable, '-c', 'import sys; print("working"); sys.exit(3)'])
+    with s.Run(path, other): pass
+    assert [e['event'] for e in s.events(path, inside)] == ['start', 'heartbeat', 'error']
+    assert [e['event'] for e in s.events(path, command)] == ['start', 'process', 'heartbeat', 'error']
+    assert len(s.events(path)) == 9 and all(e['run'] in (inside, command, other) for e in s.events(path))
+    for run in (inside, command):
+        state = s.state(s.events(path, run))
+        assert (state['run'], state['status']) == (run, 'error') and _json(capsys, 'get', 'runs', run, '--log', path) == [state]
+
+
+def test_two_uses_of_the_same_id_in_a_log_are_one_run(tmp_path):
+    """the documented reason for an id of its own per run: the second use continues the first, and its end is the end of both"""
+    path = str(tmp_path / 'runs.jsonl')
+    with pytest.raises(ValueError):
+        with s.Run(path, 'same', task='first'): raise ValueError('bad')
+    with s.Run(path, 'same', task='second'): pass
+    assert [(r['run'], r['task'], r['status']) for r in s.health(path)] == [('same', 'first', 'ok')]
