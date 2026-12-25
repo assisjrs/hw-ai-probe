@@ -30,7 +30,16 @@ def main(argv):
     return code
 
 
-def _child(argv): return [sys.executable, '-c', START, ROOT, *argv]
+def _python():
+    """(the Python of the child, the variables it needs). On Windows the python.exe of a virtual environment only starts the real one, in another
+    process: its PID is not the one in the names of the temporary files. So the real one is opened here and told which environment it is of, as
+    multiprocessing does"""
+    real = getattr(sys, '_base_executable', None)
+    if os.name != 'nt' or not real or os.path.normcase(real) == os.path.normcase(sys.executable): return sys.executable, {}
+    return real, {'__PYVENV_LAUNCHER__': sys.executable}
+
+
+def _child(argv): return [_python()[0], '-c', START, ROOT, *argv]
 
 
 def _answer(text):
@@ -94,7 +103,7 @@ def run(benchmark, devices=(), options=None, command=None, timeout_s=DEFAULT_TIM
         result, log, run = os.path.join(scratch, 'result.json'), log or os.path.join(scratch, 'runs.jsonl'), run or f'benchmark-{uuid.uuid4()}'
         code = left = None
         try:
-            code = sentinel.watch_process(log, run, _child(argv), timeout_s=timeout_s, cwd=cwd, env={**os.environ, **(env or {})}, echo=line, output_file=result,
+            code = sentinel.watch_process(log, run, _child(argv), timeout_s=timeout_s, cwd=cwd, env={**os.environ, **(env or {}), **_python()[1]}, echo=line, output_file=result,
                                           end_tree=lambda pid, since: started.update(processes.end_tree(pid, since)),
                                           **{'task': f'benchmark {benchmark}', **watch})
             with open(result, encoding='utf-8', errors='replace') as f: answer = _answer(f.read())

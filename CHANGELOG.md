@@ -62,6 +62,9 @@ which adds two fields to the runs and changes none of the existing ones.
     the environment already sets is kept.
 - AI benchmark:
   - **A test that OpenVINO refuses says why:** `check` showed only a place in the source of OpenVINO (`Exception from src/…`).
+- Custom benchmark:
+  - **On Windows, a program of `run benchmark custom` that passed `--timeout-s` could go on running,** and the command stopped now and then with an
+    `ArgumentError`: the reading of its memory and the end of the program got in each other's way. The program and its children are now ended.
 - Python API:
   - **`ai.declared(inventory)` left out the TOPS that OpenVINO declares** (integrated GPU and NPU) when it was called without `ctx`,
     with no error, and **`ai.measure(inventory)` stopped with an `AttributeError`**. `ctx` is now really optional in both: without it,
