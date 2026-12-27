@@ -148,7 +148,8 @@ except Error as e: print(e.message, e.hint)          # a wrong option, a failure
   exposed. A GPU right on the PCI root bus, with no
   bridge above it and no memory of its own reported by the driver, is integrated (`shared_memory: true`), except in a virtual
   machine (ADR-0022).
-- **Live usage:** on Windows, every device through the PDH counters and the plugins (temperature and clock of NVIDIA cards);
+- **Live usage:** on Windows, every device through the PDH counters and the plugins (temperature and clock of NVIDIA cards,
+  matched by PCI address; two identical cards that cannot be told apart get `null`);
   elsewhere, the CPU through `/proc/stat`, `cpufreq` and `hwmon`, and the GPUs and NPUs through the plugins (`nvidia-smi` today;
   without a plugin the fields are `null`).
 - **Which card each process is in:** in Python, `gpu_usage.read_now(inventory.collect())` (`from hw_ai_probe import gpu_usage, inventory`)

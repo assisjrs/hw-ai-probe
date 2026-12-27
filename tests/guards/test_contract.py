@@ -11,7 +11,7 @@ from hw_ai_probe import benchmarks, contract, inventory, sentinel, usage
 FINGERPRINTS = {1: '9c65a682b967394b', 2: '6eba5a7b27d072f9',   # 2: temperatures and power profile (ADR-0018), the LLM size band (ADR-0021)
                 3: '2db6124e71fc433f',   # 3: the concurrency, vram, image and video benchmarks (ADR-0026 to ADR-0029), the benchmark of a given program (ADR-0030), the screen (ADR-0031), the commit and the processes (ADR-0033)
                 4: 'e73cb712d9fc9cce',   # 4: the memory peak of a run (ADR-0034)
-                5: '551dabd50b9e7aac'}   # 5: the card of each process (ADR-0040)
+                5: '67a4537b041e680e'}   # 5: the card of each process (ADR-0040), the PCI address of each card read (ADR-0041)
 
 CHIP_BENCHMARKS = tuple(f'run benchmark {b}' for b in ('concurrency', 'image', 'video', 'vram'))
 
