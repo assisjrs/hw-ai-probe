@@ -1,6 +1,6 @@
 """The PCI address of a Windows video adapter, from its LUID, through the graphics kernel (gdi32, D3DKMT), with no dependency.
 DXGI and the performance counters know an adapter by its LUID, the tools of the cards by the PCI address: this links the two, and it is
-what tells two identical cards apart (ADR-0041).
+what tells two identical cards apart (ADR-0042).
   pci_slot(luid) → '0000:bb:dd.f', written like raw.pci_slot of the inventory, or None (off Windows, not on PCI, or on failure)"""
 import ctypes, os
 

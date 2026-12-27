@@ -1,4 +1,4 @@
-# ADR-0041: No Windows, a leitura de cada placa é ligada pelo endereço PCI
+# ADR-0042: No Windows, a leitura de cada placa é ligada pelo endereço PCI
 
 Data: 2026-12-27
 
@@ -31,5 +31,5 @@ Só com dados simulados: com a ordem trocada, a placa ocupada mostrava a tempera
 conferido em uma máquina real.
 
 ## No código
-`hw_ai_probe/inventory/adapter_address.py`, `hw_ai_probe/usage.py` (`_reading_of`, `devices`), `hw_ai_probe/inventory/backends/cuda.py`
+`hw_ai_probe/inventory/adapter_address.py`, `hw_ai_probe/inventory/dxgi.py`, `hw_ai_probe/usage.py` (`_reading_of`, `devices`), `hw_ai_probe/inventory/backends/cuda.py`
 (`device_usage`), `hw_ai_probe/inventory/common.py` (`pci_order`); `tests/unit/test_usage.py`, `tests/unit/test_adapter_address.py`.

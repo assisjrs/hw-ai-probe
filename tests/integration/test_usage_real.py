@@ -40,6 +40,6 @@ def test_real_adapter_addresses_only_check_the_shape():
     import re, pytest
     if os.name != 'nt': pytest.skip('D3DKMT is Windows-only')
     from hw_ai_probe.inventory import adapter_address, dxgi
-    slots = [adapter_address.pci_slot(a['luid']) for a in dxgi.list_all()]
+    slots = [a['pci_slot'] for a in dxgi.list_all()]
     assert all(s is None or re.fullmatch(r'[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]', s) for s in slots)
     assert adapter_address._gdi32() is not None                                 # the functions exist, with these names

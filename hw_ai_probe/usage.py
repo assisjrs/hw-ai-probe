@@ -13,7 +13,7 @@ usage when it is higher: the counters may have no engine for CUDA. Linux: the CP
 what the plugins read. system_memory() is the RAM and the commit alone, free_for_programs_mb() what still fits. Per-process usage of a CUDA GPU: gpu_usage.read_now(inventory)."""
 import ctypes, functools, os, platform, re, time
 
-from hw_ai_probe.inventory import adapter_address, common, dxcore as _dxcore, dxgi as _dxgi
+from hw_ai_probe.inventory import common, dxcore as _dxcore, dxgi as _dxgi
 
 MB = 1048576
 INTEGRATED_MB = 512                     # as in the inventory: less dedicated memory than this (with shared memory) is integrated
@@ -323,7 +323,7 @@ def _with_link(rows, dxgi_adapters, links):
 
 def _reading_of(x, rows, readings):
     """the reading of the card of a row: the one with its PCI address; without it, the one with its name (equal first, then
-    matching), only when no other row nor reading has that name. None when there is no telling which card it is (ADR-0041)"""
+    matching), only when no other row nor reading has that name. None when there is no telling which card it is (ADR-0042)"""
     slot = x.get('pci_slot')
     if slot and sum(r.get('pci_slot') == slot for r in rows) == 1:
         same_slot = [l for l in readings if l.get('pci_slot') == slot]
@@ -397,7 +397,7 @@ def sample(inventory, device=None, read_sys=None):
     return read(inventory=lambda: inventory, readings=lambda: gpu_usage.read_devices(only=only))
 
 
-def read(dxgi=None, system=None, dxcore=None, inventory=None, readings=None, counters=None, cpu=None, pcie=None, read_sys=None, warn=None, address=None):
+def read(dxgi=None, system=None, dxcore=None, inventory=None, readings=None, counters=None, cpu=None, pcie=None, read_sys=None, warn=None):
     system = system or platform.system()
     from hw_ai_probe import gpu_usage
     m = _memory(); total, free = m.get('memory_mb'), m.get('memory_available_mb')
@@ -417,7 +417,6 @@ def read(dxgi=None, system=None, dxcore=None, inventory=None, readings=None, cou
                 'hint': 'run outside a sandbox, or check that the Performance Counters service is enabled (lodctr /r as administrator)'})
     try: dxgi_adapters = (dxgi or _dxgi.list_all)()
     except Exception: dxgi_adapters = []                     # noqa: BLE001
-    dxgi_adapters = [{**a, 'pci_slot': (address or adapter_address.pci_slot)(a.get('luid'))} for a in dxgi_adapters]
     try: core = (dxcore or _dxcore.list_all)()
     except Exception: core = []                                 # noqa: BLE001
     from hw_ai_probe.inventory import windows as _win

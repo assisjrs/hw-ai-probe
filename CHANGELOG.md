@@ -17,7 +17,7 @@ The output contract goes to version 5, which adds three fields to the processes 
   `get devices`.
 
 ### Changed
-- **Two identical NVIDIA cards on Windows no longer swap readings in `get usage` (ADR-0041):** the temperature, the clock and the usage
+- **Two identical NVIDIA cards on Windows no longer swap readings in `get usage` (ADR-0042):** the temperature, the clock and the usage
   of one could show up in the other, and `gpu.0` could be a different card than in `get devices`. Each card is now found by its PCI
   address, and the ids follow the same order in both commands. When Windows does not say the address, the temperature and the clock of
   identical cards come out `null` and the usage is only what the Windows counters see, instead of possibly the other card's.

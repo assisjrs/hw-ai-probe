@@ -247,10 +247,12 @@ TWIN_SAMPLES = [{'c': c, 'i': f'luid_0x00000000_0x000000a{i}_phys_0{engine}', 'v
                 for c, engine, v in (('utilization percentage', '_eng_0_engtype_3d', load), ('dedicated usage', '', mb * 1048576))]
 
 
-def _twins(monkeypatch, readings, address, dxgi=TWINS):
-    """the GPU rows of a Windows with two cards of one model: the first DXGI lists is at 90% with 7000 MB, the other at 5% with 300 MB"""
+def _twins(monkeypatch, readings, slots, dxgi=TWINS):
+    """the GPU rows of a Windows with two cards of one model: the first DXGI lists is at 90% with 7000 MB, the other at 5% with 300 MB.
+    slots: the PCI address of each one, as DXGI lists them"""
     monkeypatch.setattr(usage, '_memory', lambda: {'memory_mb': 1, 'memory_available_mb': 1})
-    rows = usage.read(counters=lambda: TWIN_SAMPLES, dxgi=lambda: dxgi, system='Windows', readings=lambda: readings, address=address)
+    rows = usage.read(counters=lambda: TWIN_SAMPLES, dxgi=lambda: [{**a, 'pci_slot': s} for a, s in zip(dxgi, slots)], system='Windows',
+                      readings=lambda: readings)
     return [x for x in rows if x['device'].startswith('gpu')]
 
 
@@ -261,8 +263,8 @@ def _card(index, slot, load, temperature, name='Fake Twin'):
 def test_two_identical_cards_get_their_own_reading_by_the_pci_address(monkeypatch):
     """DXGI lists the card with the monitor first, nvidia-smi goes by PCI: paired in order, each card showed the temperature, the clock
     and the load of the other. The ids follow the PCI order, like the inventory ones: gpu.0 was a different card in each command"""
-    slots = {TWINS[0]['luid']: '0000:02:00.0', TWINS[1]['luid']: '0000:01:00.0'}
-    rows = _twins(monkeypatch, [_card(0, '0000:01:00.0', 6.0, 40), _card(1, '0000:02:00.0', 95.0, 80)], slots.get)
+    rows = _twins(monkeypatch, [_card(0, '0000:01:00.0', 6.0, 40), _card(1, '0000:02:00.0', 95.0, 80)],
+                  ('0000:02:00.0', '0000:01:00.0'))
     assert [(x['device'], x['memory_used_mb'], x['utilization_pct'], x['temperature_c'], x['clock_mhz']) for x in rows] == [
         ('gpu.0', 300, 6.0, 40, 1040), ('gpu.1', 7000, 95.0, 80, 1080)]
 
@@ -271,10 +273,10 @@ def test_two_identical_cards_that_cannot_be_told_apart_get_no_reading(monkeypatc
     """without the address of the cards, or of the readings, or with one address for both: null rather than possibly the other card's.
     What the counters say of each one stays"""
     readings = [_card(0, '0000:01:00.0', 99.0, 40), _card(1, '0000:02:00.0', 99.0, 80)]
-    for address, tool in ((lambda luid: None, readings), (lambda luid: '0000:01:00.0', readings),
-                          ({TWINS[0]['luid']: '0000:02:00.0', TWINS[1]['luid']: '0000:01:00.0'}.get, [{**l, 'pci_slot': None} for l in readings]),
-                          (lambda luid: None, readings[:1])):                       # nvidia-smi lists only one of the two
-        rows = _twins(monkeypatch, tool, address)
+    for slots, tool in (((None, None), readings), (('0000:01:00.0', '0000:01:00.0'), readings),
+                        (('0000:02:00.0', '0000:01:00.0'), [{**l, 'pci_slot': None} for l in readings]),
+                        ((None, None), readings[:1])):                       # nvidia-smi lists only one of the two
+        rows = _twins(monkeypatch, tool, slots)
         assert [(x['memory_used_mb'], x['utilization_pct'], x['temperature_c'], x['clock_mhz']) for x in sorted(rows, key=lambda x: -x['memory_used_mb'])] == [
             (7000, 90.0, None, None), (300, 5.0, None, None)]
 
@@ -282,7 +284,7 @@ def test_two_identical_cards_that_cannot_be_told_apart_get_no_reading(monkeypatc
 def test_a_card_whose_name_is_part_of_another_keeps_its_reading_without_the_address(monkeypatch):
     """'Fake Twin' and 'Fake Twin Ti' are two models: the equal name decides, so neither loses its reading nor takes the other's"""
     dxgi = [TWINS[0], {**TWINS[1], 'name': 'Fake Twin Ti'}]
-    rows = _twins(monkeypatch, [_card(0, None, 1.0, 40, 'Fake Twin Ti'), _card(1, None, 1.0, 80)], lambda luid: None, dxgi)
+    rows = _twins(monkeypatch, [_card(0, None, 1.0, 40, 'Fake Twin Ti'), _card(1, None, 1.0, 80)], (None, None), dxgi)
     assert [(x['name'], x['temperature_c']) for x in rows] == [('Fake Twin', 80), ('Fake Twin Ti', 40)]
 
 
