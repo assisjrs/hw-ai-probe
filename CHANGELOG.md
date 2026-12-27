@@ -6,12 +6,18 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
-The output contract goes to version 5, which adds three fields to the processes of `gpu_usage.read_now()` and changes none of the existing ones.
+The output contract goes to version 5, which adds three fields to the processes of `gpu_usage.read_now()` and the output of
+`get device-processes`, and changes none of the existing ones.
 
 ### Added
 - **The card of each process that uses an NVIDIA GPU (ADR-0040):** with two cards, the processes of `gpu_usage.read_now()` came without
   saying where each one was. `gpu_usage.read_now(inventory)` now gives each its `device` (`gpu.0`), and `backend` and `index` come even
   without the inventory. A process in two cards has a row for each.
+- **`get device-processes`, the programs that use each GPU and NPU (ADR-0041):** `get usage` said that a chip was busy, not who kept it busy.
+  On Windows it covers every GPU and NPU of any vendor, without administrator: the usage, the dedicated memory and the shared memory of
+  each program in each chip. 0 was measured and `null` is unknown. On a card under a load that the Windows counters do not see, as may happen with
+  CUDA, the usage of its programs is `null`. On Linux it covers the NVIDIA cards, with the memory only. `get device-processes npu.0` shows one
+  chip; in Python, `device_processes.read()`.
 
 ## [0.6.0] - 2026-12-26
 

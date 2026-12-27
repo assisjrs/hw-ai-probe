@@ -65,6 +65,14 @@
    "commit_available_mb": "int?",
    "commit_limit_mb": "int?"
   },
+  "device_process_row": {
+   "device": "str?",
+   "pid": "count",
+   "name": "str?",
+   "utilization_pct": "num?",
+   "memory_used_mb": "int?",
+   "shared_memory_used_mb": "int?"
+  },
   "process_row": {
    "name": "str?",
    "pid": "count",
@@ -328,6 +336,9 @@
   },
   "get usage": [
    "usage_row"
+  ],
+  "get device-processes": [
+   "device_process_row"
   ],
   "get processes": [
    "process_row"

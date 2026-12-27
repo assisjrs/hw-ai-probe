@@ -155,6 +155,19 @@ except Error as e: print(e.message, e.hint)          # a wrong option, a failure
   lists the processes that compute on the NVIDIA cards, each with its card in `device` (`gpu.0`). A process in two cards has a row for
   each. Without the inventory `device` is `null`, and `backend` and `index` still say the card, as in the `backends` of a device
   (ADR-0040). `memory_used_mb` of a process is `null` on Windows, where the driver does not tell it.
+- **`get device-processes`:** the programs that use each GPU and NPU now, one row for each program in each chip, also the ones that have the chip
+  open and idle (ADR-0041). In Python, `device_processes.read()` (`from hw_ai_probe import device_processes`). An empty list means that nobody uses the chips;
+  when nothing can be read, it raises `Error` with a hint.
+  - On Windows it covers every GPU and NPU, through the counters of each process, in one call for all the chips. The usage is a rate, so
+    each call waits 0.5 s between two samples.
+  - `utilization_pct` is `null` for the programs of a card when its own tool (`nvidia-smi`) says that it is busier than the Windows counters
+    show: that load may be of any of them. `get usage` has the % of the whole card.
+  - With the screen off in modern standby, Windows was seen to give 0% to a busy integrated GPU; the library cannot tell it from an idle one.
+  - `memory_used_mb` is dedicated and `shared_memory_used_mb` is system RAM: an integrated GPU and an NPU use the second. Programs share part of the
+    memory, so adding them up can pass the total of the chip. On Windows 10, Microsoft documents that the dedicated memory of a program can
+    come out above the real one.
+  - On Linux it covers the NVIDIA cards, with the memory and without the usage, and warns about the chips it does not cover.
+  - It shows the names of the programs the user runs, without folder or arguments.
 - **Free memory:** the memory row of `get usage` has the RAM and, where the system limits what it promises to programs, the commit.
   On Windows a new program fails when `commit_available_mb` ends, even with RAM free. In Python, `usage.system_memory()` gives the four numbers
   in one reading and `usage.free_for_programs_mb()` the smaller of the free ones. On Linux the commit has a value only with

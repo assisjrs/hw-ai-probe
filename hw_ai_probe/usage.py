@@ -10,7 +10,7 @@ language; Get-Counter failed on a Portuguese Windows); the CPU (usage, clock = f
 ACPI thermal zone, when there is one); the GPUs' temperature and clock come from the plugins (matched by name), and so does the
 usage when it is higher: the counters may have no engine for CUDA. Linux: the CPU from
 /proc/stat, cpufreq and hwmon; each GPU/NPU of the inventory with the usage from the plugins. macOS: only the RAM (sysctl and vm_stat) and
-what the plugins read. system_memory() is the RAM and the commit alone, free_for_programs_mb() what still fits. Per-process usage of a CUDA GPU: gpu_usage.read_now(inventory)."""
+what the plugins read. system_memory() is the RAM and the commit alone, free_for_programs_mb() what still fits. The programs in each chip: device_processes.read()."""
 import ctypes, functools, os, platform, re, time
 
 from hw_ai_probe.inventory import common, dxcore as _dxcore, dxgi as _dxgi
@@ -60,8 +60,9 @@ def _pdh_array(pdh, h):
     return None
 
 
-def pdh_counters():
-    """the samples [{'c': the counter, 'i': the instance, 'v': the value}] from the PDH API, with English names (any language)"""
+def pdh_counters(paths=COUNTERS):
+    """the samples [{'c': the counter, 'i': the instance, 'v': the value}] from the PDH API, with English names (any language).
+    'c' is only the last part of the path: two paths that end alike go in separate calls"""
     from ctypes import wintypes
     class _Value(ctypes.Structure): _fields_ = [('status', wintypes.DWORD), ('value', ctypes.c_double)]
     class _Item(ctypes.Structure): _fields_ = [('name', wintypes.LPWSTR), ('v', _Value)]
@@ -71,7 +72,7 @@ def pdh_counters():
     if pdh.PdhOpenQueryW(None, 0, ctypes.byref(q)) != 0: return []
     try:
         hs = {}
-        for c in COUNTERS:
+        for c in paths:
             h = ctypes.c_void_p()
             if pdh.PdhAddEnglishCounterW(q, c, 0, ctypes.byref(h)) == 0: hs[c.split('\\')[-1].lower()] = h
         pdh.PdhCollectQueryData(q); time.sleep(COUNTERS_WINDOW_S); pdh.PdhCollectQueryData(q)
@@ -147,7 +148,7 @@ def _cpu_row(c, name):
     return {'device': 'cpu.0', 'name': (name or '').strip() or None, 'utilization_pct': c.get('utilization_pct'), 'memory_used_mb': None,
             'shared_memory_used_mb': None, 'memory_mb': None, 'temperature_c': c.get('temperature_c'), 'clock_mhz': c.get('clock_mhz'),
             'pcie_generation': None, 'pcie_lane_count': None, **NO_COMMIT}
-_LUID = re.compile(r'luid_(0x[0-9a-f]+_0x[0-9a-f]+)', re.I)
+LUID = re.compile(r'luid_(0x[0-9a-f]+_0x[0-9a-f]+)', re.I)
 _ENGINE = re.compile(r'(phys_\d+_eng_\d+)_engtype_(\w*)', re.I)
 
 
@@ -155,7 +156,7 @@ def adapters(samples):
     """{luid: {utilization_pct, memory_used_mb, shared_memory_used_mb, neural}} from the counter samples"""
     engines, out = {}, {}
     for a in samples or []:
-        m = _LUID.search(a.get('i') or '')
+        m = LUID.search(a.get('i') or '')
         if not m: continue
         luid = m.group(1).lower(); x = out.setdefault(luid, {'utilization_pct': 0.0, 'memory_used_mb': 0, 'shared_memory_used_mb': 0, 'neural': False})
         c, v = (a.get('c') or '').lower(), a.get('v') or 0
@@ -173,16 +174,30 @@ def adapters(samples):
 EMPTY = {'utilization_pct': None, 'memory_used_mb': None, 'shared_memory_used_mb': None, 'neural': False}   # no counter: unknown
 
 
+def _ordered(adapt, dxgi_adapters, core):
+    """(the DXGI adapters of the GPUs, the LUIDs of the NPUs), each in the order of its ids; core: {luid: the DXCore adapter}"""
+    from hw_ai_probe.inventory.windows import integrated
+    by_luid = _by_luid(a for a in dxgi_adapters or [] if not a.get('software'))
+    gpus = sorted(by_luid.values(), key=lambda a: (-(0 if integrated(a, core) else (a.get('dedicated_mb') or 0)), a.get('index', 0)))
+    software = _by_luid(a for a in dxgi_adapters or [] if a.get('software'))
+    return gpus, sorted(l for l, x in adapt.items() if x['neural'] and l not in by_luid and l not in software)
+
+
+def _by_luid(adapters): return {(x.get('luid') or '').lower(): x for x in adapters or []}
+
+
+def device_ids(adapt, dxgi_adapters, dxcore=None):
+    """{luid: the generic id} of the GPUs and NPUs: the same ids as devices()"""
+    gpus, npus = _ordered(adapt, dxgi_adapters, _by_luid(dxcore))
+    return {**{a['luid'].lower(): f'gpu.{n}' for n, a in enumerate(gpus)}, **{l: f'npu.{n}' for n, l in enumerate(npus)}}
+
+
 def devices(adapt, dxgi_adapters, dxcore=None):
     """the adapters with the generic id and the name: the GPUs from DXGI (all of them: the ids are the inventory's even without a
     counter; the software adapter is left out; integrated detection through DXCore), the NPUs from the neural engine (the name from DXCore)"""
     from hw_ai_probe.inventory.windows import integrated
-    core = {(x.get('luid') or '').lower(): x for x in dxcore or []}
-    by_luid = {(a.get('luid') or '').lower(): a for a in dxgi_adapters or [] if not a.get('software')}
+    core = _by_luid(dxcore); gpus, npus = _ordered(adapt, dxgi_adapters, core)
     def dedicated(a): return 0 if integrated(a, core) else (a.get('dedicated_mb') or 0)
-    gpus = sorted(by_luid.values(), key=lambda a: (-dedicated(a), a.get('index', 0)))
-    software = {(a.get('luid') or '').lower() for a in dxgi_adapters or [] if a.get('software')}
-    npus = sorted(l for l, x in adapt.items() if x['neural'] and l not in by_luid and l not in software)
     def row(dev, name, x, total):
         return {'device': dev, 'name': name, 'utilization_pct': x['utilization_pct'], 'memory_used_mb': x['memory_used_mb'],
                 'shared_memory_used_mb': x['shared_memory_used_mb'], 'memory_mb': total, **NO_SENSORS, **NO_COMMIT}
