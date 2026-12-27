@@ -10,7 +10,8 @@ from hw_ai_probe import benchmarks, contract, inventory, sentinel, usage
 # the fingerprint of each contract version: changed a field without bumping the version (and migrating the stored files)? it breaks here
 FINGERPRINTS = {1: '9c65a682b967394b', 2: '6eba5a7b27d072f9',   # 2: temperatures and power profile (ADR-0018), the LLM size band (ADR-0021)
                 3: '2db6124e71fc433f',   # 3: the concurrency, vram, image and video benchmarks (ADR-0026 to ADR-0029), the benchmark of a given program (ADR-0030), the screen (ADR-0031), the commit and the processes (ADR-0033)
-                4: 'e73cb712d9fc9cce'}   # 4: the memory peak of a run (ADR-0034)
+                4: 'e73cb712d9fc9cce',   # 4: the memory peak of a run (ADR-0034)
+                5: '551dabd50b9e7aac'}   # 5: the card of each process (ADR-0040)
 
 CHIP_BENCHMARKS = tuple(f'run benchmark {b}' for b in ('concurrency', 'image', 'video', 'vram'))
 
@@ -77,10 +78,12 @@ def test_the_python_api_for_gpu_usage(monkeypatch):
     from hw_ai_probe.inventory.backends import cuda
     import types
     monkeypatch.setattr('subprocess.run', lambda cmd, **kw: types.SimpleNamespace(
-        stdout='123, 512, python.exe\n' if 'compute-apps' in cmd[1] else ('0, Fake A, 35, 2048, 8188, 53, 2010\n' if 'index' in cmd[1] else '2048, 8188, 35\n'),
+        stdout='123, 512, GPU-aa, python.exe\n' if 'compute-apps' in cmd[1] else ('2048, 8188, 35, 0, GPU-aa\n' if 'uuid' in cmd[1] else '0, Fake A, 35, 2048, 8188, 53, 2010\n'),
         returncode=0))
     assert contract.validate(cuda.device_usage(), 'python: gpu_usage.read_devices()') == []
-    assert contract.validate(cuda.usage_data(), 'python: gpu_usage.read_now()') == []
+    now = gpu_usage.read_now({'devices': [{'id': 'gpu.0', 'backends': [{'name': 'cuda', 'index': 0}]}]})
+    assert now['processes'][0]['device'] == 'gpu.0' and contract.validate(now, 'python: gpu_usage.read_now()') == []
+    assert contract.validate(gpu_usage.read_now(), 'python: gpu_usage.read_now()') == []
     assert contract.validate(gpu_usage.EMPTY_ROW, 'python: gpu_usage.read_now()') == []
 
 

@@ -151,6 +151,10 @@ except Error as e: print(e.message, e.hint)          # a wrong option, a failure
 - **Live usage:** on Windows, every device through the PDH counters and the plugins (temperature and clock of NVIDIA cards);
   elsewhere, the CPU through `/proc/stat`, `cpufreq` and `hwmon`, and the GPUs and NPUs through the plugins (`nvidia-smi` today;
   without a plugin the fields are `null`).
+- **Which card each process is in:** in Python, `gpu_usage.read_now(inventory.collect())` (`from hw_ai_probe import gpu_usage, inventory`)
+  lists the processes that compute on the NVIDIA cards, each with its card in `device` (`gpu.0`). A process in two cards has a row for
+  each. Without the inventory `device` is `null`, and `backend` and `index` still say the card, as in the `backends` of a device
+  (ADR-0040). `memory_used_mb` of a process is `null` on Windows, where the driver does not tell it.
 - **Free memory:** the memory row of `get usage` has the RAM and, where the system limits what it promises to programs, the commit.
   On Windows a new program fails when `commit_available_mb` ends, even with RAM free. In Python, `usage.system_memory()` gives the four numbers
   in one reading and `usage.free_for_programs_mb()` the smaller of the free ones. On Linux the commit has a value only with

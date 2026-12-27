@@ -10,7 +10,7 @@ language; Get-Counter failed on a Portuguese Windows); the CPU (usage, clock = f
 ACPI thermal zone, when there is one); the GPUs' temperature and clock come from the plugins (matched by name), and so does the
 usage when it is higher: the counters may have no engine for CUDA. Linux: the CPU from
 /proc/stat, cpufreq and hwmon; each GPU/NPU of the inventory with the usage from the plugins. macOS: only the RAM (sysctl and vm_stat) and
-what the plugins read. system_memory() is the RAM and the commit alone, free_for_programs_mb() what still fits. Per-process usage of a CUDA GPU: gpu_usage.read_now()."""
+what the plugins read. system_memory() is the RAM and the commit alone, free_for_programs_mb() what still fits. Per-process usage of a CUDA GPU: gpu_usage.read_now(inventory)."""
 import ctypes, functools, os, platform, re, time
 
 from hw_ai_probe.inventory import common, dxcore as _dxcore, dxgi as _dxgi

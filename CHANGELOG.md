@@ -6,6 +6,13 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+The output contract goes to version 5, which adds three fields to the processes of `gpu_usage.read_now()` and changes none of the existing ones.
+
+### Added
+- **The card of each process that uses an NVIDIA GPU (ADR-0040):** with two cards, the processes of `gpu_usage.read_now()` came without
+  saying where each one was. `gpu_usage.read_now(inventory)` now gives each its `device` (`gpu.0`), and `backend` and `index` come even
+  without the inventory. A process in two cards has a row for each.
+
 ## [0.6.0] - 2026-12-26
 
 This version measures more safely and on more machines. A Python program can run any benchmark in a process of its own, with a time limit,
