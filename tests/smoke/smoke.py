@@ -525,6 +525,16 @@ def runtime_of_others(lib):
     expect('do not represent it' in (row['hint'] or ''), 'no warning', row)
 
 
+@promise('0.7.0', 'each process in a card says which card it is in')
+def card_of_each_process(lib):
+    bare, now = lib.api('from hw_ai_probe import gpu_usage\nfrom hw_ai_probe.inventory import collect\n'
+                        'print(json.dumps([gpu_usage.read_now(), gpu_usage.read_now(collect())]))')
+    for r in (bare, now): lib.obeys(r, 'python: gpu_usage.read_now()')
+    expect(all(p['device'] is None for p in bare['processes']), 'a device without an inventory', bare)
+    if not now['processes']: raise Skip('no process is computing on an NVIDIA card')
+    ids = {d['id'] for d in lib.devices if d['type'] == 'gpu'}; expect(all(p['device'] in ids for p in now['processes']), now, ids)
+
+
 # ---------------- what changed since another version ----------------
 
 def differences(old, new, where):

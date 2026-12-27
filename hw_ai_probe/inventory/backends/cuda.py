@@ -133,13 +133,19 @@ def device_usage():
 
 
 def usage_data():
-    """the NVIDIA GPU now, through nvidia-smi (for hw_ai_probe.gpu_usage): {'processes': [{'pid', 'memory_used_mb' (None on Windows WDDM), 'name'}], 'memory_used_mb', 'memory_mb',
-    'utilization_pct' (the usage % of the compute engine)};
+    """the NVIDIA GPU now, through nvidia-smi (for hw_ai_probe.gpu_usage): {'processes': [{'pid', 'memory_used_mb' (None on Windows WDDM), 'name',
+    'backend', 'index'}], 'memory_used_mb', 'memory_mb', 'utilization_pct' (the usage % of the compute engine)}. The processes are of every card:
+    index is the CUDA index of the card of each one, found by its uuid (None when nvidia-smi does not list that card), and a process in two
+    cards comes twice. The memory and the usage are of the first card;
     without nvidia-smi, an empty card. No cache and no file: sharing the reading between processes is up to the program that uses the library."""
     v = {'processes': [], 'memory_used_mb': 0, 'memory_mb': 0, 'utilization_pct': 0}
-    for c in _smi('--query-compute-apps=pid,used_memory,process_name'):
-        if len(c) >= 2 and c[0].isdigit(): v['processes'].append({'pid': int(c[0]), 'memory_used_mb': _num(c[1]), 'name': ntpath.basename(c[2]) if len(c) > 2 else '?'})   # ntpath splits on backslash and slash, on any OS
-    g = _smi('--query-gpu=memory.used,memory.total,utilization.gpu')
+    apps = _smi('--query-compute-apps=pid,used_memory,gpu_uuid,process_name')
+    g = _smi('--query-gpu=memory.used,memory.total,utilization.gpu,index,uuid')
+    index_of = {c[4]: int(c[3]) for c in g if len(c) >= 5 and c[3].isdigit()}
+    for c in apps:
+        if len(c) >= 3 and c[0].isdigit():
+            v['processes'].append({'pid': int(c[0]), 'memory_used_mb': _num(c[1]), 'name': ntpath.basename(c[3]) if len(c) > 3 else '?',   # ntpath splits on backslash and slash, on any OS
+                                   'backend': NAME, 'index': index_of.get(c[2])})
     if g: v['memory_used_mb'], v['memory_mb'], v['utilization_pct'] = ([_num(x) or 0 for x in g[0]] + [0, 0, 0])[:3]
     return v
 

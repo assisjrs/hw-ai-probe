@@ -80,6 +80,9 @@ program's environment (`from hw_ai_probe import sentinel`).
 To run a benchmark from a Python program that must not hang with the chip, use `benchmark_process.run("ai", ["gpu.0"], {"seconds": 1},
 timeout_s=900)` (`from hw_ai_probe import benchmark_process`): the result of `-o json`, or an `Error` with a hint, also past the limit.
 
+To know which NVIDIA card each process is in, use `gpu_usage.read_now(inventory.collect())["processes"]` (`from hw_ai_probe import
+gpu_usage, inventory`): `device` is `gpu.0`, `gpu.1`…, and a process in two cards has a row for each.
+
 Then read it with `get runs`, `get health` and `logs run`.
 
 The same API keeps a file of measurements per task and device (`measurements.load`, `register`, `write`); it has no command
