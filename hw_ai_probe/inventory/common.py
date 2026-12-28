@@ -298,8 +298,8 @@ def integrate(devs, findings):
     """each plugin finding goes into the device of the same type and name (one device per finding of each backend, in order);
     what the system already said is not overwritten, lists are merged; what the system did not list becomes a new device.
     The only CPU of the system is the one a runtime lists, whatever name it gives it; one that the system did not identify takes that name.
-    A finding with 'pci_slot' (its PCI address, or None) goes to the card with it; when it could be of any of two identical cards, its
-    backend comes without the index: unknown, rather than possibly the other card's (ADR-0043).
+    A finding with 'pci_slot' (its PCI address) goes to the card with it; when it could be of any of two identical cards, its backend
+    comes without what tells the card in that runtime (OF_ONE_CARD): unknown, rather than possibly the other card's (ADR-0043, ADR-0044).
     A finding with 'all': True applies to every device of the type (the backend does not separate the adapters)."""
     groups = {}
     for a in findings: groups.setdefault((a['backend']['name'], a['type'], bool(a.get('all'))), []).append(a)
@@ -311,6 +311,15 @@ def integrate(devs, findings):
                     if a['backend'] not in d['backends']: d['backends'].append(dict(a['backend']))
             continue
         for a, (at, certain) in zip(group, pair(group, cards)): _add_finding(devs, a, cards, at, certain)
+
+
+OF_ONE_CARD = ('index', 'device')        # the keys of a backend that say which of its cards the device is
+
+
+def _has_twin(cards, at):
+    """whether another of the cards is the same as cards[at]: the PCI model, or the name when the system does not say the model"""
+    key = 'model' if cards[at]['model'] else 'name'
+    return any(c[key] == cards[at][key] for i, c in enumerate(cards) if i != at)
 
 
 def _add_finding(devs, a, cards, at, certain):
@@ -327,8 +336,8 @@ def _add_finding(devs, a, cards, at, certain):
     for k in ('instructions', 'precisions'): d[k] = _merge(d[k], a.get(k) or [])
     if a.get('shared_memory') and d['type'] != 'cpu': d['shared_memory'] = True   # a GPU/NPU on system memory; the CPU's is the collector's
     if d['type'] != 'cpu': d['identified'] = True                 # a CPU with the basic data only keeps its warning
-    unknown = 'pci_slot' in a and paired and not certain
-    d['backends'].append({k: v for k, v in a['backend'].items() if not (unknown and k == 'index')})
+    unknown = paired and not certain and _has_twin(cards, at)
+    d['backends'].append({k: v for k, v in a['backend'].items() if not (unknown and k in OF_ONE_CARD)})
 
 
 def give_hints(devs, plugins):
