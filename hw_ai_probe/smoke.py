@@ -14,7 +14,7 @@ touches the source code or the configuration of the user (ADR-0032, ADR-0045).
 Each check belongs to the version that brought what it checks (@promise) and runs on that version and on every later one. What
 the machine cannot show (no GPU, no runtime) is SKIP, never FAIL; with --heavy, each chip that has a runtime must give a
 result. Exit code: 0 all passed, 1 something failed, 2 it could not start."""
-import argparse, base64, functools, getpass, hashlib, json, os, pathlib, platform, re, subprocess, sys, tempfile, time
+import argparse, base64, functools, getpass, hashlib, json, os, pathlib, platform, re, signal, subprocess, sys, tempfile, time
 
 PROMISES = []                                                  # (version, what must work, function, heavy), in the order they are written
 NOTHING_TO_SEE = {'0.3.1': 'only the repository and the PyPI page changed, not the package'}   # versions with nothing to check from outside
@@ -61,22 +61,51 @@ def expect(condition, *shown):
     if not condition: raise AssertionError(' | '.join(x if isinstance(x, str) else json.dumps(x, ensure_ascii=False, default=str) for x in shown))
 
 
+def descendants(pid):
+    """the pids below this one, also the ones in a session of their own (Linux; none elsewhere)"""
+    children = {}
+    for entry in pathlib.Path('/proc').glob('[0-9]*/stat'):
+        try: children.setdefault(int(entry.read_text(errors='replace').rsplit(')', 1)[1].split()[1]), []).append(int(entry.parent.name))
+        except (OSError, IndexError, ValueError): pass                           # it ended while being read
+    found, queue = [], [pid]
+    while queue: below = children.get(queue.pop(), []); found += below; queue += below
+    return found
+
+
+def end_tree(process):
+    """ends a process started here with everything it started. Not the one of the library, which may be what is broken"""
+    if process.poll() is None:
+        if os.name == 'nt': subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True, stdin=subprocess.DEVNULL)
+        else:
+            process.send_signal(signal.SIGSTOP)                                  # stopped, it opens no other between the reading and the end
+            for pid in descendants(process.pid):
+                try: os.kill(pid, signal.SIGKILL)
+                except OSError: pass
+        process.kill()
+    process.wait()
+    for stream in (process.stdout, process.stderr):
+        if stream: stream.close()
+
+
 class Library:
     """the hw-ai-probe installed in one Python: runs its commands from the work folder, with a configuration of its own"""
     def __init__(self, python, work, config=None):
         self.python, self.work = os.path.abspath(python), pathlib.Path(work)          # abspath: the Python of a venv is a link, not to be resolved
         self.work.mkdir(parents=True, exist_ok=True); self.count = 0
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('HW_AI_PROBE', 'PYTHON'))}
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('HW_AI_PROBE', 'PYTHON')) or k == 'PYTHONUSERBASE'}
         self.env['HW_AI_PROBE_CONFIG'] = str(self.work / 'config.json')
         temp = self.work / 'temp'; temp.mkdir(exist_ok=True); self.env.update(dict.fromkeys(('TMPDIR', 'TEMP', 'TMP'), str(temp)))      # removed with the rest
         if config: (self.work / 'config.json').write_bytes(pathlib.Path(config).read_bytes())
 
     def process(self, command, timeout=COMMAND_TIMEOUT_S):
         """(exit code, stdout, stderr, stdout in bytes)"""
-        p = subprocess.run(command, cwd=self.work, env=self.env, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout)
-        return p.returncode, p.stdout.decode('utf-8', 'replace'), p.stderr.decode('utf-8', 'replace'), p.stdout
+        p = subprocess.Popen(command, cwd=self.work, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try: out, err = p.communicate(timeout=timeout)
+        except BaseException: end_tree(p); raise                       # past its time, or the test itself was asked to end
+        return p.returncode, out.decode('utf-8', 'replace'), err.decode('utf-8', 'replace'), out
 
-    def run(self, *args, timeout=COMMAND_TIMEOUT_S): return self.process([self.python, '-I', '-m', 'hw_ai_probe', *map(str, args)], timeout)
+    # not isolated (-I): the library may be in the folder of the user, where pip installs when it cannot write in the one of the system
+    def run(self, *args, timeout=COMMAND_TIMEOUT_S): return self.process([self.python, '-m', 'hw_ai_probe', *map(str, args)], timeout)
 
     def data(self, *args, timeout=COMMAND_TIMEOUT_S, code=0):
         """the JSON of a command that must end with this exit code"""
@@ -93,7 +122,7 @@ class Library:
 
     def api(self, code, *args, timeout=COMMAND_TIMEOUT_S):
         """what a piece of Python that uses the public API prints as JSON"""
-        got, out, err, _ = self.process([self.python, '-I', '-c', 'import json, sys\n' + code, *map(str, args)], timeout)
+        got, out, err, _ = self.process([self.python, '-c', 'import json, sys\n' + code, *map(str, args)], timeout)
         expect(got == 0, err[-DETAIL_SIZE:]); return json.loads(out.splitlines()[-1])
 
     def obeys(self, data, output):
@@ -392,11 +421,12 @@ def video(lib):
 
 def under_load(lib, chip, look, *more):
     """calls look() again and again while a synthetic job runs on the chip; False when the job did not run there"""
-    command = [lib.python, '-I', '-m', 'hw_ai_probe', 'run', 'benchmark', 'concurrency', chip, *more, '--copies', '1', '--seconds', str(LOAD_S), '-o', 'json']
+    command = [lib.python, '-m', 'hw_ai_probe', 'run', 'benchmark', 'concurrency', chip, *more, '--copies', '1', '--seconds', str(LOAD_S), '-o', 'json']
     load = subprocess.Popen(command, cwd=lib.work, env=lib.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         while load.poll() is None: look()
-    finally: out = load.communicate()[0]                                # also when look() fails: the job would go on, holding the folder
+        out = load.communicate()[0]
+    except BaseException: end_tree(load); raise                         # the job would go on, keeping the chip busy and the folder in use
     try: return bool(json.loads(out)['devices'][0]['checked'])
     except (ValueError, KeyError, IndexError): return False
 
@@ -517,9 +547,9 @@ def card_of_each_process(lib):
     bare, now = lib.api('from hw_ai_probe import gpu_usage\nfrom hw_ai_probe.inventory import collect\n'
                         'print(json.dumps([gpu_usage.read_now(), gpu_usage.read_now(collect())]))')
     for r in (bare, now): lib.obeys(r, 'python: gpu_usage.read_now()')
-    expect(all(p['device'] is None for p in bare['processes']), 'a device without an inventory', bare)
+    expect(all(p['device'] is None for p in bare['processes']), 'a device without an inventory')       # no name of a program in the summary
     if not now['processes']: raise Skip('no process is computing on a card with CUDA')
-    ids = {d['id'] for d in lib.devices if d['type'] == 'gpu'}; expect(all(p['device'] in ids for p in now['processes']), now, ids)
+    ids = {d['id'] for d in lib.devices if d['type'] == 'gpu'}; expect(all(p['device'] in ids for p in now['processes']), [p['device'] for p in now['processes']], sorted(ids))
 
 
 @promise('0.7.0', 'get device-processes says which programs use each GPU and NPU')
@@ -601,7 +631,9 @@ def changes(old, new):
 
 def cleaner(*folders):
     """removes from a text what identifies the person or the machine, so that the summary can be pasted anywhere"""
-    names = [(str(f), '<folder>') for f in folders] + [(os.path.expanduser('~'), '~'), (platform.node(), '<host>'), (getpass.getuser(), '<user>')]
+    try: user = getpass.getuser()
+    except (OSError, KeyError, ImportError): user = ''                  # a container that runs as a number without a name
+    names = [(str(f), '<folder>') for f in folders] + [(os.path.expanduser('~'), '~'), (platform.node(), '<host>'), (user, '<user>')]
     def clean(text):
         for name, instead in names:
             for form in {name, name.replace('\\', '\\\\'), name.replace('\\', '/')}:
@@ -632,11 +664,11 @@ def run(python=sys.executable, expected=None, heavy=False, config=None, baseline
         for since, text, function in due:
             status, detail = judge(function, lib); results.append({'since': since, 'check': text, 'status': status, 'detail': clean(detail) or None}); show(results[-1], len(results), len(due))
         try: files = lib.files
-        except AssertionError: files = []
+        except Exception: files = []                                    # noqa: BLE001 — a library that hangs or crashes here already failed above
         own = [[name, disk] for name, _, disk in files if name.startswith(PACKAGE)]
         if baseline: old = Library(baseline, os.path.join(work, 'old'), config); changed = {'since': old.version, 'differences': [clean(c) for c in changes(old, lib)]}
         try: chips = [{'device': d['id'], 'name': clean(d['name'] or '') or None} for d in lib.devices]
-        except AssertionError: chips = []
+        except Exception: chips = []                                    # noqa: BLE001 — the same
     if os.path.lexists(work): hint = cleaner()(f'something still holds a temporary folder, remove it by hand: {work}')
     count = {s: sum(r['status'] == s for r in results) for s in ('PASS', 'FAIL', 'SKIP')}
     return {'version': version, 'fingerprint': fingerprint(own) if own else None, 'file_count': len(files), 'intact_file_count': sum(sha == disk for _, sha, disk in files),
@@ -655,6 +687,9 @@ def main(argv=None):
     p.add_argument('--file', help='write the result here as JSON too')
     o = p.parse_args(argv)
     for stream in (sys.stdout, sys.stderr): stream.reconfigure(encoding='utf-8', errors='replace')     # redirected on Windows, it would be cp1252
+    def leave(number, frame): raise SystemExit(128 + number)             # through the finally blocks, which end the programs and remove the folder
+    for name in ('SIGTERM', 'SIGHUP', 'SIGBREAK'):
+        if hasattr(signal, name): signal.signal(getattr(signal, name), leave)
     def show(r, position, total): print(f'{r["status"]}  {r["since"]}  {r["check"]}' + (f'\n      {r["detail"][:DETAIL_SIZE]}' if r['detail'] else ''), flush=True)
     try: d = run(o.python, o.expect, o.heavy, o.config, o.baseline, show)
     except NotInstalled as e:

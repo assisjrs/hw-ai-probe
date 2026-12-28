@@ -57,3 +57,9 @@ def test_a_read_only_file_and_one_released_late_are_removed(script, tmp_path):
 def test_what_could_not_be_removed_is_said(script, tmp_path):
     folder = tmp_path / 'work'; folder.mkdir()
     with open(folder / 'held', 'w'): assert script.remove(folder, wait_s=0) is False
+
+
+def test_the_smoke_test_is_the_one_of_this_repository(script, tmp_path):
+    """an older version (--ref v0.6.0) does not have the smoke test inside its package"""
+    name, command, _ = script.steps(tmp_path, tmp_path, 'v0.6.0', False, None)[-1]
+    [file] = [c for c in command if str(c).endswith('smoke.py')]; assert name == 'smoke' and script.ROOT in file.parents and file.is_file() and '--python' in command

@@ -1,6 +1,6 @@
 """The parts of the black-smoke smoke test that a run on one machine does not show: what counts as failed, what is hidden from the summary, what
 is a difference between two versions (ADR-0032)"""
-import importlib.util, json, os, pathlib, re, sys
+import importlib.util, json, os, pathlib, re, signal, subprocess, sys, time
 
 import pytest
 
@@ -199,11 +199,11 @@ def test_the_programs_it_runs_leave_their_files_in_the_folder_that_goes(smoke, t
 def test_a_check_that_fails_under_load_does_not_leave_the_job_running(smoke, monkeypatch, tmp_path):
     """the job would keep the chip busy, and the folder in use, after the end of the test"""
     started = []; real = smoke.subprocess.Popen
-    def popen(command, **options): started.append(real([sys.executable, '-c', 'import time; time.sleep(1)'], **options)); return started[0]
+    def popen(command, **options): started.append(real([sys.executable, '-c', 'import time; time.sleep(60)'], **options)); return started[0]
     monkeypatch.setattr(smoke.subprocess, 'Popen', popen); lib = smoke.Library(sys.executable, tmp_path / 'work')
     def look(): raise AssertionError('broken')
     with pytest.raises(AssertionError, match='broken'): smoke.under_load(lib, 'gpu.0', look)
-    assert started[0].returncode == 0
+    assert started[0].returncode is not None
 
 
 class _Fake(_Installed):
@@ -245,3 +245,68 @@ def test_another_version_than_the_expected_fails(smoke, monkeypatch):
     """a deployment that installed the wrong one: its promises are the ones of the version that should be there"""
     d = _run(smoke, monkeypatch, expected='9.9.8'); assert d['failed_count'] == 1 and 'found 9.9.9' in d['checks'][0]['detail']
     assert _run(smoke, monkeypatch, expected='9.9.9')['passed_count'] == 1
+
+
+def test_a_library_in_the_folder_of_the_user_is_found(smoke, monkeypatch, tmp_path):
+    """pip installs there by itself when the system folder is not writable; an isolated Python does not look there, and the test said that nothing was installed"""
+    monkeypatch.setenv('PYTHONUSERBASE', str(tmp_path / 'user')); python = getattr(sys, '_base_executable', sys.executable)       # a venv has no user folder
+    where = subprocess.run([python, '-c', 'import site; print(site.getusersitepackages())'], capture_output=True, text=True, check=True).stdout.strip()
+    (pathlib.Path(where) / 'only_the_user_has_it').mkdir(parents=True); (pathlib.Path(where) / 'only_the_user_has_it' / '__init__.py').write_text('')
+    assert smoke.Library(python, tmp_path / 'work').api('import only_the_user_has_it as m\nprint(json.dumps(m.__name__))') == 'only_the_user_has_it'
+
+
+def test_a_user_without_a_name_is_no_problem(smoke, monkeypatch):
+    """a container that runs as a number: Python has no name to give, and the test ended before its first check"""
+    def nameless(): raise OSError('No username set in the environment')
+    monkeypatch.setattr(smoke.getpass, 'getuser', nameless); assert smoke.cleaner()('all fine') == 'all fine'
+
+
+PARENT = """import pathlib, subprocess, sys, time
+child = subprocess.Popen([sys.executable, '-c', 'import sys, time, pathlib; f = pathlib.Path(sys.argv[1])\\nfor i in range(600): f.write_text(str(i)); time.sleep(.1)', sys.argv[1]], start_new_session=True)
+time.sleep(60)"""
+
+
+def _still_writes(beat):
+    """whether the program that writes this file is alive; it writes ten times a second"""
+    before = beat.read_text(); time.sleep(.6); return beat.read_text() != before
+
+
+def test_a_command_past_its_time_ends_with_everything_it_started(smoke, tmp_path):
+    """the program of a benchmark has a session of its own: ending only the command would leave it on the chip"""
+    beat = tmp_path / 'beat'; lib = smoke.Library(sys.executable, tmp_path / 'work')
+    with pytest.raises(subprocess.TimeoutExpired): lib.process([sys.executable, '-c', PARENT, str(beat)], timeout=3)
+    assert beat.exists() and not _still_writes(beat)
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Windows gives no notice to a program that is ended')
+def test_a_request_to_end_leaves_nothing(tmp_path, system_temp):
+    """a deployment that gives up on the test: the folder and the programs it runs go too"""
+    beat = tmp_path / 'beat'; code = f"""import runpy, sys
+m = runpy.run_path({PATH!r}); g = m['main'].__globals__
+class Slow(m['Library']):
+    version = '9.9.9'
+g['Library'] = Slow; g['PROMISES'][:] = [('0.1.0', 'slow', lambda lib: lib.process([sys.executable, '-c', {PARENT!r}, {str(beat)!r}]), False)]
+sys.exit(m['main']([]))"""
+    p = subprocess.Popen([sys.executable, '-c', code], stdout=subprocess.DEVNULL); limit = time.time() + 30
+    while not (beat.exists() and beat.read_text()) and time.time() < limit: time.sleep(.1)
+    p.send_signal(signal.SIGTERM); assert p.wait(30) == 128 + signal.SIGTERM and os.listdir(system_temp) == [] and not _still_writes(beat)
+
+
+def test_a_library_that_hangs_at_the_end_does_not_lose_the_report(smoke, monkeypatch):
+    """the result is most needed exactly when the library does not answer"""
+    class Hanging(_Fake):
+        @property
+        def devices(self): raise subprocess.TimeoutExpired('get devices', 180)
+        @devices.setter
+        def devices(self, value): pass
+        @property
+        def files(self): raise subprocess.TimeoutExpired('files', 180)
+    monkeypatch.setattr(smoke, 'Library', Hanging); monkeypatch.setattr(smoke, 'PROMISES', [('0.1.0', 'devices', lambda lib: lib.devices, False)])
+    d = smoke.run(sys.executable); assert d['failed_count'] == 1 and (d['devices'], d['file_count'], d['fingerprint']) == ([], 0, None)
+
+
+def test_a_process_without_its_card_fails_without_its_name(smoke):
+    """the result is made to be pasted in public"""
+    process = {'pid': 7, 'name': 'secret.exe', 'device': None}; lib = _Installed([_chip('gpu.0')], readings=[{'processes': [process]}, {'processes': [{**process, 'device': 'gpu.9'}]}])
+    with pytest.raises(AssertionError, match='gpu.9') as e: smoke.card_of_each_process(lib)
+    assert 'secret' not in str(e.value)

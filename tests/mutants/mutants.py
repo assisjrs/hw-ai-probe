@@ -198,6 +198,8 @@ MUTANTS = [
            'the programs of the smoke test leave files behind', (UNIT + 'test_smoke_script.py',)),
     Mutant('hw_ai_probe/smoke.py', " and screen_is_off(lib): dark", ": dark",
            'a library that no longer sees who uses an integrated GPU is approved', (UNIT + 'test_smoke_script.py',)),
+    Mutant('hw_ai_probe/smoke.py', "for pid in descendants(process.pid):", "for pid in ():",
+           'the smoke test leaves a job on the chip when it is ended', (UNIT + 'test_smoke_script.py',)),
     Mutant('hw_ai_probe/commands.py', "failed=lambda r: r['failed_count'] > 0", "failed=None",
            'a broken installation ends with exit code 0', (UNIT + 'test_console_smoke.py',)),
 ]
