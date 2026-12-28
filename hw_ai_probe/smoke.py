@@ -613,6 +613,23 @@ def address_of_each_card(lib):
     expect(all(ours == theirs for _, ours, theirs in pairs), 'the inventory and the tool of the card give different addresses', pairs)
 
 
+# ---------------- 0.8.0 ----------------
+
+@promise('0.8.0', 'run smoke-test tells a failure by its exit code and leaves nothing behind')
+def smoke_test_command(lib):
+    expect(('run', 'smoke-test') in {(r['verb'], r['resource']) for r in lib.data('api-resources')}, 'the command is not there')
+    lib.refuses('run', 'smoke-test', 'gpu.0', says='gpu.0'); lib.refuses('run', 'smoke-test', '--heavy', 'yes', says='--heavy')
+    # with three checks of its own instead of all of them, which would run this one again without end
+    code, result, left = lib.api('import contextlib, io, os, tempfile\nfrom hw_ai_probe import __main__, smoke\ntempfile.tempdir = root = tempfile.mkdtemp()\n'
+                                 'def good(lib): pass\ndef broken(lib): raise AssertionError("broken")\ndef absent(lib): raise smoke.Skip("absent")\n'
+                                 'smoke.PROMISES[:] = [("0.1.0", f.__name__, f, False) for f in (good, broken, absent)]\n'
+                                 'with contextlib.redirect_stdout(io.StringIO()) as out: code = __main__.main(["run", "smoke-test", "-o", "json"])\n'
+                                 'print(json.dumps([code, json.loads(out.getvalue()), os.listdir(root)]))')
+    lib.obeys(result, 'run smoke-test')
+    expect(code == 1 and [c['status'] for c in result['checks']] == ['PASS', 'FAIL', 'SKIP'], f'exit code {code}', result['checks'])
+    expect(not left, 'left behind', left)
+
+
 # ---------------- what changed since another version ----------------
 
 def differences(old, new, where):

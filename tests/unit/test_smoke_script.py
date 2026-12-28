@@ -315,3 +315,16 @@ def test_a_process_without_its_card_fails_without_its_name(smoke):
     process = {'pid': 7, 'name': 'secret.exe', 'device': None}; lib = _Installed([_chip('gpu.0')], readings=[{'processes': [process]}, {'processes': [{**process, 'device': 'gpu.9'}]}])
     with pytest.raises(AssertionError, match='gpu.9') as e: smoke.card_of_each_process(lib)
     assert 'secret' not in str(e.value)
+
+
+@pytest.mark.parametrize('code, checks, left, good', [(1, ['PASS', 'FAIL', 'SKIP'], [], True), (0, ['PASS', 'FAIL', 'SKIP'], [], False), (1, ['PASS', 'PASS', 'SKIP'], [], False),
+                                                      (1, ['PASS', 'FAIL', 'SKIP'], ['hw-ai-probe-smoke-x'], False)])
+def test_the_command_of_the_smoke_test_must_tell_a_failure_and_leave_nothing(smoke, code, checks, left, good):
+    """a published command that approves everything, or leaves its folder behind, would itself be approved"""
+    class Lib(_Installed):
+        def data(self, *args): return [{'verb': 'run', 'resource': 'smoke-test'}]
+        def refuses(self, *args, says=''): pass
+    lib = Lib([], readings=[code, {'checks': [{'status': s} for s in checks]}, left])
+    if good: smoke.smoke_test_command(lib)
+    else:
+        with pytest.raises(AssertionError): smoke.smoke_test_command(lib)
