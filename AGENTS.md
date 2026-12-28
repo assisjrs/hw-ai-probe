@@ -45,7 +45,8 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
     the smoke test runs on what was installed from there, and only then the same files go to PyPI, where it runs again. If a job fails,
     use "Re-run failed jobs", which keeps the files; a version that is on TestPyPI with other content needs a new number. Before the release, `tests/smoke/smoke.py` gets checks (`@promise`) that what
     the version adds works, as far as it can be seen from outside; the checks of the older versions stay, so that what worked keeps
-    working (ADR-0032). macOS does not block a release: before the tag, its job gets up to three tries on the commit of `main` to be
+    working (ADR-0032). A promise leaves `smoke.py` only when the version removes or breaks on purpose what it promised, in the same
+    change, and the CHANGELOG says why. macOS does not block a release: before the tag, its job gets up to three tries on the commit of `main` to be
     published. If it passes, go on; if no runner came, the project owner decides whether to publish; if the code failed, stop. A
     rehearsal does not wait for it.
   - `tests/guards/test_adrs.py` checks only what something else relies on (unique numbers, title, status, date, index,
