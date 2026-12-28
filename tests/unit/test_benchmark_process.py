@@ -26,9 +26,16 @@ def late(monkeypatch):
 
 
 def _gone(pid, wait_s=10):
-    end = time.time() + wait_s
-    while sentinel.process_alive(pid) and time.time() < end: time.sleep(.05)
-    return not sentinel.process_alive(pid)
+    ended = lambda: not sentinel.process_alive(pid) or processes.is_zombie(pid); limit = time.time() + wait_s
+    while not ended() and time.time() < limit: time.sleep(.05)
+    return ended()
+
+
+def _end(pid):
+    """ends a process that the test opened. Windows refuses to end one that is already ending (access denied): what counts is that it goes"""
+    try: os.kill(pid, signal.SIGTERM)
+    except OSError: pass
+    return _gone(pid)
 
 
 def test_it_gives_the_dict_of_the_command(child):
@@ -101,7 +108,7 @@ subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], stderr=
         with pytest.raises(Error, match=r'still running \(pid \d+\)') as e: bp.run('ai', timeout_s=900, echo=late)
         assert e.value.hint and int(e.value.message.split('pid ')[1].rstrip(')')) in left
     finally:
-        for pid in left: os.kill(pid, signal.SIGTERM)
+        assert all([_end(pid) for pid in left])
 
 
 def test_a_process_waiting_to_be_collected_has_ended(tmp_path):
