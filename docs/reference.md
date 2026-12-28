@@ -156,6 +156,9 @@ except Error as e: print(e.message, e.hint)          # a wrong option, a failure
   lists the processes that compute on the NVIDIA cards, each with its card in `device` (`gpu.0`). A process in two cards has a row for
   each. Without the inventory `device` is `null`, and `backend` and `index` still say the card, as in the `backends` of a device
   (ADR-0040). `memory_used_mb` of a process is `null` on Windows, where the driver does not tell it.
+- **`run smoke-test`:** each check runs the installed library in a process of its own, from a temporary folder that goes at the end. The progress goes to
+  stderr and the result to stdout. `python -m hw_ai_probe.smoke --help` has more options: another Python, the version expected, what
+  changed since another version (ADR-0045).
 - **`get device-processes`:** the programs that use each GPU and NPU now, one row for each program in each chip, also the ones that have the chip
   open and idle (ADR-0041). In Python, `device_processes.read()` (`from hw_ai_probe import device_processes`). An empty list means that nobody uses the chips;
   when nothing can be read, it raises `Error` with a hint.

@@ -284,13 +284,14 @@ python -m pytest tests -q                 # suíte completa: guardas, unidade, i
 python -m pytest tests/guards -q          # só as guardas
 ```
 
-**A versão instalada está sã nesta máquina?** Baixe o [smoke.py](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/tests/smoke/smoke.py) e rode com o Python em que a lib está instalada, sem clonar o repositório. Ele leva cerca de um minuto e termina com um resumo sem dados pessoais, pronto para colar numa issue. A `fingerprint` do resumo é igual em todo computador com o mesmo pacote, e `published` diz se os arquivos são os publicados no PyPI com aquela versão (`--offline` não usa a rede):
+**A versão instalada está sã nesta máquina?** O smoke test vem com a lib e serve em qualquer máquina, até só com CPU: o que ela não tem sai como `SKIP`, com o motivo. Leva cerca de um minuto, não usa a rede e apaga o que criou. O resultado não tem dados pessoais e pode ser colado numa issue; a `fingerprint` é igual em todo computador com o mesmo pacote:
 
 ```bash
-python smoke.py                        # o que já funcionava continua, e o que entrou funciona
-python smoke.py --python <python>      # a lib instalada em outro ambiente
-python smoke.py --heavy                # também os benchmarks: cada chip com runtime precisa dar resultado (minutos)
+hw run smoke-test                      # o que já funcionava continua, e o que entrou funciona
+hw run smoke-test --heavy              # também os benchmarks: cada chip com runtime precisa dar resultado (minutos)
 ```
+
+Na 0.7.0 e anteriores, ou se o comando nem abrir, baixe o [smoke.py](https://raw.githubusercontent.com/assisjrs/hw-ai-probe/main/hw_ai_probe/smoke.py) e rode `python smoke.py --python <python>`, com o Python em que a lib está instalada.
 
 Como contribuir e as regras do projeto: [CONTRIBUTING.md](https://github.com/assisjrs/hw-ai-probe/blob/main/CONTRIBUTING.md) · [AGENTS.md](https://github.com/assisjrs/hw-ai-probe/blob/main/AGENTS.md) · [Decisões de arquitetura (ADRs)](https://github.com/assisjrs/hw-ai-probe/blob/main/docs/adr/README.md) · [CHANGELOG.md](https://github.com/assisjrs/hw-ai-probe/blob/main/CHANGELOG.md) · [SECURITY.md](https://github.com/assisjrs/hw-ai-probe/blob/main/SECURITY.md)
 

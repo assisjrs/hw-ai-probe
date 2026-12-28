@@ -677,3 +677,33 @@ def register_sentinel(con):
                     raise Error(f'run lost: {now["problem"]}', f'no process of the run is alive to write an end; see: {con.name} get runs --log <file.jsonl>')
                 time.sleep(1); evs = sentinel.events(path, names[0])
         return common.sanitize(evs)
+
+
+SMOKE_FIELDS = {'version': 'the version tested', 'fingerprint': 'the same on every computer with the same package; null when the library runs from a source folder',
+                'file_count': 'files of the package with a known sha256', 'intact_file_count': 'how many of them are still as they were installed',
+                'system': 'the system, its release and the machine type', 'python_version': 'the Python the test ran with', 'devices': 'the chips found, with device and name',
+                'device': 'the id of a chip (gpu.0)', 'name': 'the name of a chip', 'heavy': 'whether every benchmark ran on every chip too', 'passed_count': 'checks that passed',
+                'failed_count': 'checks that failed: above 0, the exit code is 1', 'skipped_count': 'checks of something this machine does not have; not a failure',
+                'elapsed_s': 'the duration of the whole test', 'hint': 'what to do about a temporary folder that could not be removed; null when nothing was left',
+                'checks': 'one row for each check', 'since': 'the version that brought what the check looks at', 'check': 'what must work', 'status': 'PASS, FAIL or SKIP',
+                'detail': 'what was found (FAIL) or what the machine lacks (SKIP)'}
+
+
+def register_smoke(con):
+    """the smoke test of what is installed (ADR-0045): it runs apart, in processes of its own, and only the result comes here"""
+    @con.command('run', 'smoke-test', 'checks that this installation works on this machine, whatever its chips (about a minute; no network, and nothing stays): what the '
+                 'machine lacks is SKIP, and a FAIL makes the exit code 1; --heavy also runs every benchmark on every chip (minutes; run it when the chips are idle); '
+                 '--file <f.json> writes the result', columns={'checks': ('status', 'since', 'check', 'detail')}, fields=SMOKE_FIELDS, options=('file', 'heavy'),
+                 failed=lambda r: r['failed_count'] > 0)
+    def _smoke(names, options, rest):
+        from hw_ai_probe import smoke
+        if names: raise Error(f'run smoke-test takes no name: {names[0]}', 'it tests the whole installation; to measure one chip: run benchmark ai <device>')
+        heavy = options.get('heavy', False)
+        if heavy not in (True, False): raise Error(f'--heavy takes no value: {heavy}', f'use: {con.name} run smoke-test --heavy')
+        target = _file(options); config = common.config_path() if heavy and os.path.isfile(common.config_path()) else None        # a copy: the test never changes it
+        def show(r, position, total): print(f'{position}/{total} {r["status"]} {r["check"]}', file=sys.stderr, flush=True)
+        with _ending_on_signals():
+            try: r = smoke.run(heavy=heavy, config=config, show=show)
+            except smoke.NotInstalled as e: raise Error(f'no installed hw-ai-probe to test in this Python: {e}', 'install it first: pip install hw-ai-probe') from None
+        if target: _write_json(target, r)
+        return r

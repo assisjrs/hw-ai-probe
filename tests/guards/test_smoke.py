@@ -3,7 +3,7 @@ whether what it added works, and a script that imports the library or a third-pa
 import ast, os, re, sys
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
-SCRIPT = os.path.join(ROOT, 'tests', 'smoke', 'smoke.py')
+SCRIPT = os.path.join(ROOT, 'hw_ai_probe', 'smoke.py')
 
 
 def _tree():

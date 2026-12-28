@@ -1,6 +1,6 @@
 {
  "about": "The output contract of hw-ai-probe: every field of every machine-readable output (console -o json, files it writes, and the dicts of its Python API), its type and whether it may be null or absent. Naming: English snake_case; the same information has the same name in every output; a measure ends with its unit (see units), or is the pair value + unit when the unit varies (measurements); a count ends with _count; a point in time ends with _at and is ISO 8601 UTC ending in Z; a reference to a device is 'device' (its own id inside the inventory is 'id'); what is wrong is 'problem', what to do is 'hint'. Types: str, bool, count (a non-negative integer without unit: an index, a process id, a code, a level such as a PCIe generation, points such as a score, or a number of items — only the number of items is named *_count), int and num (measures), time (an _at string), raw (an object whose keys follow the naming rule, values free), [spec] (a list), {spec} (an object). '?' after the type: may be null. '*': may be absent. Changing a field changes the fingerprint pinned in the tests: bump version (and the inventory schema when the inventory changes) and migrate stored files.",
- "version": 5,
+ "version": 6,
  "inventory_schema": "hw-ai-probe/inventory/v3",
  "units": [
   "_mb",
@@ -286,6 +286,12 @@
    "peak_clock_mhz": "int?",
    "pcie_generation": "count?",
    "pcie_lane_count": "count?"
+  },
+  "smoke_check": {
+   "since": "str",
+   "check": "str",
+   "status": "str",
+   "detail": "str?"
   }
  },
  "outputs": {
@@ -587,6 +593,29 @@
    "power_profile_source": "str?",
    "screen_state": "str?",
    "elapsed_s": "num"
+  },
+  "run smoke-test": {
+   "version": "str",
+   "fingerprint": "str?",
+   "file_count": "count",
+   "intact_file_count": "count",
+   "system": "str",
+   "python_version": "str",
+   "devices": [
+    {
+     "device": "str",
+     "name": "str?"
+    }
+   ],
+   "heavy": "bool",
+   "passed_count": "count",
+   "failed_count": "count",
+   "skipped_count": "count",
+   "elapsed_s": "num",
+   "hint": "str?",
+   "checks": [
+    "smoke_check"
+   ]
   }
  },
  "measurements_schema": "hw-ai-probe/measurements/v2"

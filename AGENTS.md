@@ -43,10 +43,12 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
     comes from the tag: `.github/workflows/publish.yml` writes it into `VERSION` before building, whatever the file says. It
     publishes only when the repository variable `PUBLISH_PYPI` is `true` and the suite passes. Every version goes through TestPyPI first:
     the smoke test runs on what was installed from there, and only then the same files go to PyPI, where it runs again. If a job fails,
-    use "Re-run failed jobs", which keeps the files; a version that is on TestPyPI with other content needs a new number. Before the release, `tests/smoke/smoke.py` gets checks (`@promise`) that what
+    use "Re-run failed jobs", which keeps the files; a version that is on TestPyPI with other content needs a new number. Before the release, `hw_ai_probe/smoke.py` gets checks (`@promise`) that what
     the version adds works, as far as it can be seen from outside; the checks of the older versions stay, so that what worked keeps
     working (ADR-0032). A promise leaves `smoke.py` only when the version removes or breaks on purpose what it promised, in the same
-    change, and the CHANGELOG says why. macOS does not block a release: before the tag, its job gets up to three tries on the commit of `main` to be
+    change, and the CHANGELOG says why. The smoke test ships in the package, runs on each version installed and serves any machine
+    (ADR-0045): a check finds the chips at run time, names no brand and no path, is SKIP with the reason for what the machine does not have, passes
+    with a CPU only on Windows and on Linux, uses no network and leaves nothing behind. macOS does not block a release: before the tag, its job gets up to three tries on the commit of `main` to be
     published. If it passes, go on; if no runner came, the project owner decides whether to publish; if the code failed, stop. A
     rehearsal does not wait for it.
   - `tests/guards/test_adrs.py` checks only what something else relies on (unique numbers, title, status, date, index,
@@ -92,7 +94,7 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
 - **One responsibility per module** (SOLID): `inventory/` collects devices (one collector per OS, one plugin per backend),
   `benchmarks.py` measures memory and disk, `ai.py` measures the AI capability and computes the score,
   `concurrency.py`, `vram.py`, `image.py` and `video.py` measure one question each over `chips.py` (which chips, which runtime, the job
-  process and the conditions; the scripts of the jobs are the `JOBS` of each plugin), `custom.py` runs and measures a program of the caller,
+  process and the conditions; the scripts of the jobs are the `JOBS` of each plugin), `smoke.py` tests the installed package from outside, `custom.py` runs and measures a program of the caller,
   `compare.py` compares its answer with the expected one, `benchmark_process.py` runs any benchmark in a child process with a time limit, `usage.py`/`gpu_usage.py`
   read live usage, `power.py` reads the power source and profile, `screen.py` the state of the screen, `processes.py` reads the system processes and the memory of each one, `sentinel.py`
   watches runs, `run_memory.py` follows the memory a program takes while it runs, `measurements.py` reads and writes the measurements file, `contract.py` validates the outputs against
@@ -130,7 +132,7 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
 - **Tests live in three folders:** `tests/guards/` (guardrails, they run first; what each one protects is in the docstring of
   its file), `tests/unit/` (fake system data; most tests go here) and `tests/integration/` (the real machine; check format and
   self-checks only). A new test goes to the folder of its kind.
-  `tests/smoke/smoke.py` is not part of the suite: it is one script that anyone runs against an installed version (ADR-0032).
+  `hw_ai_probe/smoke.py` is not part of the suite: it is the smoke test that ships in the package (`run smoke-test`, ADR-0045).
   `tests/smoke/rehearse.py --keep <folder>` rehearses a version on a machine (build, suite, smoke test) and removes what it made. A test leaves
   nothing behind: the temporary folder of the system is a folder of its own in each test (`tests/conftest.py`).
   A guard protects a promise that a machine can decide, that an innocent change elsewhere can break, and that nothing else

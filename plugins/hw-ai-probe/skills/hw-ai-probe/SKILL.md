@@ -27,13 +27,14 @@ for example).
 2. If the command is not found right after installing, call it by its full path: `~/.local/bin/hw-ai-probe` on Linux,
    `$HOME\.local\bin\hw-ai-probe.exe` on Windows.
 3. Check with something light: `hw-ai-probe version`, then `hw-ai-probe get devices -o json`. Never use `run benchmark ai` as an
-   install test.
+   install test. To check the whole installation (about a minute, any machine): `hw-ai-probe run smoke-test -o json`; `SKIP` is something
+   the machine does not have, not a failure.
 
 ## Ask the tool, not this file
 The tool documents itself, for the version that is installed. This file only says what the tool cannot say about itself.
 - `hw-ai-probe api-resources -o json`: every command, what it does and the options it takes.
 - `hw-ai-probe explain <resource> -o json`: the meaning of every field of `devices`, `capability`, `usage`, `processes`, `device-processes`, `benchmark`, `runs`,
-  `health`, `config` or `skill`. Run it before you interpret an output for the first time.
+  `health`, `config`, `skill` or `smoke-test`. Run it before you interpret an output for the first time.
 - If the tool and this file ever differ, the tool wins.
 
 ## How to use it
@@ -64,7 +65,7 @@ Always add `-o json` and read the data; the field names are stable.
   `hw-ai-probe set backend-python <backend> <python>`
 
 On an error the exit code is 2 and the JSON is `{"error": "...", "hint": "..."}`: follow the hint. Exit code 1 is an unexpected
-failure.
+failure or, in `run smoke-test`, a check that failed.
 
 Nothing is written unless you pass `--file`, `--folder` or `--log`, or use the two `set` commands (they write the library
 configuration, shown by `get config`).

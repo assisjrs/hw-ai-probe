@@ -11,7 +11,8 @@ from hw_ai_probe import benchmarks, contract, inventory, sentinel, usage
 FINGERPRINTS = {1: '9c65a682b967394b', 2: '6eba5a7b27d072f9',   # 2: temperatures and power profile (ADR-0018), the LLM size band (ADR-0021)
                 3: '2db6124e71fc433f',   # 3: the concurrency, vram, image and video benchmarks (ADR-0026 to ADR-0029), the benchmark of a given program (ADR-0030), the screen (ADR-0031), the commit and the processes (ADR-0033)
                 4: 'e73cb712d9fc9cce',   # 4: the memory peak of a run (ADR-0034)
-                5: '954c67e94e7ed3ee'}   # 5: the card of each process (ADR-0040), the programs that use each chip (ADR-0041), the PCI address of each card read (ADR-0042)
+                5: '954c67e94e7ed3ee',   # 5: the card of each process (ADR-0040), the programs that use each chip (ADR-0041), the PCI address of each card read (ADR-0042)
+                6: 'de31be3bf2072f84'}   # 6: the smoke test (ADR-0045)
 
 CHIP_BENCHMARKS = tuple(f'run benchmark {b}' for b in ('concurrency', 'image', 'video', 'vram'))
 
@@ -92,7 +93,7 @@ def test_explain_fields_exist_in_the_contract():
     con = main.console()
     for resource, output in (('devices', 'get devices'), ('usage', 'get usage'), ('processes', 'get processes'), ('device-processes', 'get device-processes'), ('capability', 'get capability'),
                            ('benchmark', 'run benchmark memory'), ('runs', 'get runs'), ('health', 'get health'),
-                           ('config', 'get config'), ('skill', 'get skill')):
+                           ('config', 'get config'), ('skill', 'get skill'), ('smoke-test', 'run smoke-test')):
         combined = {'benchmark': ('run benchmark disk', 'run benchmark ai', 'run benchmark custom', *CHIP_BENCHMARKS), 'runs': ('logs run',),
                     'devices': ('inventory', 'scan devices --file')}.get(resource, ())   # explain joins the commands of the resource
         fields = contract.fields(output).union(*(contract.fields(j) for j in combined))
@@ -107,7 +108,7 @@ def test_every_output_field_has_an_explain_entry():
     con = main.console()
     for resource, outputs in (('devices', ('get devices', 'inventory', 'scan devices --file')), ('usage', ('get usage',)), ('processes', ('get processes',)),
                             ('device-processes', ('get device-processes',)),
-                            ('capability', ('get capability',)), ('runs', ('get runs', 'logs run')), ('health', ('get health',)), ('config', ('get config',)), ('skill', ('get skill',)),
+                            ('capability', ('get capability',)), ('runs', ('get runs', 'logs run')), ('health', ('get health',)), ('config', ('get config',)), ('skill', ('get skill',)), ('smoke-test', ('run smoke-test',)),
                             ('benchmark', ('run benchmark memory', 'run benchmark disk', 'run benchmark ai', 'run benchmark custom', *CHIP_BENCHMARKS))):
         missing = set().union(*(contract.fields(s) for s in outputs)) - set(con.explain(resource)['fields'])
         assert not missing, (resource, missing)

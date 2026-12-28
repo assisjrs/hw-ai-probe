@@ -3,7 +3,7 @@
 Data: 2026-12-23
 
 ## Status
-Aceito
+Substituído por ADR-0045
 
 ## Contexto
 A suíte roda sobre o código do repositório. Ela não vê o que chega a quem instala: um arquivo que ficou fora do pacote, um comando que

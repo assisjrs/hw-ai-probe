@@ -6,6 +6,16 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+### Added
+- **`run smoke-test`, to check that the library works on your machine (ADR-0045):** the smoke test was a file to download from the
+  repository. It now comes with the package and serves any machine, with a CPU only too: what the machine does not have is `SKIP`, with
+  the reason. A failure makes the exit code 1. It takes about a minute, uses no network and removes what it made. `--heavy` also runs every
+  benchmark on every chip. The output contract goes to version 6, which only adds this output.
+
+### Changed
+- **`smoke.py` no longer asks PyPI whether the files are the published ones:** `--published`, `--offline` and the `published` line of the
+  summary are gone, and in the file of `--file` the fields have the names of `run smoke-test -o json`. The `fingerprint` stays.
+
 ## [0.7.0] - 2026-12-28
 
 This version says who uses each chip: the programs on every GPU and NPU of a Windows machine, and on the NVIDIA cards of a Linux one. It

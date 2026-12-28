@@ -34,7 +34,7 @@ def remove(folder, wait_s=CLEAN_WAIT_S):
 def steps(work, keep, ref, heavy, config):
     """[(name, command, folder it runs in)], in order; each one needs the ones before it"""
     clone, wheels = work / 'clone', work / 'wheel'; built, installed = work / 'suite' / PYTHON, work / 'installed' / PYTHON
-    smoke = [installed, clone / 'tests/smoke/smoke.py', '--offline', '--file', keep / 'smoke.json', *(['--heavy'] if heavy else []), *(['--config', config] if config else [])]
+    smoke = [sys.executable, '-I', ROOT / 'hw_ai_probe/smoke.py', '--python', installed, '--file', keep / 'smoke.json', *(['--heavy'] if heavy else []), *(['--config', config] if config else [])]
     return [('clone', ['git', 'clone', '-q', '--no-hardlinks', ROOT, clone], work), ('checkout', ['git', 'checkout', '-q', ref], clone),
             ('environments', [sys.executable, '-c', 'import sys, venv; [venv.create(p, with_pip=True) for p in sys.argv[1:]]', work / 'suite', work / 'installed'], work),
             ('tools', [built, '-m', 'pip', 'install', '-q', 'build', 'pytest', 'numpy'], work),

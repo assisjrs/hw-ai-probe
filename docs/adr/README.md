@@ -38,7 +38,7 @@ não é óbvia pela leitura.
 | [0029](0029-video-pelo-ffmpeg.md) | O motor de vídeo de cada chip é medido pelo ffmpeg | Aceito |
 | [0030](0030-programa-de-quem-chama.md) | Um benchmark roda o programa de quem chama e confere a resposta | Aceito |
 | [0031](0031-estado-da-tela-na-medida.md) | O resultado de cada benchmark diz se a tela estava ligada | Aceito |
-| [0032](0032-smoke-test-da-versao-instalada.md) | A versão instalada passa por um smoke test, que cresce a cada versão | Aceito |
+| [0032](0032-smoke-test-da-versao-instalada.md) | A versão instalada passa por um smoke test, que cresce a cada versão | Substituído por ADR-0045 |
 | [0033](0033-memoria-que-o-sistema-ainda-promete.md) | A memória livre inclui o que o sistema ainda pode prometer aos programas | Aceito |
 | [0034](0034-pico-de-memoria-das-execucoes.md) | Cada execução vigiada pode guardar o seu pico de memória | Aceito |
 | [0035](0035-runtime-so-mede-chip-para-o-qual-foi-feito.md) | Um runtime só mede o chip para o qual foi feito, salvo quando pedido | Aceito |
@@ -51,3 +51,4 @@ não é óbvia pela leitura.
 | [0042](0042-placas-iguais-pelo-endereco-pci.md) | No Windows, a leitura de cada placa é ligada pelo endereço PCI | Aceito |
 | [0043](0043-indice-de-placas-iguais.md) | O índice de cada runtime vai para a placa de mesmo endereço PCI | Aceito |
 | [0044](0044-placas-iguais-no-vulkan-openvino-e-rocm.md) | Vulkan, OpenVINO e ROCm também ligam placas iguais pelo endereço PCI | Aceito |
+| [0045](0045-smoke-test-dentro-do-pacote.md) | O smoke test vai no pacote e serve em qualquer máquina | Aceito |
