@@ -1,5 +1,5 @@
 """The programs that use each GPU and NPU (device_processes.read and get device-processes). FAKE counters, adapters and processes here."""
-import io, json
+import io, json, threading
 
 import pytest
 
@@ -76,6 +76,15 @@ def test_no_counter_is_an_error_not_an_empty_list():
     """an empty list says that nobody uses the chips; in a sandbox without the counters nothing was read"""
     with pytest.raises(Error) as e: windows([])
     assert 'counters' in e.value.message and e.value.hint
+
+
+def test_the_sources_are_read_at_the_same_time():
+    """the tool of a card can take longer than the counters: one after the other, a reading took up to 2.2 s on a laptop, and the load of the card
+    and that of its programs were of different moments. Here each source only answers when all of them were asked"""
+    asked = threading.Barrier(5, timeout=5)
+    def source(data): return lambda: (asked.wait(), data)[1]
+    rows = device_processes.read(system='Windows', counters=source([engine(10, CARD, 1.0)]), dxgi=source(DXGI), dxcore=source([]), readings=source([]), names=source(NAMES))
+    assert rows == [row('gpu.0', 10, 1.0, None, None)]
 
 
 def test_the_counters_of_the_programs_are_not_those_of_the_chips():
