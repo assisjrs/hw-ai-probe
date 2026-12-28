@@ -123,17 +123,19 @@ class Console:
         self._order = []
 
     def command(self, verb, resource, help_text, aliases=(), columns=None, fields=None, options=None, text=None, names=(), takes_command=False,
-                options_by_name=None):
+                options_by_name=None, failed=None):
         """columns: those of the default table (-o wide and json show all of them); fields: {field: what it is}, for explain; options: the
         options the command accepts (with '_' in place of '-'): an option outside them is an error; None = accepts any; text: the field
         that holds a document, printed as is in table mode (JSON keeps the whole object); names: the fixed names the command takes
         (offered by Tab completion); takes_command: it runs the command given after -- (any other command refuses one);
         options_by_name: {name: its options}, when the first name decides the options (Tab offers only those after that name; the
-        command itself refuses the others)"""
+        command itself refuses the others); failed: a function of the data that says whether what it tells is a failure: the data comes
+        out all the same, with exit code 1"""
         def register_fn(f):
             c = {'f': f, 'help': help_text, 'resource': resource, 'aliases': tuple(aliases), 'columns': columns, 'fields': dict(fields or {}),
                  'options': None if options is None else tuple(options), 'text': text, 'names': tuple(names),
-                 'takes_command': takes_command, 'options_by_name': {n: tuple(o) for n, o in (options_by_name or {}).items()}}
+                 'takes_command': takes_command, 'options_by_name': {n: tuple(o) for n, o in (options_by_name or {}).items()},
+                 'failed': failed or (lambda data: False)}
             for r in (resource, *aliases): self._cmds[(verb, r)] = c
             self._order.append((verb, resource)); return f
         return register_fn
@@ -215,26 +217,26 @@ class Console:
         raise Error(f'unsupported shell: {shell}', 'use: completion powershell or completion bash')
 
     def _execute(self, argv):
-        """(data, format, table columns, header)"""
+        """(data, format, table columns, header, exit code)"""
         pos, op, fmt, rest = _parse_argv(argv)
         header = not op.get('no_headers')
-        if not pos and op.get('version'): return {'name': self.name, 'version': self.version}, fmt, None, header
-        if not pos or pos[0] in ('help', '-h'): return self.help(), 'table', None, header
-        if pos[0] == 'api-resources': return self.resources(), fmt, None, header
-        if pos[0] == 'version': return {'name': self.name, 'version': self.version}, fmt, None, header
+        if not pos and op.get('version'): return {'name': self.name, 'version': self.version}, fmt, None, header, 0
+        if not pos or pos[0] in ('help', '-h'): return self.help(), 'table', None, header, 0
+        if pos[0] == 'api-resources': return self.resources(), fmt, None, header, 0
+        if pos[0] == 'version': return {'name': self.name, 'version': self.version}, fmt, None, header, 0
         if pos[0] == 'explain':
             if len(pos) < 2: raise Error('missing resource', f'usage: {self.name} explain <resource>  (see: {self.name} api-resources)')
-            return self.explain(pos[1]), fmt, None, header
+            return self.explain(pos[1]), fmt, None, header, 0
         if pos[0] == 'completion':
             if len(pos) < 2: raise Error('missing shell', f'usage: {self.name} completion {"|".join(self.SHELLS)}')
-            return self.completion(pos[1]), 'table', None, header
+            return self.completion(pos[1]), 'table', None, header, 0
         verb, resource, names = pos[0], (pos[1] if len(pos) > 1 else ''), pos[2:]
         if (verb, resource) not in self._cmds:
             raise Error(f'unknown command: {verb} {resource}'.rstrip(), f'list the commands with: {self.name} api-resources')
         c = self._cmds[(verb, resource)]
         if op.get('help') or '-h' in names:
             return {'command': f'{self.name} {verb} {c["resource"]}', 'help': c['help'],
-                    'options': ' '.join(f'--{o.replace("_", "-")}' for o in c['options'] or ()) or None}, fmt, None, header
+                    'options': ' '.join(f'--{o.replace("_", "-")}' for o in c['options'] or ()) or None}, fmt, None, header, 0
         if c['options'] is not None:
             outside = [o for o in op if o not in c['options'] and o not in GLOBAL_OPTIONS]
             if outside:
@@ -243,9 +245,9 @@ class Console:
                 raise Error(f'unknown option: --{outside[0].replace("_", "-")}', f'{self.name} {verb} {c["resource"]} {takes}')
         if rest and not c['takes_command']:
             raise Error(f'unexpected command after --: {" ".join(rest)}', f'{self.name} {verb} {c["resource"]} takes no command after --')
-        data = c['f'](names, op, rest)
-        if c['text'] and fmt != 'json' and isinstance(data, dict) and c['text'] in data: return data[c['text']].rstrip('\n'), fmt, None, header
-        return data, fmt, (_wide(c['columns']) if fmt == 'wide' else c['columns']), header
+        data = c['f'](names, op, rest); code = 1 if c['failed'](data) else 0
+        if c['text'] and fmt != 'json' and isinstance(data, dict) and c['text'] in data: return data[c['text']].rstrip('\n'), fmt, None, header, code
+        return data, fmt, (_wide(c['columns']) if fmt == 'wide' else c['columns']), header, code
 
     def run(self, argv=None, output=None, errors=None):
         output, errors = _utf8(output or sys.stdout), _utf8(errors or sys.stderr)
@@ -253,7 +255,7 @@ class Console:
         before = argv[:argv.index('--')] if '--' in argv else argv          # the chosen format also applies to a parsing error
         fmt = 'json' if ('--output=json' in before or any(before[i] in ('-o', '--output') and before[i + 1:i + 2] == ['json'] for i in range(len(before)))) else 'table'
         try:
-            data, fmt, columns, header_row = self._execute(argv)
+            data, fmt, columns, header_row, code = self._execute(argv)
         except Error as e:
             from hw_ai_probe.inventory.common import sanitize          # the error too, without the user folder
             e.message, e.hint = sanitize(e.message), sanitize(e.hint)
@@ -266,9 +268,9 @@ class Console:
             if fmt == 'json': print(json.dumps({'error': msg, 'hint': None}), file=output)
             else: print(f'error: {msg}', file=errors)
             return 1
-        if data is None: return 0
+        if data is None: return code
         if fmt == 'json': print(json.dumps(data, indent=1, default=str), file=output)       # ASCII: readable in any code page
         elif isinstance(data, list): print(table(data, columns, header_row), file=output)
         elif isinstance(data, dict): print(key_value(data, columns=columns, header_row=header_row), file=output)
         else: print(data, file=output)
-        return 0
+        return code

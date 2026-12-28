@@ -188,12 +188,18 @@ MUTANTS = [
     Mutant('hw_ai_probe/contract.py', "for k in value if k not in spec]", "for k in ()]", 'a field outside the contract goes unnoticed', (UNIT + 'test_contract_validator.py',)),
     Mutant('hw_ai_probe/measurements.py', "    os.replace(tmp, path)\n", "", 'the measurements are never written to their file', (UNIT + 'test_measurements.py',)),
     # the smoke test: a version that broke a chip is not approved
-    Mutant('tests/smoke/smoke.py', "expect(not failed, 'chips that gave no result', *failed)", "expect(len(failed) < len(rows), 'chips that gave no result', *failed)",
+    Mutant('hw_ai_probe/smoke.py', "expect(not failed, 'chips that gave no result', *failed)", "expect(len(failed) < len(rows), 'chips that gave no result', *failed)",
            'one chip that works approves a version that broke another', (UNIT + 'test_smoke_script.py',)),
-    Mutant('tests/smoke/smoke.py', "if unsupported: raise Skip(", "if len(unsupported) == len(rows): raise Skip(",
+    Mutant('hw_ai_probe/smoke.py', "if unsupported: raise Skip(", "if len(unsupported) == len(rows): raise Skip(",
            'a chip that nothing measured passes in silence', (UNIT + 'test_smoke_script.py',)),
-    Mutant('tests/smoke/smoke.py', "if not unseen and not any(seen):", "if not unseen and not seen:",
+    Mutant('hw_ai_probe/smoke.py', "if unseen or any(seen): continue", "if unseen or seen: continue",
            'a program at 0% in every reading passes for the one that keeps the chip busy', (UNIT + 'test_smoke_script.py',)),
+    Mutant('hw_ai_probe/smoke.py', "self.env.update(dict.fromkeys(('TMPDIR', 'TEMP', 'TMP'), str(temp)))", "pass",
+           'the programs of the smoke test leave files behind', (UNIT + 'test_smoke_script.py',)),
+    Mutant('hw_ai_probe/smoke.py', " and screen_is_off(lib): dark", ": dark",
+           'a library that no longer sees who uses an integrated GPU is approved', (UNIT + 'test_smoke_script.py',)),
+    Mutant('hw_ai_probe/commands.py', "failed=lambda r: r['failed_count'] > 0", "failed=None",
+           'a broken installation ends with exit code 0', (UNIT + 'test_console_smoke.py',)),
 ]
 
 

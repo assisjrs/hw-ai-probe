@@ -1,10 +1,10 @@
 """The parts of the black-smoke smoke test that a run on one machine does not show: what counts as failed, what is hidden from the summary, what
 is a difference between two versions (ADR-0032)"""
-import hashlib, importlib.util, io, json, os, re, zipfile
+import importlib.util, json, os, pathlib, re, sys
 
 import pytest
 
-PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'smoke', 'smoke.py')
+PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'hw_ai_probe', 'smoke.py')
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def test_a_release_candidate_owes_what_its_version_promises(smoke):
 
 def test_the_summary_hides_who_and_where(smoke, monkeypatch):
     """the summary is made to be pasted in public; the JSON of a failure has the backslashes of Windows doubled"""
-    monkeypatch.setattr(smoke.os.path, 'expanduser', lambda p: 'C:\\Users\\maria'); monkeypatch.setattr(smoke.socket, 'gethostname', lambda: 'DESK-9'); monkeypatch.setattr(smoke.getpass, 'getuser', lambda: 'maria')
+    monkeypatch.setattr(smoke.os.path, 'expanduser', lambda p: 'C:\\Users\\maria'); monkeypatch.setattr(smoke.platform, 'node', lambda: 'DESK-9'); monkeypatch.setattr(smoke.getpass, 'getuser', lambda: 'maria')
     clean = smoke.cleaner('C:\\Users\\maria\\Temp\\x')
     text = clean('C:\\Users\\maria\\Temp\\x\\a "C:\\\\Users\\\\maria\\\\b" c:/users/maria/c desk-9 Maria marianne')
     assert 'desk-9' not in text.lower() and text.endswith('<user> marianne') and text.lower().count('maria') == 1, text
@@ -109,40 +109,6 @@ def test_the_fingerprint_depends_only_on_the_published_files(smoke):
     assert smoke.fingerprint(linux) != smoke.fingerprint([['hw_ai_probe/a.py', 'z'], *linux[1:]]) != smoke.fingerprint([['hw_ai_probe/c.py', 'x'], *linux[1:]])
 
 
-def _index(smoke, monkeypatch, wheel, sha=None):
-    """an index that has one version, 9.9.9, whose wheel is these bytes; any other address answers as PyPI does for what it does not have"""
-    def fetch(url):
-        if url == 'https://pypi.org/pypi/hw-ai-probe/9.9.9/json':
-            return json.dumps({'urls': [{'packagetype': 'sdist'}, {'packagetype': 'bdist_wheel', 'url': 'https://files/w.whl', 'digests': {'sha256': sha or hashlib.sha256(wheel).hexdigest()}}]}).encode()
-        if url == 'https://files/w.whl': return wheel
-        raise smoke.urllib.error.HTTPError(url, 404, 'Not Found', None, None)
-    monkeypatch.setattr(smoke, 'fetch', fetch)
-
-
-@pytest.fixture
-def wheel():
-    f = io.BytesIO()
-    with zipfile.ZipFile(f, 'w') as z: z.writestr('hw_ai_probe-9.9.9.dist-info/RECORD', 'hw_ai_probe/a.py,sha256=AAA,1\nhw_ai_probe/b.py,sha256=BBB,1\nhw_ai_probe-9.9.9.dist-info/RECORD,,\n')
-    return f.getvalue()
-
-
-def test_a_package_built_from_main_is_not_the_published_one(smoke, monkeypatch, wheel):
-    """it has the same version number and agrees with its own record: only the index tells them apart. A file more or less counts too"""
-    _index(smoke, monkeypatch, wheel); same = [['hw_ai_probe/b.py', 'BBB'], ['hw_ai_probe/a.py', 'AAA']]
-    assert smoke.against_index(same, '9.9.9') == ('same', 'the same files as PyPI')
-    for files, name in (([['hw_ai_probe/a.py', 'XXX'], same[0]], 'a.py'), (same[:1], 'a.py'), ([*same, ['hw_ai_probe/new.py', 'N']], 'new.py')):
-        state, text = smoke.against_index(files, '9.9.9'); assert state == 'different' and name in text, text
-
-
-def test_without_the_index_nothing_is_claimed(smoke, monkeypatch, wheel):
-    """no network, a version that is not published and a download that arrived broken are "not checked", never "same" nor "different" """
-    _index(smoke, monkeypatch, wheel); files = [['hw_ai_probe/a.py', 'AAA']]
-    assert smoke.against_index(files, '1.0.0')[0] == 'not checked' and smoke.against_index(files, '9.9.9', ('testpypi',))[0] == 'not checked'
-    _index(smoke, monkeypatch, wheel, sha='0' * 64); assert smoke.against_index(files, '9.9.9')[0] == 'not checked'
-    def offline(url): raise smoke.urllib.error.URLError('no route')
-    monkeypatch.setattr(smoke, 'fetch', offline); assert smoke.against_index(files, '9.9.9')[0] == 'not checked'
-
-
 class _Installed:
     """an installed library that answers with fake data: {first words of a command or of a piece of Python: its answer}"""
     def __init__(self, devices, **answers): self.devices, self.answers = devices, answers
@@ -153,7 +119,7 @@ class _Installed:
 
 
 def _chip(name, slot=None, **backends):
-    return {'id': name, 'type': name.split('.')[0], 'raw': {'pci_slot': slot}, 'backends': [{'name': b, **where} for b, where in backends.items()]}
+    return {'id': name, 'type': name.split('.')[0], 'shared_memory': False, 'raw': {'pci_slot': slot}, 'backends': [{'name': b, **where} for b, where in backends.items()]}
 
 
 def test_two_cards_with_the_same_index_fail(smoke):
@@ -198,3 +164,84 @@ def test_a_chip_that_could_not_be_loaded_is_skipped_by_name(smoke, monkeypatch):
     with pytest.raises(smoke.Skip, match='npu.0'): smoke.program_at_work(_Installed([_chip('npu.0')], rows=[]))
     monkeypatch.setattr(smoke.sys, 'platform', 'linux')
     with pytest.raises(smoke.Skip, match='Windows'): smoke.program_at_work(_Installed([_chip('npu.0')], rows=[]))
+
+
+@pytest.mark.parametrize('screen, chip_type, shared, result', [('off', 'gpu', True, 'skip'), ('on', 'gpu', True, 'fail'), ('off', 'gpu', False, 'fail'), ('off', 'npu', True, 'fail')])
+def test_an_integrated_gpu_at_0_with_the_screen_off_is_not_a_failure(smoke, monkeypatch, screen, chip_type, shared, result):
+    """Windows gives 0% to a busy integrated GPU while the screen is off: on a laptop with the lid closed a sane version was failed"""
+    monkeypatch.setattr(smoke.sys, 'platform', 'win32'); chip = {**_chip(f'{chip_type}.0', openvino={}), 'shared_memory': shared}
+    lib = _Installed([chip], rows=[], readings=screen)
+    def load(lib, name, look, *more): lib.answers['rows'] = [{'device': name, 'pid': 2, 'utilization_pct': 0.0}]; look(); lib.answers['rows'] = []; return True
+    monkeypatch.setattr(smoke, 'under_load', load)
+    with pytest.raises(smoke.Skip if result == 'skip' else AssertionError, match=f'{chip_type}.0'): smoke.program_at_work(lib)
+
+
+@pytest.mark.parametrize('usage, result', [([None, None], 'skip'), ([None, 3.0], 'fail'), ([None, 97.0], None)])
+def test_a_card_that_does_not_tell_its_usage_is_skipped(smoke, monkeypatch, usage, result):
+    """a virtual or a partitioned card has no usage to read: unknown is not 0%"""
+    lib = _Installed([_chip('gpu.0', cuda={'index': 0})], rows=[])
+    def load(lib, chip, look, *more):
+        for u in usage: lib.answers['rows'] = [{'device': chip, 'utilization_pct': u}]; look()
+        return True
+    monkeypatch.setattr(smoke, 'under_load', load)
+    if result is None: smoke.cuda_usage(lib)
+    else:
+        with pytest.raises(smoke.Skip if result == 'skip' else AssertionError, match='gpu.0'): smoke.cuda_usage(lib)
+
+
+def test_the_programs_it_runs_leave_their_files_in_the_folder_that_goes(smoke, tmp_path):
+    """a runtime that dies in the middle leaves its temporary files: outside the work folder nobody would remove them"""
+    lib = smoke.Library(sys.executable, tmp_path / 'work')
+    made = pathlib.Path(lib.api('import tempfile\nprint(json.dumps(tempfile.mkdtemp()))'))
+    assert made.is_dir() and (tmp_path / 'work').resolve() in made.resolve().parents
+
+
+def test_a_check_that_fails_under_load_does_not_leave_the_job_running(smoke, monkeypatch, tmp_path):
+    """the job would keep the chip busy, and the folder in use, after the end of the test"""
+    started = []; real = smoke.subprocess.Popen
+    def popen(command, **options): started.append(real([sys.executable, '-c', 'import time; time.sleep(1)'], **options)); return started[0]
+    monkeypatch.setattr(smoke.subprocess, 'Popen', popen); lib = smoke.Library(sys.executable, tmp_path / 'work')
+    def look(): raise AssertionError('broken')
+    with pytest.raises(AssertionError, match='broken'): smoke.under_load(lib, 'gpu.0', look)
+    assert started[0].returncode == 0
+
+
+class _Fake(_Installed):
+    """what run() makes of a Python: an installed library with one chip, that leaves a file behind"""
+    version, files = '9.9.9', [['hw_ai_probe/a.py', 'AAA', 'AAA'], ['hw_ai_probe/b.py', 'BBB', None]]
+    def __init__(self, python, work, config=None):
+        super().__init__([{**_chip('cpu.0'), 'name': 'Some CPU'}]); self.config = config; self.work = pathlib.Path(work); self.work.mkdir(); (self.work / 'left').write_text('x')
+
+
+def _run(smoke, monkeypatch, *functions, **options):
+    monkeypatch.setattr(smoke, 'Library', _Fake); monkeypatch.setattr(smoke, 'PROMISES', [('0.1.0', f.__name__, f, f.__name__ == 'slow') for f in functions])
+    return smoke.run(sys.executable, **options)
+
+
+def test_the_result_follows_the_contract_and_nothing_stays(smoke, monkeypatch, system_temp):
+    """it is what `run smoke-test -o json` gives; a check that needs time runs only when asked"""
+    from hw_ai_probe import contract
+    def good(lib): pass
+    def broken(lib): raise AssertionError(f'see {lib.work}')
+    def absent(lib): raise smoke.Skip('no card')
+    def slow(lib): pass
+    seen = []; d = _run(smoke, monkeypatch, good, broken, absent, slow, show=lambda r, position, total: seen.append((r['check'], position, total)))
+    assert contract.validate(d, 'run smoke-test') == [] and (d['passed_count'], d['failed_count'], d['skipped_count']) == (1, 1, 1)
+    assert seen == [('good', 1, 3), ('broken', 2, 3), ('absent', 3, 3)] and str(system_temp) not in json.dumps(d) and d['hint'] is None
+    assert (d['file_count'], d['intact_file_count'], d['devices']) == (2, 1, [{'device': 'cpu.0', 'name': 'Some CPU'}]) and os.listdir(system_temp) == []
+    assert _run(smoke, monkeypatch, good, slow, heavy=True)['passed_count'] == 2
+
+
+def test_a_folder_that_could_not_be_removed_is_told(smoke, monkeypatch, system_temp):
+    """a program still holding a file on Windows: the folder stays, and saying nothing would leave it there for good"""
+    real = smoke.tempfile.TemporaryDirectory
+    class Held(real):
+        def cleanup(self): self._finalizer.detach()
+    monkeypatch.setattr(smoke.tempfile, 'TemporaryDirectory', Held)
+    d = _run(smoke, monkeypatch, lambda lib: None); [left] = os.listdir(system_temp); assert left in d['hint']
+
+
+def test_another_version_than_the_expected_fails(smoke, monkeypatch):
+    """a deployment that installed the wrong one: its promises are the ones of the version that should be there"""
+    d = _run(smoke, monkeypatch, expected='9.9.8'); assert d['failed_count'] == 1 and 'found 9.9.9' in d['checks'][0]['detail']
+    assert _run(smoke, monkeypatch, expected='9.9.9')['passed_count'] == 1

@@ -32,7 +32,7 @@ jobs:
           INDEX: ${{ inputs.index }}
           SIMPLE: ${{ inputs.index == 'testpypi' && 'https://test.pypi.org/simple/' || 'https://pypi.org/simple/' }}
         run: |
-          mkdir "$RUNNER_TEMP/outside" && cp tests/smoke/smoke.py dist/*.whl "$RUNNER_TEMP/outside" && cd "$RUNNER_TEMP/outside"
+          mkdir "$RUNNER_TEMP/outside" && cp tests/smoke/published.py dist/*.whl "$RUNNER_TEMP/outside" && cd "$RUNNER_TEMP/outside"
           python -c "import glob, hashlib, sys; print(f'hw-ai-probe=={sys.argv[1]} --hash=sha256:' + hashlib.sha256(open(glob.glob('*.whl')[0], 'rb').read()).hexdigest())" "$VERSION" > wanted.txt
           cat wanted.txt
           python -m venv venv
@@ -42,4 +42,5 @@ jobs:
             then break; fi
             echo "attempt $attempt: the index does not give this file yet"; sleep 30
           done
-          "$PY" smoke.py --expect "$VERSION" --published "$INDEX"
+          "$PY" -I -m hw_ai_probe.smoke --expect "$VERSION"
+          "$PY" published.py "$INDEX"

@@ -390,3 +390,12 @@ def test_output_option_accepts_equals_form(con, capsys):
     assert code == 2 and 'unknown output format: xml' in err
     code, _, err = _run_cmd(con, capsys, 'get', 'chips', '--output=')
     assert code == 2 and 'missing format after -o' in err
+
+
+def test_a_command_whose_answer_is_a_failure_exits_with_1(con, capsys):
+    """the data comes out whole, and a script still learns from the exit code that something in it failed"""
+    @con.command('run', 'check', 'checks something', failed=lambda data: data['failed_count'] > 0)
+    def _check(names, options, rest): return {'failed_count': int(names[0])}
+    assert _run_cmd(con, capsys, 'run', 'check', '0')[0] == 0
+    code, out, err = _run_cmd(con, capsys, 'run', 'check', '2', '-o', 'json'); assert code == 1 and json.loads(out) == {'failed_count': 2} and err == ''
+    assert _run_cmd(con, capsys, 'run', 'check', '--help')[0] == 0

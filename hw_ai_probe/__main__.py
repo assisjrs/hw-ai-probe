@@ -13,6 +13,7 @@ def console(collect=None):
     commands.register_config(con)
     commands.register_usage(con, collect or default_collect)
     commands.register_sentinel(con)
+    commands.register_smoke(con)
     return con
 
 
