@@ -271,8 +271,13 @@ def _still_writes(beat):
     before = beat.read_text(); time.sleep(.6); return beat.read_text() != before
 
 
-def test_a_command_past_its_time_ends_with_everything_it_started(smoke, tmp_path):
-    """the program of a benchmark has a session of its own: ending only the command would leave it on the chip"""
+@pytest.mark.parametrize('proc', [True, False])
+def test_a_command_past_its_time_ends_with_everything_it_started(smoke, monkeypatch, tmp_path, proc):
+    """the program of a benchmark has a session of its own: ending only the command would leave it on the chip. Without /proc (macOS) the children come
+    from ps, which did not end while the command was stopped"""
+    if not proc:
+        if os.name == 'nt': pytest.skip('Windows ends the tree by itself')
+        monkeypatch.setattr(smoke, 'has_proc', lambda: False)
     beat = tmp_path / 'beat'; lib = smoke.Library(sys.executable, tmp_path / 'work')
     with pytest.raises(subprocess.TimeoutExpired): lib.process([sys.executable, '-c', PARENT, str(beat)], timeout=3)
     assert beat.exists() and not _still_writes(beat)

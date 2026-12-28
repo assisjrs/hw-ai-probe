@@ -18,7 +18,7 @@ import argparse, base64, functools, getpass, hashlib, json, os, pathlib, platfor
 
 PROMISES = []                                                  # (version, what must work, function, heavy), in the order they are written
 NOTHING_TO_SEE = {'0.3.1': 'only the repository and the PyPI page changed, not the package'}   # versions with nothing to check from outside
-COMMAND_TIMEOUT_S, HEAVY_TIMEOUT_S = 180, 1800
+COMMAND_TIMEOUT_S, HEAVY_TIMEOUT_S, PS_TIMEOUT_S = 180, 1800, 10
 DETAIL_SIZE = 600                                              # characters of a failure shown in the summary
 SMALL_SIZE_MB = 32                                             # the memory and disk benchmarks run only to see that they work
 LOAD_S, BUSY_PCT = 20, 50                                      # a full CUDA load this long must show at least this usage at some reading
@@ -61,11 +61,15 @@ def expect(condition, *shown):
     if not condition: raise AssertionError(' | '.join(x if isinstance(x, str) else json.dumps(x, ensure_ascii=False, default=str) for x in shown))
 
 
+def has_proc(): return os.path.isdir('/proc/self')
+
+
 def parents():
     """[(pid, pid of its parent)] of every process, from /proc or, where there is none (macOS), from ps"""
-    if not os.path.isdir('/proc/self'):
-        rows = subprocess.run(['ps', '-A', '-o', 'pid=,ppid='], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.splitlines()
-        return [tuple(map(int, r.split())) for r in rows]
+    if not has_proc():
+        try: text = subprocess.run(['ps', '-A', '-o', 'pid=,ppid='], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=PS_TIMEOUT_S).stdout
+        except (OSError, subprocess.TimeoutExpired): return []
+        return [tuple(map(int, line.split())) for line in text.splitlines()]
     found = []
     for entry in pathlib.Path('/proc').glob('[0-9]*/stat'):
         try: found.append((int(entry.parent.name), int(entry.read_text(errors='replace').rsplit(')', 1)[1].split()[1])))
@@ -85,7 +89,7 @@ def end_tree(process):
     if process.poll() is None:
         if os.name == 'nt': subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True, stdin=subprocess.DEVNULL)
         else:
-            process.send_signal(signal.SIGSTOP)                                  # stopped, it opens no other between the reading and the end
+            if has_proc(): process.send_signal(signal.SIGSTOP)                   # stopped, it opens no other between the reading and the end; ps would wait for it
             for pid in descendants(process.pid):
                 try: os.kill(pid, signal.SIGKILL)
                 except OSError: pass
