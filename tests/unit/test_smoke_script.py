@@ -141,3 +141,60 @@ def test_without_the_index_nothing_is_claimed(smoke, monkeypatch, wheel):
     _index(smoke, monkeypatch, wheel, sha='0' * 64); assert smoke.against_index(files, '9.9.9')[0] == 'not checked'
     def offline(url): raise smoke.urllib.error.URLError('no route')
     monkeypatch.setattr(smoke, 'fetch', offline); assert smoke.against_index(files, '9.9.9')[0] == 'not checked'
+
+
+class _Installed:
+    """an installed library that answers with fake data: {first words of a command or of a piece of Python: its answer}"""
+    def __init__(self, devices, **answers): self.devices, self.answers = devices, answers
+    def run(self, *args): return 0, json.dumps(self.answers['rows']), '', b''
+    def data(self, *args): return [r for r in self.answers['rows'] if r['device'] in args]
+    def api(self, code, *args): return self.answers['readings']
+    def obeys(self, data, output): pass
+
+
+def _chip(name, slot=None, **backends):
+    return {'id': name, 'type': name.split('.')[0], 'raw': {'pci_slot': slot}, 'backends': [{'name': b, **where} for b, where in backends.items()]}
+
+
+def test_two_cards_with_the_same_index_fail(smoke):
+    """the benchmark of one card would run on the other: it is what identical cards used to do. OpenVINO calls its index `device`; the same number
+    in two runtimes, or a card without an index, is fine"""
+    good = [_chip('gpu.0', cuda={'index': 0}, vulkan={'index': 1}), _chip('gpu.1', cuda={'index': 1}, vulkan={}), _chip('gpu.2', vulkan={}, openvino={'device': 'GPU.0'})]
+    smoke.one_index_each(_Installed(good))
+    for name, where in (('cuda', {'index': 1}), ('openvino', {'device': 'GPU.0'})):
+        with pytest.raises(AssertionError, match=name): smoke.one_index_each(_Installed([*good, _chip('gpu.3', **{name: where})]))
+    with pytest.raises(smoke.Skip): smoke.one_index_each(_Installed([_chip('cpu.0')]))
+
+
+def test_a_reading_of_another_card_fails(smoke):
+    """the tool of the card and the inventory give the same index to cards in different addresses: the readings are swapped"""
+    cards = [_chip('gpu.0', '0000:01:00.0', cuda={'index': 0}), _chip('gpu.1', '0000:02:00.0', cuda={'index': 1})]
+    def readings(*slots): return [{'backend': 'cuda', 'index': i, 'pci_slot': s} for i, s in enumerate(slots)]
+    smoke.address_of_each_card(_Installed(cards, readings=readings('0000:01:00.0', '0000:02:00.0')))
+    with pytest.raises(AssertionError, match='gpu.0'): smoke.address_of_each_card(_Installed(cards, readings=readings('0000:02:00.0', '0000:01:00.0')))
+    for nothing in ([], readings(None, None)):
+        with pytest.raises(smoke.Skip): smoke.address_of_each_card(_Installed(cards, readings=nothing))
+
+
+@pytest.mark.parametrize('name, usage, result', [('gpu.1', [0.0, 31.5], None), ('gpu.1', [0.0, 0.0], AssertionError), ('gpu.1', [None], AssertionError), ('gpu.1', [], AssertionError),
+                                                 ('gpu.0', [None], None), ('gpu.0', [0.0], AssertionError)])
+def test_the_program_at_work_must_show_in_its_chip(smoke, monkeypatch, name, usage, result):
+    """0% in one reading is a moment, 0% in all of them hides who keeps the chip busy. Unknown is an answer only in a card with CUDA, whose load
+    the Windows counters may not see. The program that was already there does not count"""
+    monkeypatch.setattr(smoke.sys, 'platform', 'win32'); chip = _chip(name, **({'cuda': {'index': 0}} if name == 'gpu.0' else {'openvino': {'device': 'GPU.1'}}))
+    old = {'device': name, 'pid': 1, 'utilization_pct': 90.0}; lib = _Installed([_chip('cpu.0'), chip], rows=[old])
+    def load(lib, chip, look, *more):
+        for u in usage: lib.answers['rows'] = [old, {'device': chip, 'pid': 2, 'utilization_pct': u}]; look()
+        return True
+    monkeypatch.setattr(smoke, 'under_load', load)
+    if result is None: smoke.program_at_work(lib)
+    else:
+        with pytest.raises(result, match=name): smoke.program_at_work(lib)
+
+
+def test_a_chip_that_could_not_be_loaded_is_skipped_by_name(smoke, monkeypatch):
+    """without a load there is no program to look for: neither a failure of the library nor a silent pass"""
+    monkeypatch.setattr(smoke.sys, 'platform', 'win32'); monkeypatch.setattr(smoke, 'under_load', lambda *a: False)
+    with pytest.raises(smoke.Skip, match='npu.0'): smoke.program_at_work(_Installed([_chip('npu.0')], rows=[]))
+    monkeypatch.setattr(smoke.sys, 'platform', 'linux')
+    with pytest.raises(smoke.Skip, match='Windows'): smoke.program_at_work(_Installed([_chip('npu.0')], rows=[]))

@@ -414,17 +414,23 @@ def video(lib):
     expect(not any(folder.iterdir()), 'the video benchmark left files behind')
 
 
+def under_load(lib, chip, look, *more):
+    """calls look() again and again while a synthetic job runs on the chip; False when the job did not run there"""
+    command = [lib.python, '-I', '-m', 'hw_ai_probe', 'run', 'benchmark', 'concurrency', chip, *more, '--copies', '1', '--seconds', str(LOAD_S), '-o', 'json']
+    load = subprocess.Popen(command, cwd=lib.work, env=lib.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    while load.poll() is None: look()
+    try: return bool(json.loads(load.stdout.read())['devices'][0]['checked'])
+    except (ValueError, KeyError, IndexError): return False
+
+
 @promise('0.5.0', 'get usage shows the CUDA work of an NVIDIA card', heavy=True)
 def cuda_usage(lib):
     card = next((d['id'] for d in lib.devices if any(b['name'] == 'cuda' for b in d['backends'])), None)
     if not card: raise Skip('no card with CUDA')
-    command = [lib.python, '-I', '-m', 'hw_ai_probe', 'run', 'benchmark', 'concurrency', card, '--backend', 'cuda', '--copies', '1', '--seconds', str(LOAD_S), '-o', 'json']
-    load = subprocess.Popen(command, cwd=lib.work, env=lib.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL); highest = 0
-    while load.poll() is None: highest = max(highest, lib.data('get', 'usage', card)[0]['utilization_pct'] or 0)
-    try: measured = json.loads(load.stdout.read())['devices'][0]['checked']
-    except (ValueError, KeyError, IndexError): measured = False
-    if not measured: raise Skip('no Python with PyTorch and CUDA measured the card (pass --config)')
-    expect(highest >= BUSY_PCT, f'{card} was at most {highest}% busy under a full CUDA load')
+    seen = [0]
+    if not under_load(lib, card, lambda: seen.append(lib.data('get', 'usage', card)[0]['utilization_pct'] or 0), '--backend', 'cuda'):
+        raise Skip('no Python with PyTorch and CUDA measured the card (pass --config)')
+    expect(max(seen) >= BUSY_PCT, f'{card} was at most {max(seen)}% busy under a full CUDA load')
 
 
 # ---------------- 0.6.0 ----------------
@@ -525,6 +531,8 @@ def runtime_of_others(lib):
     expect('do not represent it' in (row['hint'] or ''), 'no warning', row)
 
 
+# ---------------- 0.7.0 ----------------
+
 @promise('0.7.0', 'each process in a card says which card it is in')
 def card_of_each_process(lib):
     bare, now = lib.api('from hw_ai_probe import gpu_usage\nfrom hw_ai_probe.inventory import collect\n'
@@ -544,6 +552,38 @@ def programs_of_each_chip(lib):
     expect(all(r['device'] in ids | {None} for r in rows), sorted({str(r['device']) for r in rows}), sorted(ids))
     expect(len({(r['device'], r['pid']) for r in rows if r['device']}) == sum(1 for r in rows if r['device']), 'a program comes twice in the same chip')
     lib.refuses('get', 'device-processes', 'cpu.0', says='cpu.0')
+
+
+@promise('0.7.0', 'get device-processes shows the program that keeps each chip busy', heavy=True)
+def program_at_work(lib):
+    if sys.platform != 'win32': raise Skip('the usage of each program is read only on Windows')
+    failed, idle = [], []
+    for d in lib.devices:
+        if d['type'] not in ('gpu', 'npu'): continue
+        there = {r['pid'] for r in lib.data('get', 'device-processes', d['id'])}; seen = []
+        def look(): seen.extend(r['utilization_pct'] for r in lib.data('get', 'device-processes', d['id']) if r['pid'] not in there)
+        if not under_load(lib, d['id'], look): idle.append(d['id']); continue
+        unseen = any(b['name'] == 'cuda' for b in d['backends']) and None in seen            # a CUDA load that the counters do not see is unknown (ADR-0041)
+        if not unseen and not any(seen): failed.append(f'{d["id"]}: {len(seen)} readings of new programs, none with usage')
+    expect(not failed, 'nobody seen at work in a busy chip', *failed)
+    if idle: raise Skip(f'no job ran on {", ".join(idle)}')
+
+
+@promise('0.7.0', 'two chips never have the same index in a runtime')
+def one_index_each(lib):
+    where = [(b['name'], b.get('index', b.get('device'))) for d in lib.devices for b in d['backends']]; where = [w for w in where if w[1] is not None]
+    if not where: raise Skip('no runtime lists a chip of this machine')
+    expect(len(set(where)) == len(where), 'two chips with the same index', sorted(f'{name} {index}' for name, index in where))
+
+
+@promise('0.7.0', 'the tool of each NVIDIA card and get devices agree on which card it is')
+def address_of_each_card(lib):
+    readings = lib.api('from hw_ai_probe import gpu_usage\nprint(json.dumps(gpu_usage.read_devices()))'); lib.obeys(readings, 'python: gpu_usage.read_devices()')
+    tool = {(r['backend'], r['index']): r['pci_slot'] for r in readings if r['pci_slot']}
+    pairs = [(d['id'], d['raw'].get('pci_slot'), tool[b['name'], b.get('index')]) for d in lib.devices for b in d['backends'] if (b['name'], b.get('index')) in tool]
+    pairs = [p for p in pairs if p[1]]
+    if not pairs: raise Skip('no NVIDIA card with a known PCI address')
+    expect(all(ours == theirs for _, ours, theirs in pairs), 'the inventory and the tool of the card give different addresses', pairs)
 
 
 # ---------------- what changed since another version ----------------

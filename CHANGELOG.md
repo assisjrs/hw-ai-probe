@@ -6,8 +6,13 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
-The output contract goes to version 5, which adds three fields to the processes of `gpu_usage.read_now()`, one to the cards of
-`gpu_usage.read_devices()` and the output of `get device-processes`, and changes none of the existing ones.
+## [0.7.0] - 2026-12-28
+
+This version says who uses each chip: the programs on every GPU and NPU of a Windows machine, and on the NVIDIA cards of a Linux one. It
+also stops mixing up two identical cards, in the live readings and in the benchmarks. Identical cards were tested only with simulated
+data, and DirectML was not run on a real card for this version. The output contract goes to version 5, which adds three fields to the
+processes of `gpu_usage.read_now()`, one to the cards of `gpu_usage.read_devices()` and the output of `get device-processes`, and changes
+none of the existing ones.
 
 ### Added
 - **The card of each process that uses an NVIDIA GPU (ADR-0040):** with two cards, the processes of `gpu_usage.read_now()` came without
@@ -462,7 +467,8 @@ by a contract.
 - **Output contract** with the same names and units in every command (ADR-0005).
 - **`<verb> <resource>` console** with `api-resources`, `explain`, `completion` and output as a table or JSON.
 
-[Unreleased]: https://github.com/assisjrs/hw-ai-probe/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/assisjrs/hw-ai-probe/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.3.1...v0.4.0
