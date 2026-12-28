@@ -6,11 +6,16 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
+This version brings the smoke test inside the package: after `pip install`, one command tells whether the library works on your machine.
+The output contract goes to version 6, which adds the output of `run smoke-test` and changes none of the existing ones.
+
 ### Added
 - **`run smoke-test`, to check that the library works on your machine (ADR-0045):** the smoke test was a file to download from the
   repository. It now comes with the package and serves any machine, with a CPU only too: what the machine does not have is `SKIP`, with
   the reason. A failure makes the exit code 1. It takes about a minute, uses no network and removes what it made. `--heavy` also runs every
-  benchmark on every chip. The output contract goes to version 6, which only adds this output.
+  benchmark on every chip.
 
 ### Changed
 - **`smoke.py` no longer asks PyPI whether the files are the published ones:** `--published`, `--offline` and the `published` line of the
@@ -477,7 +482,8 @@ by a contract.
 - **Output contract** with the same names and units in every command (ADR-0005).
 - **`<verb> <resource>` console** with `api-resources`, `explain`, `completion` and output as a table or JSON.
 
-[Unreleased]: https://github.com/assisjrs/hw-ai-probe/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/assisjrs/hw-ai-probe/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/assisjrs/hw-ai-probe/compare/v0.4.0...v0.5.0
