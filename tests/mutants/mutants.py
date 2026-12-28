@@ -25,7 +25,7 @@ INVENTORY, UNIT = 'hw_ai_probe/inventory/common.py', 'tests/unit/'
 MEASURE_OPENVINO = 'hw_ai_probe/inventory/backends/_measure_openvino.py'
 MUTANTS = [
     # the inventory
-    Mutant(INVENTORY, "(-dedicated(d), pci(d), i)", "(dedicated(d), pci(d), i)", 'gpu.0 is the card with the least memory', (UNIT + 'test_inv_common.py',)),
+    Mutant(INVENTORY, "(-dedicated(d), pci_order((d.get('raw') or {}).get('pci_slot')), i)", "(dedicated(d), pci_order((d.get('raw') or {}).get('pci_slot')), i)", 'gpu.0 is the card with the least memory', (UNIT + 'test_inv_common.py',)),
     Mutant(INVENTORY, "return 0 if d['shared_memory'] else (d['memory_mb'] or 0)", "return d['memory_mb'] or 0",
            'an integrated GPU that uses much RAM becomes gpu.0', (UNIT + 'test_inv_common.py',)),
     Mutant(INVENTORY, "if d[k] in (None, '') and a.get(k)", "if a.get(k)", 'a runtime overwrites what the system said of a device', (UNIT + 'test_inv_common.py',)),
@@ -93,6 +93,11 @@ MUTANTS = [
            'the latency of any copy is told as the one of the middle', (UNIT + 'test_concurrency.py',)),
     # the live usage
     Mutant('hw_ai_probe/usage.py', "engines[key] = engines.get(key, 0.0) + v", "engines[key] = v", 'a card shared by two programs shows the usage of one', (UNIT + 'test_usage.py',)),
+    Mutant('hw_ai_probe/usage.py', "if len(same_slot) == 1: return same_slot[0]", "pass", 'two identical cards lose their temperature and clock', (UNIT + 'test_usage.py',)),
+    Mutant('hw_ai_probe/usage.py', "return named[0] if len(named) == 1 == sum(same(named[0]['name'], r.get('name')) for r in rows) else None", "return named[0]",
+           'the reading of one card is shown in its twin', (UNIT + 'test_usage.py',)),
+    Mutant('hw_ai_probe/usage.py', "common.pci_order(a.get('pci_slot')), a.get('index', 0)", "a.get('index', 0)", 'gpu.0 of get usage is another card than gpu.0 of get devices',
+           (UNIT + 'test_usage.py',)),
     Mutant('hw_ai_probe/gpu_usage.py', "        try: out.extend(mod.device_usage() or [])\n        except Exception: continue",
            "        try: out.extend(mod.device_usage() or [])\n        except ZeroDivisionError: continue", 'one driver that fails takes the reading of every card', (UNIT + 'test_gpu_usage.py',)),
     Mutant('hw_ai_probe/inventory/backends/cuda.py', "'index': index_of.get(c[2])", "'index': 0", 'every process is said to be in the first card',

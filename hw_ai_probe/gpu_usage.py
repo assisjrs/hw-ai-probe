@@ -12,7 +12,7 @@ EMPTY_ROW = {'processes': [], 'memory_used_mb': 0, 'memory_mb': 0, 'utilization_
 
 def read_devices(only=None):
     """the usage of each card, from the plugins that can read it (device_usage): [{'backend', 'index', 'name', 'utilization_pct',
-    'memory_used_mb', 'memory_mb', 'temperature_c', 'clock_mhz'}] — get usage matches the inventory id by backend and index;
+    'memory_used_mb', 'memory_mb', 'temperature_c', 'clock_mhz', 'pci_slot' (the PCI address, None if unknown)}] — get usage matches the inventory id by backend and index;
     only(backend) → False skips that plugin (e.g. all its cards are asleep and reading would wake them)"""
     out = []
     for name, mod in backends.discover():

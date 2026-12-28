@@ -539,7 +539,8 @@ def register_usage(con, collect=None):
                                       'system reports it now (on Windows it can be below memory_mb in get devices, which is the physical size); free '
                                       'now = memory_mb - memory_used_mb; null for the CPU, an integrated GPU or an NPU (they use the system memory)',
                          'temperature_c': 'degrees Celsius now (cpu: the hottest ACPI thermal zone on Windows, which may be near the CPU rather '
-                                          'than in it; the CPU sensor on Linux; gpu: its plugin); null when the system does not report it',
+                                          'than in it; the CPU sensor on Linux; gpu: its plugin); null when the system does not report it, '
+                                          'or when there is no telling which of two identical cards the reading is of',
                          'pcie_generation': 'PCIe generation of the link now (drops when idle to save power; if it stays low '
                                             'under load, the card sits in a slower slot or riser)',
                          'pcie_lane_count': 'PCIe lanes of the link now',

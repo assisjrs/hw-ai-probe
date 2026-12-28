@@ -1,5 +1,5 @@
 """CUDA: asks nvidia-smi (without it, the plugin vanishes). Gives name, memory, driver and compute capability; the precisions come from it."""
-import functools, ntpath, os, platform, subprocess
+import functools, ntpath, os, platform, re, subprocess
 
 NAME = 'cuda'
 OLD_DRIVER_SMI = ('NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe')    # under Program Files: drivers before the DCH ones (e.g. 369.09) put it here, outside PATH
@@ -110,6 +110,11 @@ def _num(s):
     try: return int(float(s))
     except ValueError: return None           # '[N/A]' on Windows WDDM: no per-process memory
 
+def _slot(bus_id):
+    """the PCI address of nvidia-smi ('00000000:01:00.0', with 8 digits of domain) written like the one of the inventory, or None"""
+    m = re.fullmatch(r'(?:[0-9a-f]{4})?([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7])', bus_id.lower())
+    return m.group(1) if m else None
+
 def _smi(query):
     """the nvidia-smi rows for a live query (--query-gpu=… or --query-compute-apps=…), already split; without it, [].
     The same nvidia-smi as the inventory; not found, the bare name (the call fails and the reading is empty)"""
@@ -122,13 +127,15 @@ def _smi(query):
 
 def device_usage():
     """the usage now of each NVIDIA card, by CUDA index (for get usage outside Windows):
-    [{'backend': 'cuda', 'index', 'name', 'utilization_pct', 'memory_used_mb', 'memory_mb', 'temperature_c', 'clock_mhz'}]; without nvidia-smi, []"""
+    [{'backend': 'cuda', 'index', 'name', 'utilization_pct', 'memory_used_mb', 'memory_mb', 'temperature_c', 'clock_mhz',
+    'pci_slot'}]; without nvidia-smi, []"""
     out = []
-    for c in _smi('--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,clocks.gr'):
+    for c in _smi('--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,clocks.gr,pci.bus_id'):
         if len(c) >= 7 and c[0].isdigit():
             pct = _num(c[2])
             out.append({'backend': 'cuda', 'index': int(c[0]), 'name': c[1], 'utilization_pct': float(pct) if pct is not None else None,
-                        'memory_used_mb': _num(c[3]), 'memory_mb': _num(c[4]), 'temperature_c': _num(c[5]), 'clock_mhz': _num(c[6])})
+                        'memory_used_mb': _num(c[3]), 'memory_mb': _num(c[4]), 'temperature_c': _num(c[5]), 'clock_mhz': _num(c[6]),
+                        'pci_slot': _slot(c[7]) if len(c) > 7 else None})
     return out
 
 

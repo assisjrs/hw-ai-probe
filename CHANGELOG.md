@@ -6,8 +6,8 @@ and the versions follow [Semantic Versioning](https://semver.org/). The why of t
 
 ## [Unreleased]
 
-The output contract goes to version 5, which adds three fields to the processes of `gpu_usage.read_now()` and the output of
-`get device-processes`, and changes none of the existing ones.
+The output contract goes to version 5, which adds three fields to the processes of `gpu_usage.read_now()`, one to the cards of
+`gpu_usage.read_devices()` and the output of `get device-processes`, and changes none of the existing ones.
 
 ### Added
 - **The card of each process that uses an NVIDIA GPU (ADR-0040):** with two cards, the processes of `gpu_usage.read_now()` came without
@@ -18,6 +18,14 @@ The output contract goes to version 5, which adds three fields to the processes 
   each program in each chip. 0 was measured and `null` is unknown. On a card under a load that the Windows counters do not see, as may happen with
   CUDA, the usage of its programs is `null`. On Linux it covers the NVIDIA cards, with the memory only. `get device-processes npu.0` shows one
   chip; in Python, `device_processes.read()`.
+- **The PCI address of each NVIDIA card in Python:** `gpu_usage.read_devices()` gives it in `pci_slot`, written like the one in `raw` of
+  `get devices`.
+
+### Changed
+- **Two identical NVIDIA cards on Windows no longer swap readings in `get usage` (ADR-0042):** the temperature, the clock and the usage
+  of one could show up in the other, and `gpu.0` could be a different card than in `get devices`. Each card is now found by its PCI
+  address, and the ids follow the same order in both commands. When Windows does not say the address, the temperature and the clock of
+  identical cards come out `null` and the usage is only what the Windows counters see, instead of possibly the other card's.
 
 ## [0.6.0] - 2026-12-26
 
