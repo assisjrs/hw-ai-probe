@@ -518,6 +518,14 @@ PROCESS_FIELDS = {
     'peak_commit_used_mb': 'the most commit it has had since it started; null on Linux', 'memory_used_mb': 'the RAM it is using, with the pages it '
     'shares with others (adding up processes counts them more than once)', 'peak_memory_used_mb': 'the most RAM it has used since it started'}
 
+DEVICE_PROCESS_FIELDS = {
+    'device': 'the generic id of the chip (gpu.0, npu.0…), as in get usage; null when the system does not say which one it is',
+    'pid': 'the process id; a program in two chips has a row for each', 'name': PROCESS_FIELDS['name'],
+    'utilization_pct': 'the busiest engine of the chip for this program; 0: it has the chip open and idle; null: unknown (always off Windows, and on '
+                       'a card with a load that the Windows counters do not see, as may happen with CUDA: get usage has the % of the whole card)',
+    'memory_used_mb': 'dedicated memory it uses in the chip; null when unknown. Programs share some of it: adding them up can pass the total of get usage',
+    'shared_memory_used_mb': 'system memory it uses through the chip (all of it, in an integrated GPU or an NPU); null when unknown'}
+
 
 def register_usage(con, collect=None):
     """the usage now (RAM, each GPU and NPU) — hw_ai_probe.usage"""
@@ -564,6 +572,18 @@ def register_usage(con, collect=None):
         unknown = [n for n in names if n not in {str(r['pid']) for r in rows}]
         if unknown: raise Error(f'no process with the pid {unknown[0]}', f'list them with: {con.name} get processes --limit 50')
         return [r for r in rows if str(r['pid']) in names] if names else rows[:limit or PROCESSES_SHOWN]
+
+    @con.command('get', 'device-processes', 'the programs that use each GPU and NPU now (usage %, memory), by chip, the busiest first; with ids, only '
+                 'those chips', aliases=('device-process',), fields=DEVICE_PROCESS_FIELDS, options=())
+    def _device_processes(names, options, rest):
+        from hw_ai_probe import device_processes
+        rows = device_processes.read(warn=_warn)
+        idle = [n for n in names if n not in {r['device'] for r in rows}]
+        known = {d['id'] for d in (collect() if idle and collect else {}).get('devices') or [] if d['type'] in ('gpu', 'npu')}
+        unknown = [n for n in idle if n not in known]
+        if unknown: raise Error(f'not a GPU or NPU of this machine: {unknown[0]}', f'list the ids with: {con.name} get devices; the programs on the CPU: '
+                                                                                   f'{con.name} get processes')
+        return [r for r in rows if not names or r['device'] in names]
 
 
 CONFIG_FIELDS = {'file': 'the configuration file', 'backend_python': 'backend → the Python that has its module',

@@ -535,6 +535,17 @@ def card_of_each_process(lib):
     ids = {d['id'] for d in lib.devices if d['type'] == 'gpu'}; expect(all(p['device'] in ids for p in now['processes']), now, ids)
 
 
+@promise('0.7.0', 'get device-processes says which programs use each GPU and NPU')
+def programs_of_each_chip(lib):
+    code, out, err, _ = lib.run('get', 'device-processes', '-o', 'json')
+    if code == 2: expect(json.loads(out)['hint'], 'an error without a hint'); raise Skip('this machine does not say which programs use its chips')
+    rows = json.loads(out); lib.obeys(rows, 'get device-processes')                 # the summary is pasted in public: no name of a program in it
+    ids = {d['id'] for d in lib.devices if d['type'] in ('gpu', 'npu')}
+    expect(all(r['device'] in ids | {None} for r in rows), sorted({str(r['device']) for r in rows}), sorted(ids))
+    expect(len({(r['device'], r['pid']) for r in rows if r['device']}) == sum(1 for r in rows if r['device']), 'a program comes twice in the same chip')
+    lib.refuses('get', 'device-processes', 'cpu.0', says='cpu.0')
+
+
 # ---------------- what changed since another version ----------------
 
 def differences(old, new, where):
