@@ -61,14 +61,22 @@ def expect(condition, *shown):
     if not condition: raise AssertionError(' | '.join(x if isinstance(x, str) else json.dumps(x, ensure_ascii=False, default=str) for x in shown))
 
 
-def descendants(pid):
-    """the pids below this one, also the ones in a session of their own (Linux; none elsewhere)"""
-    children = {}
+def parents():
+    """[(pid, pid of its parent)] of every process, from /proc or, where there is none (macOS), from ps"""
+    if not os.path.isdir('/proc/self'):
+        rows = subprocess.run(['ps', '-A', '-o', 'pid=,ppid='], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.splitlines()
+        return [tuple(map(int, r.split())) for r in rows]
+    found = []
     for entry in pathlib.Path('/proc').glob('[0-9]*/stat'):
-        try: children.setdefault(int(entry.read_text(errors='replace').rsplit(')', 1)[1].split()[1]), []).append(int(entry.parent.name))
+        try: found.append((int(entry.parent.name), int(entry.read_text(errors='replace').rsplit(')', 1)[1].split()[1])))
         except (OSError, IndexError, ValueError): pass                           # it ended while being read
-    found, queue = [], [pid]
-    while queue: below = children.get(queue.pop(), []); found += below; queue += below
+    return found
+
+
+def descendants(pid):
+    """the pids below this one, also the ones in a session of their own"""
+    known, found, queue = parents(), [], [pid]
+    while queue: parent = queue.pop(); below = [p for p, above in known if above == parent]; found += below; queue += below
     return found
 
 
