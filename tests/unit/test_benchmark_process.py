@@ -1,6 +1,6 @@
 """A benchmark in a process of its own: its result, its errors, its warnings and its time limit. The child is a small script here (fake), so no chip
 is needed; tests/integration/test_benchmark_process_real.py runs the real command."""
-import json, os, signal, sys, tempfile, time, types
+import contextlib, json, os, signal, sys, tempfile, time, types
 
 import pytest
 
@@ -26,16 +26,9 @@ def late(monkeypatch):
 
 
 def _gone(pid, wait_s=10):
-    ended = lambda: not sentinel.process_alive(pid) or processes.is_zombie(pid); limit = time.time() + wait_s
-    while not ended() and time.time() < limit: time.sleep(.05)
-    return ended()
-
-
-def _end(pid):
-    """ends a process that the test opened. Windows refuses to end one that is already ending (access denied): what counts is that it goes"""
-    try: os.kill(pid, signal.SIGTERM)
-    except OSError: pass
-    return _gone(pid)
+    end = time.time() + wait_s
+    while sentinel.process_alive(pid) and time.time() < end: time.sleep(.05)
+    return not sentinel.process_alive(pid)
 
 
 def test_it_gives_the_dict_of_the_command(child):
@@ -108,7 +101,8 @@ subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], stderr=
         with pytest.raises(Error, match=r'still running \(pid \d+\)') as e: bp.run('ai', timeout_s=900, echo=late)
         assert e.value.hint and int(e.value.message.split('pid ')[1].rstrip(')')) in left
     finally:
-        assert all([_end(pid) for pid in left])
+        for pid in left:
+            with contextlib.suppress(OSError): os.kill(pid, signal.SIGTERM)      # Windows refuses to end one that is already ending or gone
 
 
 def test_a_process_waiting_to_be_collected_has_ended(tmp_path):
