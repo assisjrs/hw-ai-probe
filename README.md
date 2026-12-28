@@ -32,6 +32,7 @@ Inventário unificado de **CPU, GPUs, NPUs, memória e discos**, uso ao vivo, ex
 | Este modelo de verdade roda neste chip e responde certo? | `hw run benchmark custom gpu.0 --input <arquivo> --expected <arquivo> -- <programa>` | Roda o seu programa, confere a resposta e diz o tempo, a RAM e a memória do chip usadas, ou por que falhou |
 | O hardware está livre, aquecendo ou gargalado no PCIe? | `hw get usage` | Uso atual de RAM, CPU, GPU e NPU, VRAM dedicada/compartilhada, temperatura, clock e geração/linhas PCIe agora |
 | Por que um programa não abre com RAM livre, e quem segura a memória? | `hw get usage` e `hw get processes` | Quanto o sistema ainda pode prometer aos programas (`commit_available_mb`) e os processos que mais seguram memória, com o pico de cada um |
+| Que programa está usando a GPU ou a NPU? | `hw get device-processes` | Cada programa em cada chip, com uso e memória dedicada e compartilhada (no Linux, só placas NVIDIA e só a memória) |
 | Dois trabalhos pesados cabem juntos no mesmo chip? | `hw run benchmark concurrency gpu.0 --copies 2 --memory-mb 3000` | Roda as cópias em processos próprios, confere cada resultado antes e depois e mostra a vazão somada e a espera |
 | Quanto da memória da placa dá para usar? | `hw run benchmark vram` | Enche a placa e lê tudo a cada passo, até a leitura cair (transbordo para a RAM) ou a placa recusar |
 | Qual chip comprime vídeo mais rápido? | `hw run benchmark video --folder <pasta>` | Mede H.264, HEVC e AV1 em cada chip com o ffmpeg, com SSIM e MD5 dos quadros |
@@ -103,6 +104,7 @@ hw scan devices --file inventario.json            # grava o inventário completo
 hw get capability                                 # TOPS e banda declarados (o que cada chip promete)
 hw get usage                                      # uso atual de RAM, CPU, GPUs e NPU, temp, clock e PCIe
 hw get processes                                  # os programas que mais seguram memória agora
+hw get device-processes                           # os programas que usam cada GPU e NPU agora
 
 # Degrau 3 — carga real (~1 min na tomada para IA; segundos para RAM/disco)
 hw run benchmark ai                               # TOPS medidos, banda, LLM tok/s e score (evite com GPU em uso)
