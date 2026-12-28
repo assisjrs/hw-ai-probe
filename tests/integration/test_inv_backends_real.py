@@ -12,5 +12,5 @@ def test_real_dxgi_only_checks_the_format():
     if os.name != 'nt': pytest.skip('DXGI is Windows-only')
     from hw_ai_probe.inventory import dxgi
     import importlib; real = importlib.reload(dxgi).list_all()                 # conftest replaces list_all; here, the real one
-    assert all(set(a) == {'index', 'name', 'vendor_id', 'device_id', 'dedicated_mb', 'shared_mb', 'software', 'luid'} for a in real)
+    assert all(set(a) == {'index', 'name', 'vendor_id', 'device_id', 'dedicated_mb', 'shared_mb', 'software', 'luid', 'pci_slot'} for a in real)
     assert [a['index'] for a in real] == list(range(len(real)))
