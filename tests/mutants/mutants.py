@@ -192,6 +192,8 @@ MUTANTS = [
            'one chip that works approves a version that broke another', (UNIT + 'test_smoke_script.py',)),
     Mutant('tests/smoke/smoke.py', "if unsupported: raise Skip(", "if len(unsupported) == len(rows): raise Skip(",
            'a chip that nothing measured passes in silence', (UNIT + 'test_smoke_script.py',)),
+    Mutant('tests/smoke/smoke.py', "if not unseen and not any(seen):", "if not unseen and not seen:",
+           'a program at 0% in every reading passes for the one that keeps the chip busy', (UNIT + 'test_smoke_script.py',)),
 ]
 
 
