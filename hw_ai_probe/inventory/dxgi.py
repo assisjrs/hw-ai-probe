@@ -2,9 +2,11 @@
   · the ORDER of the adapters: it is the DirectML numbering (the ONNX Runtime device_id) — the directml plugin ties each index to its GPU;
   · the DEDICATED and the SHARED memory of each one: an integrated GPU has little dedicated and a lot of shared memory (without this, the
     18 GB shared by an iGPU could rank ahead of the VRAM of a dedicated GPU).
-  list_all() → [{'index', 'name', 'vendor_id', 'device_id', 'dedicated_mb', 'shared_mb', 'software', 'luid'}] (off Windows or on failure: [])
+  list_all() → [{'index', 'name', 'vendor_id', 'device_id', 'dedicated_mb', 'shared_mb', 'software', 'luid', 'pci_slot' (None if unknown)}] (off Windows or on failure: [])
 The NPU does not show up here: DXGI only lists graphics adapters (compute-only accelerators are in DXCore)."""
 import ctypes, os
+
+from hw_ai_probe.inventory import adapter_address
 
 MB = 1048576
 FLAG_SOFTWARE = 2                       # DXGI_ADAPTER_FLAG_SOFTWARE: the Microsoft Basic Render Driver
@@ -53,10 +55,11 @@ def list_all():
             try:
                 d = _DESC1()
                 if _method(adapter, ADAPTER1_GET_DESC1, ctypes.c_long, ctypes.POINTER(_DESC1))(adapter, ctypes.byref(d)) == 0:
+                    luid = f'0x{d.AdapterLuid.high & 0xffffffff:08x}_0x{d.AdapterLuid.low:08x}'                    # as in the performance counters
                     out.append({'index': i, 'name': d.Description.strip(), 'vendor_id': f'{d.VendorId:04x}', 'device_id': f'{d.DeviceId:04x}',
                                 'dedicated_mb': round(d.DedicatedVideoMemory / MB), 'shared_mb': round(d.SharedSystemMemory / MB),
                                 'software': bool(d.Flags & FLAG_SOFTWARE),
-                                'luid': f'0x{d.AdapterLuid.high & 0xffffffff:08x}_0x{d.AdapterLuid.low:08x}'})   # as in the performance counters
+                                'luid': luid, 'pci_slot': adapter_address.pci_slot(luid)})
             finally: _method(adapter, RELEASE, ctypes.c_ulong)(adapter)
     except OSError: return []
     finally: _method(factory, RELEASE, ctypes.c_ulong)(factory)

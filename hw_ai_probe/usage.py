@@ -5,9 +5,9 @@
 Windows: the GPU performance counters (the same ones Task Manager uses; they cover the integrated GPU and the NPU), matched to
 DXGI by LUID (the name and the dedicated memory); an adapter's usage is that of its busiest engine (the sum of the processes on each engine);
 the NPU is the adapter with a 'neural' engine. The ids follow the inventory rule (within the type, most dedicated memory first; the
-integrated one counts as zero). The counters come through the PDH API with English names (PdhAddEnglishCounter: they work in any Windows
+integrated one counts as zero; a tie goes by PCI address). The counters come through the PDH API with English names (PdhAddEnglishCounter: they work in any Windows
 language; Get-Counter failed on a Portuguese Windows); the CPU (usage, clock = frequency x % performance, temperature = the hottest
-ACPI thermal zone, when there is one); the GPUs' temperature and clock come from the plugins (matched by name), and so does the
+ACPI thermal zone, when there is one); the GPUs' temperature and clock come from the plugins (matched by PCI address, else by name), and so does the
 usage when it is higher: the counters may have no engine for CUDA. Linux: the CPU from
 /proc/stat, cpufreq and hwmon; each GPU/NPU of the inventory with the usage from the plugins. macOS: only the RAM (sysctl and vm_stat) and
 what the plugins read. system_memory() is the RAM and the commit alone, free_for_programs_mb() what still fits. Per-process usage of a CUDA GPU: gpu_usage.read_now(inventory)."""
@@ -175,18 +175,20 @@ EMPTY = {'utilization_pct': None, 'memory_used_mb': None, 'shared_memory_used_mb
 
 def devices(adapt, dxgi_adapters, dxcore=None):
     """the adapters with the generic id and the name: the GPUs from DXGI (all of them: the ids are the inventory's even without a
-    counter; the software adapter is left out; integrated detection through DXCore), the NPUs from the neural engine (the name from DXCore)"""
+    counter; the software adapter is left out; integrated detection through DXCore), the NPUs from the neural engine (the name from DXCore).
+    pci_slot in an adapter is its PCI address: it breaks the tie of two identical cards, as in the inventory"""
     from hw_ai_probe.inventory.windows import integrated
     core = {(x.get('luid') or '').lower(): x for x in dxcore or []}
     by_luid = {(a.get('luid') or '').lower(): a for a in dxgi_adapters or [] if not a.get('software')}
     def dedicated(a): return 0 if integrated(a, core) else (a.get('dedicated_mb') or 0)
-    gpus = sorted(by_luid.values(), key=lambda a: (-dedicated(a), a.get('index', 0)))
+    gpus = sorted(by_luid.values(), key=lambda a: (-dedicated(a), common.pci_order(a.get('pci_slot')), a.get('index', 0)))
     software = {(a.get('luid') or '').lower() for a in dxgi_adapters or [] if a.get('software')}
     npus = sorted(l for l, x in adapt.items() if x['neural'] and l not in by_luid and l not in software)
     def row(dev, name, x, total):
         return {'device': dev, 'name': name, 'utilization_pct': x['utilization_pct'], 'memory_used_mb': x['memory_used_mb'],
                 'shared_memory_used_mb': x['shared_memory_used_mb'], 'memory_mb': total, **NO_SENSORS, **NO_COMMIT}
-    out = [row(f'gpu.{n}', a['name'], adapt.get(a['luid'].lower(), EMPTY), a.get('dedicated_mb') if dedicated(a) else None) for n, a in enumerate(gpus)]
+    out = [{**row(f'gpu.{n}', a['name'], adapt.get(a['luid'].lower(), EMPTY), a.get('dedicated_mb') if dedicated(a) else None),
+            **({'pci_slot': a['pci_slot']} if a.get('pci_slot') else {})} for n, a in enumerate(gpus)]
     return out + [row(f'npu.{n}', (core.get(l) or {}).get('name'), adapt[l], None) for n, l in enumerate(npus)]
 
 
@@ -319,17 +321,28 @@ def _with_link(rows, dxgi_adapters, links):
     return rows
 
 
+def _reading_of(x, rows, readings):
+    """the reading of the card of a row: the one with its PCI address; without it, the one with its name (equal first, then
+    matching), only when no other row nor reading has that name. None when there is no telling which card it is (ADR-0042)"""
+    slot = x.get('pci_slot')
+    if slot and sum(r.get('pci_slot') == slot for r in rows) == 1:
+        same_slot = [l for l in readings if l.get('pci_slot') == slot]
+        if len(same_slot) == 1: return same_slot[0]
+    for same in (lambda a, b: a == b, common.names_match):
+        named = [l for l in readings if l.get('name') and same(l['name'], x.get('name'))]
+        if named: return named[0] if len(named) == 1 == sum(same(named[0]['name'], r.get('name')) for r in rows) else None
+    return None
+
+
 def _with_card_tool(rows, readings):
-    """the temperature, the clock and the usage of each GPU from the plugin that reads the card. The usage is the higher of the plugin's
-    and the counters': an NVIDIA card may show no CUDA engine in the counters, only the copies, and nvidia-smi says the load. Matched
-    by name; each reading serves one card only: two identical cards each get their own, in order"""
-    unused = list(readings)
+    """the temperature, the clock and the usage of each GPU from the plugin that reads the card (_reading_of). The usage is the higher
+    of the plugin's and the counters': an NVIDIA card may show no CUDA engine in the counters, only the copies, and nvidia-smi says the load"""
     for x in rows:
-        l = next((l for l in unused if l.get('name') and common.names_match(l['name'], x.get('name'))), None)
+        l = _reading_of(x, rows, readings)
         if not l: continue
-        unused.remove(l); known = [v for v in (x['utilization_pct'], l.get('utilization_pct')) if v is not None]
+        known = [v for v in (x['utilization_pct'], l.get('utilization_pct')) if v is not None]
         x.update(temperature_c=l.get('temperature_c'), clock_mhz=l.get('clock_mhz'), utilization_pct=max(known, default=None))
-    return rows
+    return [{k: v for k, v in x.items() if k != 'pci_slot'} for x in rows]                 # the address only matches: it is not in the output
 
 
 @functools.lru_cache(maxsize=1)

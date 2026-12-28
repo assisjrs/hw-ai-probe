@@ -321,15 +321,17 @@ def give_hints(devs, plugins):
             d['hint'] = backends.compute_hint(d, plugins=plugins)
 
 
+def pci_order(slot):
+    """the sort key of a PCI address ('0000:01:00.0'), the numbers in hexadecimal; without an address (None), after all of them"""
+    return (0, tuple(int(x, 16) for x in re.findall(r'[0-9a-fA-F]+', slot))) if slot else (1, ())
+
+
 def assign_ids(devs):
     """id = type.number; within the type, more dedicated memory first (shared memory counts as zero); on a tie (two identical
     cards), the PCI order (raw.pci_slot), and finally the order of entry. Reorders the list: cpu, gpu, npu, the rest."""
     def dedicated(d): return 0 if d['shared_memory'] else (d['memory_mb'] or 0)
-    def pci(d):
-        slot = (d.get('raw') or {}).get('pci_slot')
-        return (0, tuple(int(x, 16) for x in re.findall(r'[0-9a-fA-F]+', slot))) if slot else (1, ())
     by_type = {}
-    for i, d in enumerate(devs): by_type.setdefault(d['type'], []).append(((-dedicated(d), pci(d), i), d))
+    for i, d in enumerate(devs): by_type.setdefault(d['type'], []).append(((-dedicated(d), pci_order((d.get('raw') or {}).get('pci_slot')), i), d))
     kinds = [t for t in TYPE_ORDER if t in by_type] + [t for t in by_type if t not in TYPE_ORDER]
     devs[:] = []
     for t in kinds:

@@ -434,7 +434,8 @@
     "memory_used_mb": "int?",
     "memory_mb": "int?",
     "temperature_c": "num?",
-    "clock_mhz": "int?"
+    "clock_mhz": "int?",
+    "pci_slot": "str?"
    }
   ],
   "python: gpu_usage.read_now()": {
