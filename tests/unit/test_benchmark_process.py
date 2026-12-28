@@ -1,6 +1,6 @@
 """A benchmark in a process of its own: its result, its errors, its warnings and its time limit. The child is a small script here (fake), so no chip
 is needed; tests/integration/test_benchmark_process_real.py runs the real command."""
-import json, os, signal, sys, tempfile, time, types
+import contextlib, json, os, signal, sys, tempfile, time, types
 
 import pytest
 
@@ -101,7 +101,8 @@ subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], stderr=
         with pytest.raises(Error, match=r'still running \(pid \d+\)') as e: bp.run('ai', timeout_s=900, echo=late)
         assert e.value.hint and int(e.value.message.split('pid ')[1].rstrip(')')) in left
     finally:
-        for pid in left: os.kill(pid, signal.SIGTERM)
+        for pid in left:
+            with contextlib.suppress(OSError): os.kill(pid, signal.SIGTERM)      # Windows refuses to end one that is already ending or gone
 
 
 def test_a_process_waiting_to_be_collected_has_ended(tmp_path):
