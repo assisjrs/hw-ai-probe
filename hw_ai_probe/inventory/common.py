@@ -270,33 +270,65 @@ def _merge(a, b):
     return list(a) + [x for x in b if x not in a]
 
 
+def _slot(d): return (d.get('raw') or {}).get('pci_slot')
+
+
+def pair(found, cards):
+    """for each card that one other source found ({'pci_slot', 'model', 'name'}), in order: (its position in `cards`, whether it is
+    certain), or (None, False). By the PCI address, else the first free one of the same PCI model, of the equal name or of a matching
+    one; not certain when another card fits as well: two identical cards without the address (ADR-0043)"""
+    by_slot = {}
+    for n, f in enumerate(found):
+        at = [i for i, c in enumerate(cards) if f.get('pci_slot') and _slot(c) == f['pci_slot'] and i not in by_slot.values()]
+        if at: by_slot[n] = at[0]
+    pool = [i for i in range(len(cards)) if i not in by_slot.values()]           # who may be any of the others, taken by a guess or not
+    out, taken = [], set()
+    for n, f in enumerate(found):
+        if n in by_slot: out.append((by_slot[n], True)); continue
+        answer = (None, False)
+        for same in (lambda c: f.get('model') and c['model'] == f['model'], lambda c: f.get('name') and c['name'] == f['name'],
+                     lambda c: names_match(f.get('name'), c['name'])):
+            fits = [i for i in pool if same(cards[i])]; free = [i for i in fits if i not in taken]
+            if free: answer = (free[0], len(fits) == 1); taken.add(free[0]); break
+        out.append(answer)
+    return out
+
+
 def integrate(devs, findings):
     """each plugin finding goes into the device of the same type and name (one device per finding of each backend, in order);
     what the system already said is not overwritten, lists are merged; what the system did not list becomes a new device.
     The only CPU of the system is the one a runtime lists, whatever name it gives it; one that the system did not identify takes that name.
+    A finding with 'pci_slot' (its PCI address, or None) goes to the card with it; when it could be of any of two identical cards, its
+    backend comes without the index: unknown, rather than possibly the other card's (ADR-0043).
     A finding with 'all': True applies to every device of the type (the backend does not separate the adapters)."""
-    used = set()
-    for a in findings:
-        backend_name = a['backend']['name']
-        if a.get('all'):
-            for d in devs:
-                if d['type'] == a['type'] and a['backend'] not in d['backends']: d['backends'].append(dict(a['backend']))
+    groups = {}
+    for a in findings: groups.setdefault((a['backend']['name'], a['type'], bool(a.get('all'))), []).append(a)
+    for (_, kind, everyone), group in groups.items():
+        cards = [d for d in devs if d['type'] == kind]
+        if everyone:
+            for a in group:
+                for d in cards:
+                    if a['backend'] not in d['backends']: d['backends'].append(dict(a['backend']))
             continue
-        free = [i for i, d in enumerate(devs) if (backend_name, i) not in used and d['type'] == a['type']]
-        target = next((i for i in free if a.get('model') and devs[i]['model'] == a['model']), None)          # the model (PCI ids) first
-        if target is None: target = next((i for i in free if names_match(a.get('name'), devs[i]['name'])), None)
-        if target is None and a['type'] == 'cpu' and free and sum(d['type'] == 'cpu' for d in devs) == 1: target = free[0]
-        if target is None:
-            new = new_device(a['type'], **{k: v for k, v in a.items() if k not in ('type', 'backend', 'all')})
-            new['backends'] = [dict(a['backend'])]; devs.append(new); used.add((backend_name, len(devs) - 1)); continue
-        used.add((backend_name, target)); d = devs[target]
-        if d['type'] == 'cpu' and not d['identified'] and a.get('name'): d['name'] = a['name']   # the basic data only guess it
-        for k in ('vendor', 'name', 'model', 'driver_version', 'firmware_version', 'memory_mb'):
-            if d[k] in (None, '') and a.get(k) not in (None, ''): d[k] = a[k]
-        for k in ('instructions', 'precisions'): d[k] = _merge(d[k], a.get(k) or [])
-        if a.get('shared_memory') and d['type'] != 'cpu': d['shared_memory'] = True   # a GPU/NPU on system memory; the CPU's is the collector's
-        if d['type'] != 'cpu': d['identified'] = True                 # a CPU with the basic data only keeps its warning
-        d['backends'].append(dict(a['backend']))
+        for a, (at, certain) in zip(group, pair(group, cards)): _add_finding(devs, a, cards, at, certain)
+
+
+def _add_finding(devs, a, cards, at, certain):
+    """one finding into its device (cards[at]), into the only CPU, or as a new device (integrate)"""
+    paired = at is not None
+    if not paired and a['type'] == 'cpu' and len(cards) == 1 and a['backend']['name'] not in {b['name'] for b in cards[0]['backends']}: at = 0
+    if at is None:
+        new = new_device(a['type'], **{k: v for k, v in a.items() if k not in ('type', 'backend', 'all', 'pci_slot')})
+        new['backends'] = [dict(a['backend'])]; devs.append(new); return
+    d = cards[at]
+    if d['type'] == 'cpu' and not d['identified'] and a.get('name'): d['name'] = a['name']   # the basic data only guess it
+    for k in ('vendor', 'name', 'model', 'driver_version', 'firmware_version', 'memory_mb'):
+        if d[k] in (None, '') and a.get(k) not in (None, ''): d[k] = a[k]
+    for k in ('instructions', 'precisions'): d[k] = _merge(d[k], a.get(k) or [])
+    if a.get('shared_memory') and d['type'] != 'cpu': d['shared_memory'] = True   # a GPU/NPU on system memory; the CPU's is the collector's
+    if d['type'] != 'cpu': d['identified'] = True                 # a CPU with the basic data only keeps its warning
+    unknown = 'pci_slot' in a and paired and not certain
+    d['backends'].append({k: v for k, v in a['backend'].items() if not (unknown and k == 'index')})
 
 
 def give_hints(devs, plugins):
@@ -319,6 +351,14 @@ def give_hints(devs, plugins):
     for d in devs:                                                       # no runtime that measures its compute (only Vulkan, or one not made for it)
         if d['type'] in ('gpu', 'npu') and d['backends'] and not d['hint'] and {b['name'] for b in backends.usable(d, plugins)} <= bw_only:
             d['hint'] = backends.compute_hint(d, plugins=plugins)
+
+
+BUS_BITS = 8                            # Windows puts the PCI segment (domain) above the 8 bits of the bus
+
+
+def pci_slot(bus, device, function):
+    """the PCI address as Linux writes it ('0000:bb:dd.f'), from the numbers Windows gives"""
+    return f'{bus >> BUS_BITS:04x}:{bus & (1 << BUS_BITS) - 1:02x}:{device:02x}.{function}'
 
 
 def pci_order(slot):
