@@ -48,3 +48,4 @@ não é óbvia pela leitura.
 | [0039](0039-sobras-de-pastas-temporarias.md) | O próximo benchmark remove as pastas temporárias que um anterior não conseguiu remover | Aceito |
 | [0040](0040-placa-de-cada-processo.md) | Cada processo diz a sua placa, pelo uuid e pelo índice do runtime | Aceito |
 | [0042](0042-placas-iguais-pelo-endereco-pci.md) | No Windows, a leitura de cada placa é ligada pelo endereço PCI | Aceito |
+| [0043](0043-indice-de-placas-iguais.md) | O índice de cada runtime vai para a placa de mesmo endereço PCI | Aceito |

@@ -4,8 +4,9 @@ what tells two identical cards apart (ADR-0042).
   pci_slot(luid) → '0000:bb:dd.f', written like raw.pci_slot of the inventory, or None (off Windows, not on PCI, or on failure)"""
 import ctypes, os
 
+from hw_ai_probe.inventory import common
+
 QUERY_ADDRESS = 6                       # KMTQAITYPE_ADAPTERADDRESS
-BUS_BITS = 8                            # Windows puts the PCI segment (domain) above the 8 bits of the bus
 MAX_DOMAIN, MAX_DEVICE, MAX_FUNCTION = 0xFFFF, 31, 7   # past these it is not a PCI address (an adapter that is not on PCI gives all bits set)
 
 
@@ -48,6 +49,5 @@ def pci_slot(luid, gdi32=None):
         try: failed = gdi32.D3DKMTQueryAdapterInfo(ctypes.byref(query)) != 0
         finally: gdi32.D3DKMTCloseAdapter(ctypes.byref(ctypes.c_uint32(opened.handle)))
     except (AttributeError, OSError, ValueError): return None
-    domain, bus = address.bus >> BUS_BITS, address.bus & (1 << BUS_BITS) - 1
-    if failed or domain > MAX_DOMAIN or address.device > MAX_DEVICE or address.function > MAX_FUNCTION: return None
-    return f'{domain:04x}:{bus:02x}:{address.device:02x}.{address.function}'
+    if failed or address.bus >> common.BUS_BITS > MAX_DOMAIN or address.device > MAX_DEVICE or address.function > MAX_FUNCTION: return None
+    return common.pci_slot(address.bus, address.device, address.function)

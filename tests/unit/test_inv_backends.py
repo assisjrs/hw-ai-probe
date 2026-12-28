@@ -226,15 +226,15 @@ def test_directml_ties_each_index_to_its_gpu():
     ort = types.SimpleNamespace(get_available_providers=lambda: ['DmlExecutionProvider', 'CPUExecutionProvider'])
     c = ctx(system='Windows', modules={'onnxruntime': ort}); c.dxgi = lambda: ADAPTERS
     r = directml.detect(c)
-    assert r == [{'type': 'gpu', 'name': 'Fake iGPU', 'backend': {'name': 'directml', 'index': 0}},
-                 {'type': 'gpu', 'name': 'Fake Discrete 8G', 'backend': {'name': 'directml', 'index': 1}}]   # the software adapter is left out
+    assert r == [{'type': 'gpu', 'name': 'Fake iGPU', 'pci_slot': None, 'backend': {'name': 'directml', 'index': 0}},
+                 {'type': 'gpu', 'name': 'Fake Discrete 8G', 'pci_slot': None, 'backend': {'name': 'directml', 'index': 1}}]   # the software adapter is left out
 
 
 def test_directml_in_another_python(monkeypatch):
     def run_cmd(cmd, timeout=60): return 'warning\n' + json.dumps(['DmlExecutionProvider', 'CPUExecutionProvider'])
     c = common.Ctx(system='Windows', run_cmd=run_cmd, import_module=lambda n: None, find=lambda n: None, config={'backend_python': {'directml': '/conf/py'}})
     c.dxgi = lambda: ADAPTERS[:1]
-    assert directml.detect(c) == [{'type': 'gpu', 'name': 'Fake iGPU', 'backend': {'name': 'directml', 'index': 0}}]
+    assert directml.detect(c) == [{'type': 'gpu', 'name': 'Fake iGPU', 'pci_slot': None, 'backend': {'name': 'directml', 'index': 0}}]
 
 
 def test_directml_without_dxgi_applies_to_all_as_before():

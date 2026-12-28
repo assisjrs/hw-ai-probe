@@ -27,14 +27,6 @@ def test_apu_with_reserved_memory_is_integrated_by_dxcore_and_does_not_jump_ahea
     assert g['Fake APU']['shared_memory'] is True and g['Fake Discrete 4G']['id'] == 'gpu.0'
 
 
-def test_two_identical_gpus_each_get_their_own_dxgi_index():
-    same = {'Name': 'Twin', 'AdapterCompatibility': 'V', 'DriverVersion': '1', 'AdapterRAM': 4294967295, 'PNPDeviceID': 'PCI\\VEN_10DE&DEV_2222&X'}
-    dxgi = [{'index': i, 'name': 'Twin', 'vendor_id': '10de', 'device_id': '2222', 'dedicated_mb': 8000, 'shared_mb': 1, 'software': False, 'luid': f'l{i}'}
-            for i in (0, 1)]
-    devs = windows.collect(_ctx_windows([same, dict(same)], dxgi, []))['devices']
-    assert sorted(d['raw']['dxgi_index'] for d in devs if d['type'] == 'gpu') == [0, 1]
-
-
 # ---------------- 4. the DirectML finding matches by model (PCI ids), it does not create a phantom GPU ----------------
 def test_finding_matches_by_model_even_with_a_different_name():
     devs = [new_device('gpu', name='Fake Discrete (WMI name)', model='pci:10de:2222')]
@@ -46,7 +38,7 @@ def test_directml_carries_the_model_of_each_adapter():
     ort = types.SimpleNamespace(get_available_providers=lambda: ['DmlExecutionProvider'])
     c = common.Ctx(system='Windows', run_cmd=lambda c, timeout=60: None, import_module=lambda n: ort if n == 'onnxruntime' else None, find=lambda n: None, config={})
     c.dxgi = lambda: [{'index': 0, 'name': 'G', 'vendor_id': '10de', 'device_id': '2222', 'software': False}]
-    assert directml.detect(c) == [{'type': 'gpu', 'name': 'G', 'model': 'pci:10de:2222', 'backend': {'name': 'directml', 'index': 0}}]
+    assert directml.detect(c) == [{'type': 'gpu', 'name': 'G', 'pci_slot': None, 'model': 'pci:10de:2222', 'backend': {'name': 'directml', 'index': 0}}]
 
 
 # ---------------- 5. the backend in another Python by CAPABILITY, not only by module name ----------------

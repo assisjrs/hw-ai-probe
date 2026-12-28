@@ -5,6 +5,7 @@ import json, os
 
 NAME = 'directml'
 MODULE = 'onnxruntime'
+INDEXED = True                            # it finds a card by its index: without one, it cannot tell which card to run on
 MEASURED_TYPES = ('gpu',)                 # run benchmark ai: the DXGI adapters
 MEASURE_HINT = ('install ONNX Runtime with DirectML, NumPy and ONNX in a Python environment (pip install onnxruntime-directml numpy onnx), '
                 'then: hw-ai-probe set backend-python directml <that python>')
@@ -32,7 +33,7 @@ def detect(ctx):
     try: adapters = [a for a in (ctx.dxgi() or []) if not a.get('software')]
     except Exception: adapters = []                              # noqa: BLE001
     if not adapters: return [{'type': 'gpu', 'name': None, 'backend': {'name': NAME}, 'all': True}]
-    return [{'type': 'gpu', 'name': a['name'], **({'model': f'pci:{a["vendor_id"]}:{a["device_id"]}'} if a.get('vendor_id') and a.get('device_id') else {}),
+    return [{'type': 'gpu', 'name': a['name'], 'pci_slot': a.get('pci_slot'), **({'model': f'pci:{a["vendor_id"]}:{a["device_id"]}'} if a.get('vendor_id') and a.get('device_id') else {}),
              'backend': {'name': NAME, 'index': a['index']}} for a in adapters]
 
 
