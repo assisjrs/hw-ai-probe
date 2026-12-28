@@ -57,6 +57,16 @@ def usable(d, plugins=None, asked=None):
     return [b for b in d.get('backends') or [] if b['name'] in (asked or ()) or b['name'] not in known or accepts(known[b['name']], d)]
 
 
+UNPLACED = {'problem': 'the system does not say which card of this runtime this device is',
+            'hint': 'update the driver of the cards, then: scan devices; with two identical cards, disable the other one to measure this one'}
+
+
+def unplaced(target, mod):
+    """the problem and the hint of a chip whose runtime finds a card by its index (INDEXED) when the inventory does not know the index
+    (target: None): measuring would guess the card (ADR-0043). None when the runtime can find it"""
+    return dict(UNPLACED) if target is None and getattr(mod, 'INDEXED', False) else None
+
+
 def on_request_hint(d, plugins=None):
     """for a chip that nothing measured: the runtimes that list it but were not made for it, and how to ask for them; None without any"""
     own = usable(d, plugins)

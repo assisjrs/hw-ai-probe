@@ -311,12 +311,12 @@ def _peaks(read, every_s=TEMPERATURE_EVERY_S, wait_s=SENSOR_WAIT_S, final=True):
 def _measure_all(d, ctx, meters, seconds, backends=None):
     """a card that runs on more than one runtime is measured by all of them: every runtime of the chip that can measure, in backend
     order; backends: only these runtimes (None = all)"""
-    out = []
+    out, plugins = [], dict(_backends.discover())
     for b in d.get('backends') or []:
         if backends and b['name'] not in backends: continue
         f = meters.get(b['name'])
         if f and b['name'] not in {x[0] for x in out}:
-            m = f(ctx, _target(b), seconds)
+            m = _backends.unplaced(_target(b), plugins.get(b['name'])) or f(ctx, _target(b), seconds)
             if m: out.append((b['name'], m))
     return out
 

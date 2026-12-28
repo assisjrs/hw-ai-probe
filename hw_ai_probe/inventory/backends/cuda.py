@@ -3,13 +3,15 @@ import functools, ntpath, os, platform, re, subprocess
 
 NAME = 'cuda'
 OLD_DRIVER_SMI = ('NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe')    # under Program Files: drivers before the DCH ones (e.g. 369.09) put it here, outside PATH
+INDEXED = True                            # it finds a card by its index: without one, it cannot tell which card to run on
 MEASURED_TYPES = ('gpu',)                 # run benchmark ai: the cards CUDA sees
 JOBS = {'load': '_load_cuda.py', 'vram': '_vram_cuda.py', 'image': '_image_cuda.py'}   # the other benchmarks: the script of each job
 MODULE = 'torch'                  # the module that measures (the inventory only needs nvidia-smi)
 MEASURE_HINT = ('install PyTorch with CUDA in a Python environment (a build that still supports the card: e.g. pip install torch '
                 '--index-url https://download.pytorch.org/whl/cu126), then: hw-ai-probe set backend-python cuda <that python>')
 MIN_PYTORCH_CAPABILITY = (5, 0)    # the oldest compute capability the current PyTorch builds run on (cu126 starts at sm_50)
-FIELDS = 'index,name,memory.total,driver_version,compute_cap'
+CAPABILITY_FIELD = ',compute_cap'
+FIELDS = f'index,name,memory.total,driver_version{CAPABILITY_FIELD},pci.bus_id'
 MIN_PRECISION = {'fp16': (5, 3), 'int8': (6, 1), 'bf16': (8, 0), 'fp8': (8, 9)}
 PRECISION_ORDER = ('fp32', 'fp16', 'bf16', 'int8', 'fp8')
 
@@ -89,7 +91,7 @@ def detect(ctx, attributes=None):
     output, with_cap = _query(ctx, exe, FIELDS), True
     driver_caps = []
     if not output:                                                          # old drivers have no compute_cap: the driver API has it
-        output, with_cap = _query(ctx, exe, FIELDS.rsplit(',', 1)[0]), False
+        output, with_cap = _query(ctx, exe, FIELDS.replace(CAPABILITY_FIELD, '')), False
         driver_caps = [(a.get(ATTRIBUTES['cc_major']), a.get(ATTRIBUTES['cc_minor'])) for a in _by_pci((attributes or _driver_attributes)() or {})]
     out = []
     for row in (output or '').splitlines():
@@ -99,7 +101,8 @@ def detect(ctx, attributes=None):
         if len(p) < 4: continue
         cap = _capability(p[4]) if with_cap and len(p) > 4 else None
         if not with_cap and index < len(driver_caps) and None not in driver_caps[index]: cap = driver_caps[index]
-        out.append({'type': 'gpu', 'name': p[1], 'vendor': 'NVIDIA', 'memory_mb': memory, 'driver_version': p[3],
+        slot = p[5 if with_cap else 4:][:1]
+        out.append({'type': 'gpu', 'name': p[1], 'vendor': 'NVIDIA', 'pci_slot': _slot(slot[0]) if slot else None, 'memory_mb': memory, 'driver_version': p[3],
                     'instructions': [_sm(cap)] if cap else [], 'precisions': _precisions(cap),
                     'backend': {'name': 'cuda', 'index': index}})
     return out or None
@@ -112,8 +115,8 @@ def _num(s):
 
 def _slot(bus_id):
     """the PCI address of nvidia-smi ('00000000:01:00.0', with 8 digits of domain) written like the one of the inventory, or None"""
-    m = re.fullmatch(r'(?:[0-9a-f]{4})?([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7])', bus_id.lower())
-    return m.group(1) if m else None
+    m = re.fullmatch(r'([0-9a-f]{4,8})(:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7])', bus_id.lower())
+    return f'{int(m.group(1), 16):04x}{m.group(2)}' if m else None
 
 def _smi(query):
     """the nvidia-smi rows for a live query (--query-gpu=… or --query-compute-apps=…), already split; without it, [].

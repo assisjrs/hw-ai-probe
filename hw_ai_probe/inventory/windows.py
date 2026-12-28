@@ -6,7 +6,7 @@ the driver version comes from the registry and the model from the PCI ids, with 
 import ctypes, json, os, re
 
 from hw_ai_probe.inventory import instructions
-from hw_ai_probe.inventory.common import basic_cpu, new_device, names_match
+from hw_ai_probe.inventory.common import basic_cpu, names_match, new_device, pair, pci_slot
 
 MB = 1048576
 ADAPTER_RAM_CEILING = 4294967295                  # the field is 32-bit: at that value or above it does not give the real memory
@@ -171,7 +171,7 @@ def _pci_slot(ctx, pnp):
     m = PCI_LOCATION.search(str(ctx.registry(f'{ENUM_KEY}\\{pnp}', 'LocationInformation') or '')) if pnp else None
     if not m: return None
     b, d, f = (int(x) for x in (m.groups()[:3] if m.group(1) else m.groups()[3:]))
-    return f'0000:{b:02x}:{d:02x}.{f}'
+    return pci_slot(b, d, f)
 
 
 def _link_by_model(model, links):
@@ -231,16 +231,19 @@ def integrated(dxgi_adapter, by_luid):
     return (dxgi_adapter.get('dedicated_mb') or 0) < INTEGRATED_MB and (dxgi_adapter.get('shared_mb') or 0) > 0
 
 
+def _dxgi_model(a): return f'pci:{a["vendor_id"]}:{a["device_id"]}' if a.get('vendor_id') and a.get('device_id') else None
+
+
 def _with_dxgi(gpus, adapters, dxcore=()):
     """DXGI gives the dedicated and shared memory of each GPU and its order (the DirectML one: raw.dxgi_index); DXCore says
-    whether it is integrated (an integrated one comes out shared even without a plugin). Matches by PCI ids, then by name; one adapter per GPU"""
-    by_luid = {(x.get('luid') or '').lower(): x for x in dxcore or []}; used = set()
-    for g in gpus:
-        free = [x for x in adapters if not x.get('software') and x['index'] not in used]
-        a = next((x for x in free if g['model'] == f'pci:{x.get("vendor_id")}:{x.get("device_id")}'), None) or \
-            next((x for x in free if names_match(x.get('name'), g['name'])), None)
-        if a is None: continue
-        used.add(a['index']); g['raw']['dxgi_index'] = a['index']
+    whether it is integrated (an integrated one comes out shared even without a plugin). One adapter per GPU, matched by PCI address,
+    PCI ids or name (common.pair); two identical cards without the address get no dxgi_index (ADR-0043)"""
+    by_luid = {(x.get('luid') or '').lower(): x for x in dxcore or []}
+    real = [x for x in adapters if not x.get('software')]
+    for a, (at, certain) in zip(real, pair([{**x, 'model': _dxgi_model(x)} for x in real], gpus)):
+        if at is None: continue
+        g = gpus[at]
+        if certain: g['raw']['dxgi_index'] = a['index']
         if integrated(a, by_luid): g['shared_memory'] = True
         elif g['memory_mb'] is None and a.get('dedicated_mb'): g['memory_mb'] = a['dedicated_mb']
     return gpus
@@ -253,8 +256,8 @@ def _gpus_from_dxgi(adapters, data=None):
     for a in adapters:
         if a.get('software'): continue
         name = _text(a.get('name'))
-        out.append(new_device('gpu', name=name, model=f'pci:{a.get("vendor_id")}:{a.get("device_id")}' if a.get('vendor_id') else None,
-                              memory_mb=_gpu_memory(name, memories), raw={'source': 'dxgi'}))
+        out.append(new_device('gpu', name=name, model=_dxgi_model(a),
+                              memory_mb=_gpu_memory(name, memories), raw={'source': 'dxgi', **({'pci_slot': a['pci_slot']} if a.get('pci_slot') else {})}))
     return out
 
 
@@ -351,14 +354,15 @@ def collect(ctx):
     try: dxcore = getattr(ctx, 'dxcore', lambda: [])() or []
     except Exception as e:                                              # noqa: BLE001
         dxcore = []; ctx.warn('dxcore', f'DXCore failed: {e}'[:200], 'integrated GPUs and NPUs may be missing or misread')
-    gpus = _with_dxgi(_gpus(data) or _gpus_from_dxgi(adapters, data), adapters, dxcore)
-    try: links = getattr(ctx, 'pcie', lambda: {})() or {}
-    except Exception as e:                                              # noqa: BLE001
-        links = {}; ctx.warn('pcie', f'PCIe link query failed: {e}'[:200], 'the PCIe generation and lanes stay unknown')
+    gpus = _gpus(data) or _gpus_from_dxgi(adapters, data)
     for g in gpus:
         slot = _pci_slot(ctx, g['raw'].get('pnp_device_id'))
         if slot: g['raw']['pci_slot'] = slot
-        _with_link(g, links)
+    gpus = _with_dxgi(gpus, adapters, dxcore)
+    try: links = getattr(ctx, 'pcie', lambda: {})() or {}
+    except Exception as e:                                              # noqa: BLE001
+        links = {}; ctx.warn('pcie', f'PCIe link query failed: {e}'[:200], 'the PCIe generation and lanes stay unknown')
+    for g in gpus: _with_link(g, links)
     accel = _accelerators(ctx, data)
     for a in accel:
         if _shared_by_dxcore(a, dxcore): a['shared_memory'] = True        # an NPU on the system RAM, as DXCore reports it

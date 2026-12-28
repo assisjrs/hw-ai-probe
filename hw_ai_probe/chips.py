@@ -37,14 +37,17 @@ def no_runtime(d, plugins, backends=None):
 
 def on_a_runtime(ctx, d, job, plugins, backends, args, run):
     """run(command, backend, target) with the first runtime of the chip that has a Python here; without one, what to install"""
+    unplaced = None
     for backend, target, mod in runtimes_of(d, plugins, backends):
         if backends and backend not in backends: continue
+        problem = _backends.unplaced(target, mod)
+        if problem: unplaced = unplaced or problem; continue
         cmd = mod.job_command(ctx, target, job, args)
         if not cmd: continue
         r = {'backend': backend, **run(cmd, backend, target)}
         warning = None if r.get('problem') else _backends.foreign_hint(d, backend)
         return {**r, 'hint': warning} if warning else r
-    return no_runtime(d, plugins, backends)
+    return unplaced or no_runtime(d, plugins, backends)
 
 
 def last_json(text):

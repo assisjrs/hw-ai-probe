@@ -26,6 +26,9 @@ The output contract goes to version 5, which adds three fields to the processes 
   of one could show up in the other, and `gpu.0` could be a different card than in `get devices`. Each card is now found by its PCI
   address, and the ids follow the same order in both commands. When Windows does not say the address, the temperature and the clock of
   identical cards come out `null` and the usage is only what the Windows counters see, instead of possibly the other card's.
+- **Two identical cards no longer swap their CUDA and DirectML indexes in `get devices` (ADR-0043):** the benchmark of one card could run
+  on the other. The index now goes by PCI address. When the address is unknown, `index` is missing in `backends`, `dxgi_index` in `raw`,
+  and the benchmarks say that they cannot tell the card instead of measuring one of them.
 
 ## [0.6.0] - 2026-12-26
 

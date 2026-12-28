@@ -17,7 +17,7 @@ def _is_amd(d):
 
 
 def _index(d, backend):
-    return next((b['index'] for b in d.get('backends') or [] if b['name'] == backend and 'index' in b), 0)
+    return next((b['index'] for b in d.get('backends') or [] if b['name'] == backend and 'index' in b), None)
 
 
 def _software(d):
@@ -28,7 +28,7 @@ def _software(d):
 
 
 def _nvenc(d):
-    i = str(_index(d, 'cuda')); codecs = {}
+    i = str(_index(d, 'cuda') or 0); codecs = {}
     for codec in ('h264', 'hevc', 'av1'):
         codecs[codec] = {'encoder': f'{codec}_nvenc', 'encode': ['-c:v', f'{codec}_nvenc', '-gpu', i, '-preset', 'p5'],
                          'decode': ['-hwaccel', 'cuda', '-hwaccel_device', i, '-hwaccel_output_format', 'cuda'], 'filter': TO_RAM}
@@ -66,10 +66,11 @@ def engine(d, system, place=None, devices=()):
     loaded the drivers (the same card was 1 in one process and 0 in another)"""
     if d['type'] == 'cpu': return _software(d)
     if d['type'] != 'gpu': return None
-    if _is_nvidia(d): return _nvenc(d)
+    def several(is_vendor): return any(x is not d and x.get('type') == 'gpu' and is_vendor(x) for x in devices)
+    if _is_nvidia(d): return dict(SEVERAL) if _index(d, 'cuda') is None and several(_is_nvidia) else _nvenc(d)
     if _is_intel(d):
         if system != 'Windows': return _qsv(place) if place else dict(UNPLACED)
-        return dict(SEVERAL) if any(x is not d and x.get('type') == 'gpu' and _is_intel(x) for x in devices) else _qsv(None)
+        return dict(SEVERAL) if several(_is_intel) else _qsv(None)
     if _is_amd(d):
         if system == 'Windows': return _amf(d)
         return _vaapi(place) if place else dict(UNPLACED)

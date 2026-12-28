@@ -49,3 +49,4 @@ não é óbvia pela leitura.
 | [0040](0040-placa-de-cada-processo.md) | Cada processo diz a sua placa, pelo uuid e pelo índice do runtime | Aceito |
 | [0041](0041-programas-que-usam-cada-chip.md) | Os programas que usam cada chip vêm dos contadores por processo do Windows | Aceito |
 | [0042](0042-placas-iguais-pelo-endereco-pci.md) | No Windows, a leitura de cada placa é ligada pelo endereço PCI | Aceito |
+| [0043](0043-indice-de-placas-iguais.md) | O índice de cada runtime vai para a placa de mesmo endereço PCI | Aceito |
