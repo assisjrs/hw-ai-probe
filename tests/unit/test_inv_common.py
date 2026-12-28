@@ -63,10 +63,11 @@ def test_two_cpus_are_still_told_apart_by_name():
 
 
 def test_integrate_two_identical_ones_consumes_one_at_a_time():
+    """each card has the runtime once; which index is of which is not known without the PCI address (ADR-0044)"""
     devs = [new_device('gpu', name='Twin'), new_device('gpu', name='Twin')]
     common.integrate(devs, [{'type': 'gpu', 'name': 'Twin', 'backend': {'name': 'x', 'index': 0}},
                           {'type': 'gpu', 'name': 'Twin', 'backend': {'name': 'x', 'index': 1}}])
-    assert [d['backends'] for d in devs] == [[{'name': 'x', 'index': 0}], [{'name': 'x', 'index': 1}]]
+    assert [d['backends'] for d in devs] == [[{'name': 'x'}], [{'name': 'x'}]]
 
 
 def test_integrate_what_the_system_did_not_list_becomes_a_new_device():

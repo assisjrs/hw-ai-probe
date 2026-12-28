@@ -58,12 +58,12 @@ def usable(d, plugins=None, asked=None):
 
 
 UNPLACED = {'problem': 'the system does not say which card of this runtime this device is',
-            'hint': 'update the driver of the cards, then: scan devices; with two identical cards, disable the other one to measure this one'}
+            'hint': 'update the driver of the cards and this runtime, then: scan devices; with two identical cards, disable the other one to measure this one'}
 
 
 def unplaced(target, mod):
-    """the problem and the hint of a chip whose runtime finds a card by its index (INDEXED) when the inventory does not know the index
-    (target: None): measuring would guess the card (ADR-0043). None when the runtime can find it"""
+    """the problem and the hint of a chip whose runtime finds a card by its index or name (INDEXED) when the inventory does not know it
+    (target: None): measuring would guess the card (ADR-0043, ADR-0044). None when the runtime can find it"""
     return dict(UNPLACED) if target is None and getattr(mod, 'INDEXED', False) else None
 
 

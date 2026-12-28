@@ -1,4 +1,4 @@
-"""ROCm: `rocm-smi --showproductname --showmeminfo vram --json`, if it exists."""
+"""ROCm: `rocm-smi --showproductname --showbus --showmeminfo vram --json`, if it exists."""
 import json, re
 
 NAME = 'rocm'
@@ -19,7 +19,7 @@ def hint(d):
 def detect(ctx):
     exe = ctx.find('rocm-smi')
     if not exe: return None
-    try: data = json.loads(ctx.run_cmd([exe, '--showproductname', '--showmeminfo', 'vram', '--json'], 30) or '')
+    try: data = json.loads(ctx.run_cmd([exe, '--showproductname', '--showbus', '--showmeminfo', 'vram', '--json'], 30) or '')
     except ValueError: return None
     if not isinstance(data, dict): return None
     out = []
@@ -28,6 +28,7 @@ def detect(ctx):
         if not m or not isinstance(d, dict): continue
         name = next((v for k, v in d.items() if re.search(r'series|product name|card model', k, re.I)), None)
         mem = next((v for k, v in d.items() if 'vram total memory' in k.lower()), None)
-        out.append({'type': 'gpu', 'name': name, 'vendor': 'AMD', 'memory_mb': round(int(mem) / MB) if str(mem).isdigit() else None,
+        slot = str(d.get('PCI Bus') or '').lower()                    # '0000:0A:00.0': the address as Linux writes it, in capital letters
+        out.append({'type': 'gpu', 'name': name, 'vendor': 'AMD', **({'pci_slot': slot} if slot else {}), 'memory_mb': round(int(mem) / MB) if str(mem).isdigit() else None,
                     'backend': {'name': 'rocm', 'index': int(m.group(1))}})
     return out or None

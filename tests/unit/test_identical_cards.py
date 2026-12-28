@@ -1,12 +1,14 @@
 """Two cards of one model on one machine: which index of each runtime belongs to which device. FAKE data here."""
 import copy
+import json
+import types
 
 import pytest
 
 from chip_fakes import INV, QUIET
 from hw_ai_probe import ai, contract, gpu_usage, image, inventory
 from hw_ai_probe.inventory import common, windows
-from hw_ai_probe.inventory.backends import _video, cuda, directml
+from hw_ai_probe.inventory.backends import _video, cuda, directml, openvino, rocm, vulkan
 
 import test_inv_windows as tw
 
@@ -76,3 +78,119 @@ def test_a_job_and_a_video_do_not_guess_either():
     a, b = inv['devices']
     assert _video.engine(a, 'Windows', devices=[a, b]) == _video.SEVERAL
     assert _video.engine(a, 'Windows', devices=[a])['backend'] == 'nvenc'                           # the only one: ffmpeg opens it
+
+
+# ---------------- Vulkan, OpenVINO and ROCm ----------------
+SLOTS = ('0000:0a:00.0', '0000:0b:00.0')                                   # as the system says them; the runtimes list the last one first
+MODEL = 'pci:8086:56a0'
+
+
+def _cards(names=('Fake Twin', 'Fake Twin'), models=(MODEL, MODEL)):
+    return [common.new_device('gpu', name=n, model=m, raw={'pci_slot': s}) for n, m, s in zip(names, models, SLOTS)]
+
+
+def _placed(plugin, c, cards=None):
+    """what each card has of the runtime after its findings go into the inventory"""
+    devs = cards or _cards()
+    common.integrate(devs, plugin.detect(c))
+    return [{k: v for b in d['backends'] for k, v in b.items() if k != 'name'} for d in devs]
+
+
+def _ctx(run_cmd=lambda cmd, timeout=60: None, modules=None, system='Linux'):
+    c = common.Ctx(system=system, run_cmd=run_cmd, find=lambda n: n, import_module=lambda n: (modules or {}).get(n))
+    c.in_other_python = lambda *a, **k: None
+    return c
+
+
+def _vulkaninfo(addresses, asked=None):
+    """a vulkaninfo with two cards of one model; addresses: the PCI address (domain, bus, device, function) of each, None when the driver
+    does not say it. The summary never has it, as in the real one; asked: receives the arguments of each call"""
+    def run(cmd, timeout=60):
+        if asked is not None: asked.append(cmd[1:])
+        out = 'Devices:\n========\n'
+        for n, a in enumerate(addresses):
+            fields = 'vendorID = 0x8086\n\tdeviceID = 0x56a0\n\tdeviceType = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU\n\tdeviceName = Fake Twin\n'
+            if '--summary' in cmd: out += f'GPU{n}:\n\t{fields}'; continue
+            out += f'GPU{n}:\nVkPhysicalDeviceProperties:\n---------------------------\n\t{fields}\n'
+            if a: out += ('VkPhysicalDevicePCIBusInfoPropertiesEXT:\n----------------------------------------\n'
+                          + ''.join(f'\t{k:<11} = {v}\n' for k, v in zip(('pciDomain', 'pciBus', 'pciDevice', 'pciFunction'), a)) + '\n')
+        return out
+    return run
+
+
+def _openvino(infos, names=('Fake Twin (dGPU)', 'Fake Twin (dGPU)')):
+    """an OpenVINO with GPU.0 and GPU.1; infos: the DEVICE_PCI_INFO of each, None when this version does not have the property"""
+    class Core:
+        available_devices = ['GPU.0', 'GPU.1']
+        def get_property(self, device, name):
+            n = int(device[-1])
+            if name == 'FULL_DEVICE_NAME': return names[n]
+            if name == 'DEVICE_PCI_INFO' and infos[n]: return types.SimpleNamespace(**dict(zip(('domain', 'bus', 'device', 'function'), infos[n])))
+            raise RuntimeError(f'unsupported property {name}')
+    return types.SimpleNamespace(Core=Core)
+
+
+def _rocm(slots):
+    """rocm-smi says the address only when asked with --showbus, in capital letters"""
+    def run(cmd, timeout=60):
+        return json.dumps({f'card{n}': {'Card Series': 'Fake Twin', **({'PCI Bus': s} if s and '--showbus' in cmd else {})} for n, s in enumerate(slots)})
+    return run
+
+
+def test_vulkan_openvino_and_rocm_go_to_the_card_with_their_address():
+    """each runtime listed the card of bus 11 first and the system the one of bus 10: paired in order, each card had what belongs to the other"""
+    swapped = [(0, 11, 0, 0), (0, 10, 0, 0)]
+    assert _placed(vulkan, _ctx(_vulkaninfo(swapped))) == [{'index': 1}, {'index': 0}]
+    assert _placed(openvino, _ctx(modules={'openvino': _openvino(swapped)})) == [{'device': 'GPU.1'}, {'device': 'GPU.0'}]
+    assert _placed(rocm, _ctx(_rocm(('0000:0B:00.0', '0000:0A:00.0')))) == [{'index': 1}, {'index': 0}]
+
+
+def test_the_openvino_of_another_python_says_the_address_too():
+    """OpenVINO is usually in an environment of its own: the query that runs there is another piece of code"""
+    import contextlib, io, sys
+    from unittest import mock
+    out = io.StringIO()
+    with mock.patch.dict(sys.modules, {'openvino': _openvino([(0, 11, 0, 0), None])}), contextlib.redirect_stdout(out): exec(openvino.QUERY, {})
+    c = _ctx(); c.in_other_python = lambda *a, **k: json.loads(out.getvalue().splitlines()[-1])
+    assert [f.get('pci_slot') for f in openvino.detect(c)] == [SLOTS[1], None]
+
+
+def test_without_the_address_the_card_of_the_runtime_is_unknown():
+    """an old driver or OpenVINO does not say the address; all zeros is what OpenVINO answers when the driver does not know it"""
+    assert _placed(vulkan, _ctx(_vulkaninfo([None, None]))) == [{}, {}]
+    for infos in ([None, None], [(0, 0, 0, 0)] * 2): assert _placed(openvino, _ctx(modules={'openvino': _openvino(infos)})) == [{}, {}]
+    assert _placed(rocm, _ctx(_rocm((None, None)))) == [{}, {}]
+
+
+def test_different_cards_keep_what_they_had_without_an_address():
+    """nothing changes without two identical cards, even when one name fits both"""
+    names = ('Fake Arc', 'Fake Arc Pro')
+    r = _placed(openvino, _ctx(modules={'openvino': _openvino([None, None], ('Fake Arc Pro', 'Arc'))}), _cards(names, (MODEL, 'pci:8086:7d55')))
+    assert r == [{'device': 'GPU.1'}, {'device': 'GPU.0'}]
+
+
+def test_the_long_vulkan_listing_is_asked_only_with_two_cards_of_one_model():
+    """the summary is enough for every other machine, and the whole listing is slow"""
+    asked = []
+    vulkan.detect(_ctx(_vulkaninfo([None], asked))); assert asked == [['--summary']]
+    vulkan.detect(_ctx(_vulkaninfo([None, None], asked))); assert asked[1:] == [['--summary'], []]
+
+
+def test_on_windows_the_long_vulkan_listing_shares_its_console():
+    """alone in its console, as when started by a program without a window, vulkaninfo keeps it open forever after the listing (not after the
+    summary): it would only end at the time limit, without an answer"""
+    asked = []
+    slots = [f.get('pci_slot') for f in vulkan.detect(_ctx(_vulkaninfo([(0, 11, 0, 0), (0, 10, 0, 0)], asked), system='Windows'))]
+    assert asked == [['--summary'], ['/c', 'call', 'vulkaninfo']] and slots == [SLOTS[1], SLOTS[0]]
+
+
+@pytest.mark.parametrize('backend', ['vulkan', 'openvino'])
+def test_these_runtimes_do_not_guess_the_card_of_a_benchmark(backend):
+    c = _ctx(_vulkaninfo([None, None]), {'openvino': _openvino([None, None])})
+    devs = _cards(); common.integrate(devs, {'vulkan': vulkan, 'openvino': openvino}[backend].detect(c)); common.assign_ids(devs)
+    for d in devs: d['vendor'] = 'Intel'
+    inv = copy.deepcopy(INV); inv['devices'] = devs
+    assert contract.validate(inv, 'inventory') == []
+    def never(*a): raise AssertionError('it measured a card without knowing which one')
+    r = ai.measure(inv, ctx=object(), devices=['gpu.0'], meters={backend: never}, declared_from=lambda i: [], measure_hints={}, backends=[backend], **QUIET)
+    assert 'does not say which card' in r['devices'][0]['problem'] and not r['checked']

@@ -1,8 +1,10 @@
 """Runs in the Python that has wgpu: the memory bandwidth of one GPU through Vulkan (ADR-0024).
-  python -I _measure_vulkan.py <device> <seconds> <sizes MB,…> [<time limit s> [<PCI model or -> [<order in that model>]]]
+  python -I _measure_vulkan.py <device> <seconds> <sizes MB,…> [<time limit s> [<PCI model or -> [<order in that model>
+    [<how many of that model>]]]]
   →  the last line is a JSON
 The device is the Vulkan index of the inventory (vulkaninfo); the process finds it among its own Vulkan devices by the PCI model and
-its order in that model (wgpu lists every API, skips some devices and keeps its own order).
+its order in that model (wgpu lists every API and skips some devices; those of Vulkan come in the order of the driver, as in
+vulkaninfo). When it does not see as many of that model as vulkaninfo, the order says nothing, and it measures none.
 Bandwidth: matrix × vector in a compute shader (one workgroup per row, vec4 loads of fp32), so each dispatch reads the whole
 matrix, like an LLM generating text; checked against NumPy, the whole vector. Each run submits as many dispatches as fill
 RUN_TARGET_S and reads the result back once, so the read back is a small share of the time. Only the bandwidth: a portable shader does not reach the matrix units
@@ -102,19 +104,20 @@ def _error(y, ref):
     return float(np.linalg.norm(y - ref) / max(np.linalg.norm(ref), 1e-12))
 
 
-def pick(adapters, index, model, ordinal):
-    """the Vulkan adapter (not software) with this PCI model ('pci:vvvv:dddd') that is the `ordinal`-th of that model; None without a
-    model or when it is not there (no guess). `index` is only named in the problem"""
+def pick(adapters, index, model, ordinal, count=None):
+    """the Vulkan adapter (not software) with this PCI model ('pci:vvvv:dddd') that is the `ordinal`-th of the `count` of that model;
+    None without a model, when it is not there or when this process sees another number of them (no guess). `index` is only named in the problem"""
     vulkan = [a for a in adapters if a.info.get('backend_type') == 'Vulkan' and a.info.get('adapter_type') != 'CPU']
     if not model or model == '-': return None                         # vulkaninfo's index also counts software devices: no guess
     vendor, device = (int(x, 16) for x in model.split(':')[1:3])
     same = [a for a in vulkan if a.info.get('vendor_id') == vendor and a.info.get('device_id') == device]
+    if count and len(same) != count: return None                      # one of two identical cards is missing: which one?
     return same[ordinal] if ordinal < len(same) else None
 
 
-def _device(index, model, ordinal):
+def _device(index, model, ordinal, count=None):
     """(the wgpu device, its name), or None when this process does not see that Vulkan device"""
-    adapter = pick(wgpu.gpu.enumerate_adapters_sync(), index, model, ordinal)
+    adapter = pick(wgpu.gpu.enumerate_adapters_sync(), index, model, ordinal, count)
     if adapter is None: return None
     limits = adapter.limits
     device = adapter.request_device_sync(required_limits={k: limits[k] for k in ('max-storage-buffer-binding-size', 'max-buffer-size')})
@@ -183,10 +186,10 @@ def _bandwidth(device, seconds, sizes, out):
                         'NumPy); ' + '; '.join(notes))
 
 
-def main(index, seconds, sizes=(256,), budget_s=None, model='-', ordinal=0):
+def main(index, seconds, sizes=(256,), budget_s=None, model='-', ordinal=0, count=None):
     if MISSING: return {'problem': f'the Python of Vulkan lacks the module {MISSING}', 'hint': 'pip install wgpu numpy in that Python'}
     _set_limit(budget_s)
-    found = _device(index, model, ordinal)
+    found = _device(index, model, ordinal, count)
     if found is None:
         return {'problem': f'this Python does not see the Vulkan device {index} ({model}, number {ordinal} of that model)',
                 'hint': 'update the GPU driver and wgpu; hw-ai-probe get devices shows vulkan:<n> for each GPU'}
@@ -201,13 +204,14 @@ def main(index, seconds, sizes=(256,), budget_s=None, model='-', ordinal=0):
 
 
 def answer(argv):
-    """the answer for the command line (device, seconds, sizes, time limit, PCI model, order): the measurement, or what to do"""
+    """the answer for the command line (device, seconds, sizes, time limit, PCI model, order, how many): the measurement, or what to do"""
     try:
         sizes = [int(x) for x in argv[3].split(',')] if len(argv) > 3 else [256]
         budget = float(argv[4]) if len(argv) > 4 else None                 # the time limit the plugin gives (ADR-0020)
         model = argv[5] if len(argv) > 5 else '-'
         ordinal = int(argv[6]) if len(argv) > 6 else 0
-        return main(int(argv[1]), float(argv[2]) if len(argv) > 2 else 2.0, sizes, budget, model, ordinal)
+        count = int(argv[7]) if len(argv) > 7 else None
+        return main(int(argv[1]), float(argv[2]) if len(argv) > 2 else 2.0, sizes, budget, model, ordinal, count)
     except Exception as e:                                                  # noqa: BLE001
         return {'problem': f'the Vulkan measurement failed: {_first_line(e)}',
                 'hint': 'check the device (vulkan:<n> in hw-ai-probe get devices) and update the GPU driver and wgpu'}

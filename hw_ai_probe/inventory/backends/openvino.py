@@ -3,7 +3,10 @@ here, it asks directly; if not, and HW_AI_PROBE_PYTHON_OPENVINO points to anothe
 there, in a separate process. With neither, the plugin disappears."""
 import inspect, json, os, re, sys
 
+from hw_ai_probe.inventory import common
+
 NAME = 'openvino'
+INDEXED = True                             # it finds a card by its name ('GPU.1'): without it, it cannot tell which card to run on
 MEASURED_TYPES = ('cpu', 'gpu', 'npu')     # run benchmark ai: its CPU, GPU and NPU devices
 JOBS = {'load': '_load_openvino.py', 'image': '_image_openvino.py'}   # the other benchmarks: the script of each job
 MODULE = 'openvino'
@@ -20,8 +23,11 @@ core = openvino.Core(); out = []
 def prop(d, n):
     try: return core.get_property(d, n)
     except Exception: return None
+def address(d):
+    p = prop(d, 'DEVICE_PCI_INFO')
+    return [p.domain, p.bus, p.device, p.function] if p else None
 for d in core.available_devices:
-    out.append({'device': d, 'name': prop(d, 'FULL_DEVICE_NAME'), 'capabilities': [str(c) for c in (prop(d, 'OPTIMIZATION_CAPABILITIES') or [])],
+    out.append({'device': d, 'pci': address(d), 'name': prop(d, 'FULL_DEVICE_NAME'), 'capabilities': [str(c) for c in (prop(d, 'OPTIMIZATION_CAPABILITIES') or [])],
                 'device_type': str(prop(d, 'DEVICE_TYPE'))})
 print(json.dumps(out))
 '''
@@ -32,10 +38,16 @@ def _prop(core, device, name):
     except Exception: return None                                   # noqa: BLE001 — not every device has every property
 
 
+def _address(core, device):
+    """[domain, bus, device, function], or None in a version that does not say it"""
+    p = _prop(core, device, 'DEVICE_PCI_INFO')
+    return [p.domain, p.bus, p.device, p.function] if p else None
+
+
 def _raw_here(mod):
     try:
         core = mod.Core()
-        return [{'device': d, 'name': _prop(core, d, 'FULL_DEVICE_NAME'), 'capabilities': _prop(core, d, 'OPTIMIZATION_CAPABILITIES') or [],
+        return [{'device': d, 'pci': _address(core, d), 'name': _prop(core, d, 'FULL_DEVICE_NAME'), 'capabilities': _prop(core, d, 'OPTIMIZATION_CAPABILITIES') or [],
                  'device_type': _prop(core, d, 'DEVICE_TYPE')} for d in core.available_devices]
     except Exception: return None                                   # noqa: BLE001
 
@@ -66,16 +78,24 @@ def can_measure(d):
     return d['type'] == 'cpu' or _is_intel(d)
 
 
+def _slot(address):
+    """the PCI address as Linux writes it, or None. All zeros, when the driver does not know it, match no card"""
+    if not address: return None
+    domain, bus, device, function = address
+    return common.pci_slot(domain << common.BUS_BITS | bus, device, function)
+
+
 def detect(ctx):
     mod = ctx.import_module('openvino')
     raw_data = _raw_here(mod) if mod is not None else _raw_in_other_python(ctx)
     out = []
     for x in raw_data or []:
         d, name = x['device'], x.get('name'); kind = d.split('.')[0].lower()
+        slot = _slot(x.get('pci'))
         cap = [str(c).lower() for c in x.get('capabilities') or []]
         out.append({'type': kind if kind in ('cpu', 'gpu', 'npu') else 'unknown', 'name': re.sub(r'\s*\((i|d)GPU\)\s*$', '', name) if name else None,
                     'precisions': [p for p in PRECISIONS if p in cap], 'shared_memory': 'INTEGRATED' in str(x.get('device_type')).upper(),
-                    'backend': {'name': 'openvino', 'device': d}})
+                    **({'pci_slot': slot} if slot else {}), 'backend': {'name': 'openvino', 'device': d}})
     return out or None
 
 

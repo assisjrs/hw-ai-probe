@@ -33,7 +33,7 @@ def _ctx(calls, output='{"checked": {}}', python='py', available_mb=3000):
     def run_cmd(cmd, t):
         if cmd[0] == 'vulkaninfo': return SUMMARY
         calls.append(cmd); return output
-    return ns(python_for=lambda backend, module, accepts=None: calls.append(('python_for', backend, module, accepts)) and None or python,
+    return ns(system='Linux', python_for=lambda backend, module, accepts=None: calls.append(('python_for', backend, module, accepts)) and None or python,
               find=lambda name: name, cache_mb=lambda: 4.0, memory=lambda: {'memory_mb': 8096, 'memory_available_mb': available_mb},
               run_cmd=run_cmd)
 
@@ -48,7 +48,7 @@ def test_vulkan_measures_the_device_in_the_python_that_has_wgpu():
     assert calls[0][:3] == ('python_for', 'vulkan', 'wgpu')
     cmd = calls[1]
     assert cmd[1] == '-I' and cmd[2].endswith('_measure_vulkan.py')
-    assert cmd[3:] == ['1', '2.0', '256', str(ai.measure_limit_s(vulkan.MEASURE_TIME_S)), 'pci:10de:28a0', '0']
+    assert cmd[3:] == ['1', '2.0', '256', str(ai.measure_limit_s(vulkan.MEASURE_TIME_S)), 'pci:10de:28a0', '0', '2']
     assert r == {'checked': {}, 'measured': ['bandwidth']}
 
 
@@ -74,13 +74,13 @@ def test_vulkan_takes_only_a_python_that_also_has_numpy():
 
 def test_vulkan_tells_two_cards_of_the_same_model_apart_by_their_order():
     """the measuring process numbers its Vulkan devices on its own (wgpu may skip or reorder some): the device goes to the script by
-    its PCI model, and the second card of a model is the second of that model"""
+    its PCI model, and the second card of a model is the second of the two of that model"""
     from hw_ai_probe.inventory.backends import vulkan
     calls = []
     vulkan.measure(_ctx(calls), 2, 2.0)
-    assert calls[1][-2:] == ['pci:10de:28a0', '1']
+    assert calls[1][-3:] == ['pci:10de:28a0', '1', '2']
     vulkan.measure(_ctx(calls), 0, 2.0)
-    assert calls[-1][-2:] == ['pci:8086:7d55', '0']
+    assert calls[-1][-3:] == ['pci:8086:7d55', '0', '1']
 
 
 def test_vulkan_without_its_python_or_without_a_device_index_does_not_measure():
@@ -133,6 +133,14 @@ def test_the_vulkan_script_picks_the_device_by_its_pci_model(monkeypatch):
     assert mod.pick(listed, 0, 'pci:10de:28a0', 1).info['device'] == 'second'
     assert mod.pick(listed, 0, 'pci:10de:28a0', 2) is None                       # not there: no guess
     assert mod.pick(listed, 1, '-', 0) is None                                   # no model: vulkaninfo's index counts software devices, no guess
+
+
+def test_the_vulkan_script_does_not_pick_between_twins_when_one_is_missing(monkeypatch):
+    """wgpu skips a card it cannot use: with two identical ones, the only one left may be the first or the second"""
+    mod = _script(monkeypatch)
+    listed = [_adapter('Vulkan', 'DiscreteGPU', 0x10de, 0x28a0, 'one of the two')]
+    assert mod.pick(listed, 0, 'pci:10de:28a0', 0, 2) is None
+    assert mod.pick(listed, 0, 'pci:10de:28a0', 0, 1).info['device'] == 'one of the two'
 
 
 def test_a_vulkan_result_that_does_not_match_is_neither_timed_nor_counted(monkeypatch):
@@ -188,7 +196,7 @@ def test_the_vulkan_timing_fields_are_only_what_was_measured(monkeypatch):
     out = {'checked': {}, 'check': []}
     mod._bandwidth('device', 0.01, [256], out)
     assert 'startup_s' not in out and 'release_s' not in out and out['compile_s'] == 0.05
-    monkeypatch.setattr(mod, '_device', lambda index, model, ordinal: ('device', 'GPU'))
+    monkeypatch.setattr(mod, '_device', lambda *a: ('device', 'GPU'))
     monkeypatch.setattr(mod, '_bandwidth', lambda device, seconds, sizes, out: None)
     r = mod.main(0, 0.01, [256], None, 'pci:10de:28a0', 0)
     assert r['release_s'] is None and r['startup_s'] is None and r['compile_s'] is None
@@ -218,7 +226,7 @@ def test_past_its_time_limit_the_vulkan_script_starts_no_test(monkeypatch):
 def test_the_vulkan_script_answers_no_compute(monkeypatch):
     """the script measures the bandwidth only: no float type and no int8 precision in its answer"""
     mod = _script(monkeypatch)
-    monkeypatch.setattr(mod, '_device', lambda index, model, ordinal: ('device', 'GPU name'))
+    monkeypatch.setattr(mod, '_device', lambda *a: ('device', 'GPU name'))
     monkeypatch.setattr(mod, '_bandwidth', lambda device, seconds, sizes, out: out['checked'].update(bandwidth=True))
     r = mod.main(0, 0.01, [256], None, 'pci:10de:28a0', 0)
     assert r['checked'] == {'bandwidth': True} and 'measured' not in r
@@ -228,7 +236,7 @@ def test_the_vulkan_script_answers_no_compute(monkeypatch):
 
 def test_the_vulkan_script_says_when_the_device_is_not_found(monkeypatch):
     mod = _script(monkeypatch)
-    monkeypatch.setattr(mod, '_device', lambda index, model, ordinal: None)
+    monkeypatch.setattr(mod, '_device', lambda *a: None)
     r = mod.main(0, 0.01, [256], None, 'pci:10de:28a0', 3)
     assert 'pci:10de:28a0' in r['problem'] and r['hint']
 
