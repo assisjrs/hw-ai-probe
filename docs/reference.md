@@ -160,7 +160,7 @@ except Error as e: print(e.message, e.hint)          # a wrong option, a failure
   open and idle (ADR-0041). In Python, `device_processes.read()` (`from hw_ai_probe import device_processes`). An empty list means that nobody uses the chips;
   when nothing can be read, it raises `Error` with a hint.
   - On Windows it covers every GPU and NPU, through the counters of each process, in one call for all the chips. The usage is a rate, so
-    each call waits 0.5 s between two samples.
+    each call waits 0.5 s between two samples; on a machine with an NVIDIA card, `nvidia-smi` can take longer than that, and the call waits for it.
   - `utilization_pct` is `null` for the programs of a card when its own tool (`nvidia-smi`) says that it is busier than the Windows counters
     show: that load may be of any of them. `get usage` has the % of the whole card.
   - With the screen off in modern standby, Windows was seen to give 0% to a busy integrated GPU; the library cannot tell it from an idle one.

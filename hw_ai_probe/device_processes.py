@@ -2,9 +2,10 @@
   read(inventory) -> [{'device', 'pid', 'name', 'utilization_pct', 'memory_used_mb', 'shared_memory_used_mb'}]: a row for each program in each
   chip it has open, also the idle ones; by chip, the busiest first. 0 was measured; None is unknown
 Windows: the GPU performance counters of each process, for any vendor and without administrator, with the ids of usage.read() (matched by
-LUID, no inventory needed). It takes a little more than usage.COUNTERS_WINDOW_S: a rate needs two samples. Elsewhere: the processes that the
+LUID, no inventory needed). It takes usage.COUNTERS_WINDOW_S, because a rate needs two samples, or as long as the tool of the card, whichever
+is longer: every source is read at the same time. Elsewhere: the processes that the
 plugins read (gpu_usage), with their memory and no usage. The processes that compute on a CUDA card, with its index: gpu_usage.read_now()."""
-import platform, re
+import concurrent.futures, platform, re
 
 from hw_ai_probe import gpu_usage, processes, usage
 from hw_ai_probe.console import Error
@@ -42,13 +43,14 @@ def _listed(read_fn):
 
 
 def _windows(counters, dxgi, dxcore, readings, names):
-    samples = counters()
+    sources = (counters, lambda: _listed(dxgi), lambda: _listed(dxcore), readings, names)
+    with concurrent.futures.ThreadPoolExecutor(len(sources)) as pool:           # also so that the card and its programs are of the same moment
+        samples, adapters, core, cards, names = (f.result() for f in [pool.submit(s) for s in sources])
     if not samples:
         raise Error('the performance counters gave no data: the programs that use each chip are unknown',
                     'run outside a sandbox, or check that the Performance Counters service is enabled (lodctr /r as administrator)')
-    adapters, adapt, core = _listed(dxgi), usage.adapters(samples), _listed(dxcore)
-    ids = usage.device_ids(adapt, adapters, core); software = usage._by_luid(a for a in adapters if a.get('software'))
-    unseen = _unseen(usage.devices(adapt, adapters, core), readings()); names = names(); out = []
+    adapt = usage.adapters(samples); ids = usage.device_ids(adapt, adapters, core); software = usage._by_luid(a for a in adapters if a.get('software'))
+    unseen = _unseen(usage.devices(adapt, adapters, core), cards); out = []
     for (luid, pid), x in by_program(samples).items():
         if luid in software: continue
         device = ids.get(luid)
