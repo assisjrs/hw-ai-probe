@@ -9,12 +9,15 @@ To check an installed version, without a clone, run `hw-ai-probe run smoke-test`
 machine and gives a result to paste in an issue.
 
 **Branches and pull requests.** One branch per change, created from the updated `main` and named in English by its kind
-(`fix/…`, `feat/…`, `docs/…`). `main` takes no direct commit: a change reaches it only through a PR with CI green.
+(`fix/…`, `feat/…`, `docs/…`). `main` takes no direct commit: a change reaches it only through a PR with CI green, merged with a
+normal merge commit (no squash or rebase). The PR title says what changes in the behaviour, in up to 72 characters, and the description
+follows the sections of the [template](.github/pull_request_template.md).
 
 **Mutants.** `python tests/mutants/mutants.py [text]` breaks the code on purpose, in a temporary copy, and tells which mistakes the tests notice;
 run it for the files you changed.
 
-**Commits.** Messages that say technically what changed and why, written after reading the test results. One change per commit
+**Commits.** A title of up to 72 characters with what changed, with no `type:` prefix, and a body with the why, written after reading
+the test results. One change per commit
 and no personal data or secrets in the files: before committing, review the diff and the message (there is no test for this;
 AGENTS.md lists what to look for).
 
