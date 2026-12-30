@@ -2,18 +2,20 @@
 
 Instructions for any AI agent (or person) changing this repository. They record the project's rules for engineering,
 architecture and product. When a rule here conflicts with a habit of yours, the rule wins; when something is not covered, ask
-the project owner instead of guessing. README.md (with docs/reference.md for the depth) describes the library and
-how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent loads to use it (inside the Claude Code plugin; a copy of hw_ai_probe/agent_skill.md, which ships in the package); this file describes how to change it.
+instead of guessing. README.md (with docs/reference.md for the depth) describes the library and how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent loads to use it (inside the Claude Code plugin; a copy of hw_ai_probe/agent_skill.md, which ships in the package); this file describes how to change it.
 
 ## Non-negotiables
 - **TDD.** No production code without a test written first, run alone, and seen failing for the right reason — the failing test
   is the proof that it catches the defect. Then the code, then the whole suite. A bug fix starts with the test that reproduces it.
-- **SOLID.** One responsibility per module and per file (inventory collectors per OS, one plugin per backend, benchmarks,
-  usage, watchdog, console, commands); dependencies only point down (the console knows nothing about devices; collectors know
-  nothing about the console); new hardware support is added as a plugin or collector, not by editing unrelated code.
+  Every test added must actually run: a test that cannot fail is a defect.
+- **SOLID.** Each module has one responsibility, stated at the top of its file: read it before creating another, and put new code
+  where its responsibility already lives. Dependencies only point down (the console knows nothing about devices; collectors know
+  nothing about the console). New hardware support is a plugin (one per backend) or a collector (one per OS), not an edit of unrelated
+  code.
 - **DRY.** One source of truth for every rule, datum and reading: one function writes each file, one module reads each kind of
-  hardware data (e.g. GPU usage only in `gpu_usage`/plugins), one place defines each threshold (a named constant), one document
-  holds each piece of documentation (README for usage, SKILL for loading, AGENTS for changing — they link, they do not copy).
+  hardware data (e.g. GPU usage only in `gpu_usage`/plugins; do not repeat a reading that another module already does), one place
+  defines each threshold (a named constant), one document holds each piece of documentation (README for usage, SKILL for loading,
+  AGENTS for changing — they link, they do not copy).
 - **Where each kind of text lives.**
   - *Comments and docstrings* explain the code: what it does, its contract (inputs, outputs, units, when it returns None) and
     the non-obvious technical why. A test docstring says the behavior it protects and the defect it catches. When the why is a
@@ -27,33 +29,24 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
     user of the library, with only the detail that matters to them: the symptom and what happens now, not the investigation.
     A fix that changes what a caller receives (an exit code, a value, a column) goes under Changed; inside Fixed, the entries
     are grouped by area.
-  - *Commit messages* describe the change technically. The `Co-Authored-By` trailer is allowed (tool attribution,
-    not conversation).
-  - None of them exposes conversations (with people, assistants or tools: who asked, who reviewed, quotes) or personal data,
-    and none mentions the programs that use the library: a person who downloads it needs nothing else. Dates, version
-    numbers, measured numbers and hardware models are fine, in comments too.
+  - *Commit messages*, in English: a title of up to 72 characters that says what changed, with no `type:` prefix, and a body with the
+    why. The `Co-Authored-By` and `Claude-Session` trailers are allowed (tool attribution, not conversation).
+  - *PR title*, in English: one sentence of up to 72 characters that says what changes in the behaviour, not which file changed, with
+    the exact name of the command or field. It goes into the merge message.
+  - *PR description*, in English and short: the sections of `.github/pull_request_template.md`, understood without opening anything
+    else. It does not repeat the diff, and what was not tested goes under "Not checked", never left implicit.
+  - All of them are objective and impersonal, with no passwords or machine data. They do not tell conversations (who asked, who
+    reviewed, quotes) and do not mention the programs that use the library: a person who downloads it needs nothing else. Rules say
+    what to do and what requires authorization, without naming who authorizes. Dates, version numbers, measured numbers and hardware
+    models are fine, in comments too.
   - Example. Good: `# several sizes above twice the cache; the best one counts (ADR-0007)`. Not allowed: a comment saying who
     asked for it, quoting a chat, or crediting a review.
   - *ADR numbering:* the next free number, never reused; `0000` is the template. *CHANGELOG scope:* what a user of the library
     notices (features, behaviour, output fields, fixes, removals); tests, CI and internal refactors stay out, and the hardware
-    something was tested on goes to `docs/reference-machines/`, not to the CHANGELOG. *Release:* rename
-    "Unreleased" to `[X.Y.Z] - YYYY-MM-DD`, open a new empty "Unreleased", update the links at the end of the file, set
-    `VERSION` to the same number (so a clone answers the version it is at), and publish a GitHub Release whose tag is `vX.Y.Z`
-    (a pre-release with `vX.Y.ZrcN` is a TestPyPI rehearsal) and whose notes are that CHANGELOG section. The published number
-    comes from the tag: `.github/workflows/publish.yml` writes it into `VERSION` before building, whatever the file says. It
-    publishes only when the repository variable `PUBLISH_PYPI` is `true` and the suite passes. Every version goes through TestPyPI first:
-    the smoke test runs on what was installed from there, and only then the same files go to PyPI, where it runs again. If a job fails,
-    use "Re-run failed jobs", which keeps the files; a version that is on TestPyPI with other content needs a new number. Before the release, `hw_ai_probe/smoke.py` gets checks (`@promise`) that what
-    the version adds works, as far as it can be seen from outside; the checks of the older versions stay, so that what worked keeps
-    working (ADR-0032). A promise leaves `smoke.py` only when the version removes or breaks on purpose what it promised, in the same
-    change, and the CHANGELOG says why. The smoke test ships in the package, runs on each version installed and serves any machine
-    (ADR-0045): a check finds the chips at run time, names no brand and no path, is SKIP with the reason for what the machine does not have, passes
-    with a CPU only on Windows and on Linux, uses no network and leaves nothing behind. macOS does not block a release: before the tag, its job gets up to three tries on the commit of `main` to be
-    published. If it passes, go on; if no runner came, the project owner decides whether to publish; if the code failed, stop. A
-    rehearsal does not wait for it.
+    something was tested on goes to `docs/reference-machines/`, not to the CHANGELOG.
+  - *Releases:* before preparing or publishing a version, read `docs/releasing.md`.
   - `tests/guards/test_adrs.py` checks only what something else relies on (unique numbers, title, status, date, index,
-    references); the sections follow `0000-modelo.md`. The content rules above (no conversation, no personal data) have no
-    test: the agent checks them before each commit (see Privacy and safety).
+    references); the sections follow `0000-modelo.md`.
 
 ## Product: what this library is (and is not)
 - It **measures, it does not decide.** It answers "what hardware is this machine and how does it perform": devices, backends,
@@ -91,15 +84,6 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
 - **Core = Python standard library only** (Python ≥ 3.10). Anything else is optional and discovered at run time: a plugin whose
   tool or module is missing simply does not report, without errors. A backend living in another Python environment is reached
   through the configuration (`backend_python`, `python_search`), never by importing it here.
-- **One responsibility per module** (SOLID): `inventory/` collects devices (one collector per OS, one plugin per backend),
-  `benchmarks.py` measures memory and disk, `ai.py` measures the AI capability and computes the score,
-  `concurrency.py`, `vram.py`, `image.py` and `video.py` measure one question each over `chips.py` (which chips, which runtime, the job
-  process and the conditions; the scripts of the jobs are the `JOBS` of each plugin), `smoke.py` tests the installed package from outside, `custom.py` runs and measures a program of the caller,
-  `compare.py` compares its answer with the expected one, `benchmark_process.py` runs any benchmark in a child process with a time limit, `usage.py`/`gpu_usage.py`
-  read live usage, `power.py` reads the power source and profile, `screen.py` the state of the screen, `processes.py` reads the system processes and the memory of each one, `sentinel.py`
-  watches runs, `run_memory.py` follows the memory a program takes while it runs, `measurements.py` reads and writes the measurements file, `contract.py` validates the outputs against
-  `contract.json`, `console.py` is the generic console, `commands.py` registers the commands. Put new code where
-  its responsibility already lives; do not duplicate a reading that another module already does.
 - **Data in files, named rulers in code.** Thresholds and limits are named constants (e.g. `PROBE_TIMEOUT_S`,
   `RECENT_HEARTBEAT_S`), not magic numbers. Avoid module-level mutable globals; keep caches in an instance or a function.
 - **When two options are about equal, pick the simpler one** to maintain.
@@ -121,8 +105,6 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   `measurements_schema` go up only when that file's structure changes, together with the migration of stored files. The package
   is published (PyPI, since 0.1.0): every change to the contract is a new version, even before 1.0.0; between two releases the
   changes go together into the next version (an unreleased version's fingerprint may still be updated).
-- **TDD, always.** Write the test first, run it alone and see it fail for the right reason (it must catch the known defect),
-  then write the code and see it pass. Every test you add must actually run — a test that cannot fail is a defect.
 - **Prove that the tests notice.** `python tests/mutants/mutants.py [text]` breaks the code on purpose, in a temporary copy, and
   expects a test to fail; the text chooses part of the mutants by file or by error. A change to a rule whose silent failure would hurt
   who uses the library (a result that is checked, a limit of memory, privacy, which chip is which) gets its mutant in that file: the
@@ -138,11 +120,14 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   A guard protects a promise that a machine can decide, that an innocent change elsewhere can break, and that nothing else
   catches (a behaviour test, the build, a CI job). A test that copies the text of a doc, the YAML or `pyproject.toml` is not a
   guard: wording and headings are reviewed, not tested.
-- **One branch per change, a PR to `main`.** `main` is protected: it takes no direct commit, push or force-push, and a change
-  reaches it only through a PR with CI green (CI runs on every push and every PR; only the macOS job skips the pushes to
-  branches other than `main`, because its runners queue). Create the branch from the updated `main`, with the kind and a short
-  name in English (`fix/…`, `feat/…`, `docs/…`; `chore/version-X.Y.Z` for the PR that prepares a version: publishing uses the
-  release tag, never a branch). Pushing, opening the PR and merging are decisions of the project owner (see Privacy and safety).
+- **One branch per change, a PR to `main`.** `main` takes no direct commit, push or force-push: a change reaches it only through a
+  PR with CI green (CI runs on every push and every PR; only the macOS job skips the pushes to branches other than `main`, because
+  its runners queue). Create the branch from the updated `main`, with the kind and a short name in English (`fix/…`, `feat/…`,
+  `docs/…`; `chore/version-X.Y.Z` for the PR that prepares a version). A name given by the tool (`claude/…`) is also valid.
+- **Merge** with a normal merge commit and GitHub's default message, never squash or rebase: each commit keeps its why.
+- **A macOS job cancelled because GitHub had no runner** is not a code failure: run it again.
+- **Tests pass on any machine:** none depends on the hardware, the programs or the folders of a particular one. What serves only one
+  machine stays out of the repository; reference measurements go to `docs/reference-machines/`.
 - **Never commit without reading the test results.** Run the whole suite (`python -m pytest tests -q`) before each commit and
   read the outcome; do not chain a commit after tests blindly.
 - **Every benchmark self-checks.** A result always carries `checked` and `check` (e.g. the sha256 of what was copied or read
@@ -154,50 +139,13 @@ how to use it; plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md is what an agent 
   user or a machine sees (commands, help, errors, hints, JSON keys and values, package metadata). The project is moving to
   English as its first language, gradually: new documents for people are written in English (`docs/reference-machines/`); the
   ones still in Portuguese (README.md, the ADRs) stay in Portuguese until each one is moved over.
-- **Console style:** see "Command style" below; new commands follow it exactly.
+- **Commands and output fields:** before adding or changing one, read `docs/command-style.md`.
 - **Three attempts.** When a fix does not work, try at most three times; then choose the best working option, move on and
   report what was left.
 - **A small gain becomes an option.** An optimization with a small or no gain is not thrown away: it stays as an option that
   can be turned on, measured on each chip, so another machine can still profit from it.
 - **Big changes get an independent review** (another agent that reads the code and the results without your conclusions)
   before they are presented as done.
-
-## Command style
-A verb-resource command line: one predictable shape, plain English verbs, nouns for resources, the same output formats and the same
-error shape for every command, so whoever learns one command can guess the others and an AI can discover everything from
-`api-resources`. The engine is `hw_ai_probe/console.py` (generic: it knows nothing about hardware, so a program that uses the lib
-can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
-- **Shape:** `hw-ai-probe <verb> <resource> [name...] [--option value | --flag] [-o table|wide|json] [--no-headers]`.
-  `--option=value` is the same as `--option value`, for every option, `-o`/`--output` included (`--output=json`).
-  Verbs are plain English actions (`get`, `describe`, `scan`, `run`, `set`, `logs`); resources are nouns, plural for lists
-  (`get devices`) and singular for one item (`describe device gpu.0`).
-- **Always present:** `api-resources` (every verb and resource, `-o json` for an AI), `explain <resource>` (what each field
-  means), `completion powershell|bash` (Tab completion), `version` and `help`.
-- **A command is a function** `f(names, options, rest)` registered with `@console.command(verb, resource, help_text, aliases=(...),
-  columns=(...), fields={...})`. It returns DATA, never prints: a list of dicts becomes a table (upper-case headers, empty
-  values as `-`), a dict becomes `key: value` lines, text stays text, `None` prints nothing.
-  - `aliases`: aliases of the resource (e.g. the singular form);
-  - `columns`: the columns of the default table (`-o wide` and `-o json` show all fields);
-  - `fields`: the meaning of every field, shown by `explain` — every new field gets a line here.
-- **Output formats:** `table` (default, for people), `wide` (all columns), `json` (the data as is, stable, for machines and
-  other AIs). `--no-headers` drops the table header for scripts.
-- **Errors:** raise `Error(message, hint)`: stderr gets `error: …` and `hint: …` (what to do next), exit code 2; with `-o json`
-  the output is `{"error": "...", "hint": "..."}`. An unexpected failure exits with code 1 and the exception type. Messages,
-  hints and unexpected-error text are sanitized (no home folder, user or host names).
-- **Field names (the same in every command and every tool):** the same information has the same name wherever it appears,
-  so a reader knows two outputs talk about the same thing. English `snake_case`, and:
-  - a measure ends with its unit: `_mb`, `_gb`, `_mhz`, `_c`, `_pct`, `_s`, `_gb_s`, `_mb_s`, `_tops`, `_ms`, `_tok_s` (the
-    list that counts is `units` in `contract.json`; `memory_mb` is a memory size in every output: a device's, a usage row's, a
-    RAM module's); the pair `value` + `unit` only where the unit varies (measurements);
-  - a count ends with `_count` (`device_count`, `run_count`, `thread_count`); an index is `index`;
-  - a point in time ends with `_at` and is ISO 8601 UTC ending in `Z` (`started_at`, `event_at`, `measured_at`);
-  - a reference to a device is `device` (`gpu.0`); inside the inventory the device's own id is `id`;
-  - what went wrong is `problem`, what to do next is `hint`; a path is named by what it is (`file`, `folder`, `log`), and the
-    option that takes it has the same name (`--folder` → `folder`);
-  - the `raw` of a device follows the same rule (no system-specific casing such as `PNPDeviceID`).
-  hw-ai-probe keeps these rules in `hw_ai_probe/contract.json` (every field, type and nullability), checked by
-  `tests/guards/test_contract.py`; a change of a field bumps the contract version and migrates stored files.
-- **Paths in output** show the home folder as `~`.
 
 ## Working environment
 - Run the tests from the repository root: `python -m pytest tests -q -p no:cacheprovider` (the guards in `tests/guards/` run
@@ -216,36 +164,38 @@ can reuse it); the commands are registered in `hw_ai_probe/commands.py`.
 - **No personal data in the repository or in the output.** No person, user or computer names, e-mails or home paths in files;
   the output replaces the user's home with `~` and omits user and host names (`common.sanitize`, covered by unit tests).
 - **Authorship lives in two places only,** as in most open-source projects: the copyright line of LICENSE and the
-  `authors`/`maintainers` lines of `pyproject.toml` (name only, no e-mail). Commits use the GitHub no-reply e-mail. Anywhere
-  else (code, comments, docs, data, commit messages) a person's name is a leak.
-- **Before each commit, the agent reviews the diff and the commit message** for: conversation (who asked, who reviewed,
-  quotes), a person's name outside the two authorship places, e-mails other than the no-reply one, home paths
+  `authors`/`maintainers` lines of `pyproject.toml` (name only, no e-mail). Commits use the GitHub no-reply e-mail or the tool's
+  (`noreply@anthropic.com`), never a personal one. Anywhere else (code, comments, docs, data, commit messages, PRs) a person's
+  name is a leak.
+- **Before each commit or PR, the agent reviews the diff and the text** for: conversation (who asked, who reviewed,
+  quotes), a person's name outside the two authorship places, e-mails other than the no-reply ones, home paths
   (`C:\Users\<name>`, `/home/<name>`), the computer name, tokens or keys, and mentions of the programs that use the library.
   There is no test for this on purpose: a pattern test either misses the leak or rejects ordinary text, so it is a review step.
 - **No secrets.** Never commit tokens, keys or passwords, and never ask anyone to paste one into a chat.
 - **Processes:** never kill processes by name or by command line. Stop only processes you started, identified by PID and
   creation time.
-- **Deleting:** never delete user data outright; send it to the Recycle Bin (or the OS trash), and only after the project owner
-  decided. Show what would be deleted first.
-- **Decisions that belong to the project owner:** deleting files, publishing (pushing, releasing, making a repository public),
-  using cloud services, and matters of taste. Everything else that is proven by tests can go ahead, with a report.
+- **Deleting:** never delete user data outright. Show what would be deleted and, with explicit authorization, send it to the Recycle
+  Bin (or the OS trash).
+- **Authorization.** Pushing a work branch and opening a PR need none. Merging needs none when `main` is protected and every check is
+  green; otherwise it requires explicit authorization. Publishing a version requires explicit authorization. So do deleting files,
+  making a repository public, using cloud services and matters of taste. Everything else that is proven by tests can go ahead,
+  with a report.
 
 ## Workflow checklist for a change
 1. Create the branch of the change from the updated `main`; read this file, the module you will touch and, in README.md, the
    part that describes what will change.
-2. Write the failing test; run it alone; see it fail.
-3. Write the code; run the test; run the whole suite.
-4. Update README.md, docs/reference.md and the skill if behaviour or commands changed (`explain` text too): edit
+2. Test first, then the code, then the whole suite (TDD, above).
+3. Update README.md, docs/reference.md and the skill if behaviour or commands changed (`explain` text too): edit
    `hw_ai_probe/agent_skill.md` and copy it over `plugins/hw-ai-probe/skills/hw-ai-probe/SKILL.md` (a guard checks they are equal).
-5. Add the change to CHANGELOG.md ("Unreleased"); if it is an architectural decision, write the ADR (or the ADR that
+4. Add the change to CHANGELOG.md ("Unreleased"); if it is an architectural decision, write the ADR (or the ADR that
    supersedes the old one) and point to it from the code.
-6. Commit with a message that says what changed and why, after reading the test results.
-7. Report the delivery to the project owner:
+5. Commit with a message that says what changed and why, after reading the test results.
+6. Report the delivery:
    - what was run, with the literal counts it printed (passed, failed, skipped), and what was not run, with the reason;
    - what was checked (in the code, in a test, by running it, at the source), kept apart from what is an assumption;
    - what was found on the way and left as it was;
    - what the change needs outside the repository (an environment variable, a setting, a manual step);
-   - the questions only the project owner can answer.
+   - the decisions still open.
 
 ## Licenses
 Our code: MIT (LICENSE), copyright holder the author and the hw-ai-probe contributors. Everything from third parties
